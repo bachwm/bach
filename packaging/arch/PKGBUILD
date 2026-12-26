@@ -163,6 +163,7 @@ package_bach-desktop() {
   install -Dm644 share/bach/desktop/wm.kdl -t "$pkgdir/etc/xdg/bach"
   install -Dm644 share/bach/desktop/{bar.css,bar.jsonc,fuzzel.ini,kitty.conf,mako.conf,wallpaper.jpg} \
     -t "$pkgdir/usr/share/bach/desktop"
+  install -Dm644 share/bach/desktop/wallpapers/* -t "$pkgdir/usr/share/bach/desktop/wallpapers"
   install -Dm755 share/bach/desktop/{keys,own-kitty-conf,themed} -t "$pkgdir/usr/share/bach/desktop"
   install -Dm644 share/glib-2.0/schemas/50_bach-desktop.gschema.override -t "$pkgdir/usr/share/glib-2.0/schemas"
   install -Dm644 crates/bach-look/font/Manrope-*.ttf -t "$pkgdir/usr/share/fonts/bach"

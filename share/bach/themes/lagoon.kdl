@@ -1,0 +1,39 @@
+// Lagoon: turquoise to lime. aurora.kdl beside it explains each colour.
+
+version 1
+
+dark {
+    background "#0a1012"
+    card "#0f171a"
+    chosen "#172224"
+    text "#ffffff"
+    soft-text "#dbe6e4"
+    quiet-text "#d2dedc"
+    accent "#00d8c8"
+    accent-end "#c8f55a"
+    accent-text "#9cf0b4"
+    on-accent "#04140c"
+    focus "#22d8c4"
+    ring "#6ae8a0"
+    glow "#48dca8"
+    error "#ffa08f"
+    warning "#ffb02e"
+}
+
+light {
+    background "#eef4f2"
+    card "#ffffff"
+    chosen "#e4efea"
+    text "#101d1a"
+    soft-text "#243530"
+    quiet-text "#51635d"
+    accent "#12c4b6"
+    accent-end "#a9e03c"
+    accent-text "#00705a"
+    on-accent "#04140c"
+    focus "#00857a"
+    ring "#1a8560"
+    glow "#3cc890"
+    error "#b3261e"
+    warning "#8f5200"
+}

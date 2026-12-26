@@ -1,6 +1,6 @@
 use std::time::Instant;
 
-use bach_theme::GLOW;
+use bach_theme::BUILT_IN;
 
 use super::*;
 use crate::page::{List, Page, Spot};
@@ -17,7 +17,7 @@ fn page() -> (Page, Instant) {
 }
 
 fn painter() -> Painter {
-    Painter::new(Rc::new(Faces::built_in().unwrap()), GLOW.dark)
+    Painter::new(Rc::new(Faces::built_in().unwrap()), BUILT_IN.dark)
 }
 
 fn paints(painter: &mut Painter, page: &Page, now: Instant, scale: f32) -> Option<Dots> {
@@ -81,11 +81,11 @@ fn other_colours_draw_all_of_it_anew() {
     let (page, now) = page();
     let mut goes_on = painter();
     let whole = paints(&mut goes_on, &page, now, 1.0);
-    goes_on.wears(GLOW.dark);
+    goes_on.wears(BUILT_IN.dark);
     assert_eq!(paints(&mut goes_on, &page, now, 1.0), None);
-    goes_on.wears(GLOW.light);
+    goes_on.wears(BUILT_IN.light);
     assert_eq!(paints(&mut goes_on, &page, now, 1.0), whole);
-    let mut light = Painter::new(Rc::new(Faces::built_in().unwrap()), GLOW.light);
+    let mut light = Painter::new(Rc::new(Faces::built_in().unwrap()), BUILT_IN.light);
     paints(&mut light, &page, now, 1.0);
     assert!(goes_on.pixmap().unwrap() == light.pixmap().unwrap());
 }

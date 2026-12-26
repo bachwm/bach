@@ -1,11 +1,11 @@
-@define-color bach_ground #0b0f14;
-@define-color bach_text #dbe3ec;
-@define-color bach_dim #a7aeb6;
-@define-color bach_faint #80868e;
+@define-color bach_ground #0b0f16;
+@define-color bach_text #dde2ee;
+@define-color bach_dim #a9adb8;
+@define-color bach_faint #818690;
 @define-color bach_strong #ffffff;
-@define-color bach_accent #33ccff;
-@define-color bach_line #33ccff;
-@define-color bach_good #6df0cf;
+@define-color bach_accent #2ff0a8;
+@define-color bach_line #4fe8b4;
+@define-color bach_good #a8f0d2;
 @define-color bach_warning #ffb02e;
 @define-color bach_urgent #ffa08f;
 

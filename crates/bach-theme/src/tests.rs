@@ -4,7 +4,7 @@ use std::sync::atomic::{AtomicU32, Ordering};
 
 use super::*;
 
-const GLOW_FILE: &str = include_str!("../../../share/bach/themes/glow.kdl");
+const AURORA_FILE: &str = include_str!("../../../share/bach/themes/aurora.kdl");
 
 static FOLDERS: AtomicU32 = AtomicU32::new(0);
 
@@ -47,7 +47,7 @@ fn hears(followed: &mut Followed) -> (bool, Vec<String>) {
 }
 
 fn sand() -> String {
-    GLOW_FILE.replacen("background \"#0b0f14\"", "background \"#14100b\"", 1)
+    AURORA_FILE.replacen("background \"#0b0f16\"", "background \"#14100b\"", 1)
 }
 
 #[test]
@@ -67,11 +67,11 @@ fn the_files_lie_beside_the_other_settings() {
 }
 
 #[test]
-fn without_any_file_it_is_glow_in_dark() {
+fn without_any_file_it_is_aurora_in_dark() {
     let home = Home::new();
     let mut followed = home.followed();
     assert_eq!(hears(&mut followed), (false, vec![]));
-    assert_eq!(followed.colours_of(Part::Apps), GLOW.dark);
+    assert_eq!(followed.colours_of(Part::Apps), BUILT_IN.dark);
     let mut homeless = Followed::at(None, home.0.join("shared"), None);
     assert_eq!(hears(&mut homeless), (false, vec![]));
 }
@@ -83,18 +83,18 @@ fn a_saved_choice_counts_at_the_next_look() {
     hears(&mut followed);
     home.put("own/theme.kdl", "version 1\nmode light\n");
     assert_eq!(hears(&mut followed), (true, vec![]));
-    assert_eq!(followed.colours_of(Part::Apps), GLOW.light);
+    assert_eq!(followed.colours_of(Part::Apps), BUILT_IN.light);
     assert_eq!(hears(&mut followed), (false, vec![]));
     std::fs::remove_file(home.0.join("own/theme.kdl")).unwrap();
     assert_eq!(hears(&mut followed), (true, vec![]));
-    assert_eq!(followed.colours_of(Part::Apps), GLOW.dark);
+    assert_eq!(followed.colours_of(Part::Apps), BUILT_IN.dark);
 }
 
 #[test]
 fn a_theme_is_looked_for_in_the_persons_own_folder_first() {
     let home = Home::new();
     home.put("own/theme.kdl", "version 1\ntheme \"sand\"\n");
-    home.put("shared/themes/sand.kdl", GLOW_FILE);
+    home.put("shared/themes/sand.kdl", AURORA_FILE);
     let mut followed = home.followed();
     assert_eq!(hears(&mut followed), (false, vec![]));
     home.put("own/themes/sand.kdl", &sand());
@@ -105,16 +105,16 @@ fn a_theme_is_looked_for_in_the_persons_own_folder_first() {
     );
     std::fs::remove_file(home.0.join("own/themes/sand.kdl")).unwrap();
     assert_eq!(hears(&mut followed), (true, vec![]));
-    assert_eq!(followed.colours_of(Part::Apps), GLOW.dark);
+    assert_eq!(followed.colours_of(Part::Apps), BUILT_IN.dark);
 }
 
 #[test]
-fn glow_needs_no_file_but_can_be_replaced_by_the_persons_own() {
+fn aurora_needs_no_file_but_can_be_replaced_by_the_persons_own() {
     let home = Home::new();
-    home.put("shared/themes/glow.kdl", "broken");
+    home.put("shared/themes/aurora.kdl", "broken");
     let mut followed = home.followed();
     assert_eq!(hears(&mut followed), (false, vec![]));
-    home.put("own/themes/glow.kdl", &sand());
+    home.put("own/themes/aurora.kdl", &sand());
     assert_eq!(hears(&mut followed), (true, vec![]));
 }
 
@@ -137,7 +137,7 @@ fn a_mistake_keeps_the_colours_from_before_and_is_told_once() {
             "going on with the colours from before"
         );
         assert_eq!(hears(&mut followed), (false, vec![]));
-        assert_eq!(followed.colours_of(Part::Apps), GLOW.light);
+        assert_eq!(followed.colours_of(Part::Apps), BUILT_IN.light);
     }
     home.put("own/themes/sand.kdl", &sand());
     assert_eq!(hears(&mut followed), (true, vec![]));
@@ -170,10 +170,10 @@ fn a_mistake_that_ends_a_choice_by_hand_keeps_the_colours_too() {
     let (changed, said) = hears(&mut followed);
     assert_eq!((changed, said.len()), (false, 2));
     assert_eq!(hears(&mut followed), (false, vec![]));
-    assert_eq!(followed.colours_of(Part::Apps), GLOW.light);
+    assert_eq!(followed.colours_of(Part::Apps), BUILT_IN.light);
     saves("version 1\nmode dark\n");
     assert_eq!(hears(&mut followed), (true, vec![]));
-    assert_eq!(followed.colours_of(Part::Apps), GLOW.dark);
+    assert_eq!(followed.colours_of(Part::Apps), BUILT_IN.dark);
 }
 
 #[test]
@@ -191,15 +191,15 @@ fn another_mode_is_a_change_also_in_a_theme_that_looks_the_same_in_both() {
 }
 
 #[test]
-fn a_missing_theme_at_the_start_is_glow_in_the_mode_that_was_chosen() {
+fn a_missing_theme_at_the_start_is_aurora_in_the_mode_that_was_chosen() {
     let home = Home::new();
     home.put("own/theme.kdl", "version 1\ntheme \"sand\"\nmode light\n");
     let mut followed = home.followed();
     let (changed, said) = hears(&mut followed);
     assert!(changed);
     assert_eq!(said.len(), 2, "{said:?}");
-    assert_eq!(said[1], "starting with the theme `glow` instead");
-    assert_eq!(followed.colours_of(Part::Apps), GLOW.light);
+    assert_eq!(said[1], "starting with the theme `aurora` instead");
+    assert_eq!(followed.colours_of(Part::Apps), BUILT_IN.light);
 }
 
 #[test]
@@ -210,8 +210,8 @@ fn a_mode_chosen_by_hand_counts_until_the_file_is_saved_again() {
     hears(&mut followed);
     home.put("by-hand", "light\n");
     assert_eq!(hears(&mut followed), (true, vec![]));
-    assert_eq!(followed.colours_of(Part::Apps), GLOW.light);
-    assert_eq!(followed.dark(), GLOW.dark);
+    assert_eq!(followed.colours_of(Part::Apps), BUILT_IN.light);
+    assert_eq!(followed.dark(), BUILT_IN.dark);
     home.put("own/theme.kdl", "version 1\nmode dark\n");
     let later = std::time::SystemTime::now() + Duration::from_secs(2);
     let file = File::options()
@@ -236,9 +236,9 @@ fn a_part_that_is_always_dark_stays_so_in_the_same_theme() {
     home.put("own/theme.kdl", text);
     assert_eq!(hears(&mut followed), (true, vec![]));
     for (part, colours) in [
-        (Part::Terminal, GLOW.dark),
-        (Part::Bar, GLOW.dark),
-        (Part::Windows, GLOW.light),
+        (Part::Terminal, BUILT_IN.dark),
+        (Part::Bar, BUILT_IN.dark),
+        (Part::Windows, BUILT_IN.light),
     ] {
         assert_eq!(followed.colours_of(part), colours);
     }

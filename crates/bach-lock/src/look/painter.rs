@@ -629,7 +629,7 @@ pub(super) mod tests {
         Painter::new(
             faces,
             texts,
-            Rc::new(Backdrop::plain(Tones::GLOW)),
+            Rc::new(Backdrop::plain(Tones::BUILT_IN)),
             size,
             scale,
         )
@@ -739,7 +739,7 @@ pub(super) mod tests {
         let screens = SCREENS.into_iter();
         for ((size, scale), is_a_login) in screens.flat_map(|one| [(one, false), (one, true)]) {
             let painter = painter(size, scale);
-            let place = FieldPlace::new(&painter.measures, size, is_a_login, Tones::GLOW);
+            let place = FieldPlace::new(&painter.measures, size, is_a_login, Tones::BUILT_IN);
             let pages = |notes: &[Note], texts| {
                 let more: Vec<_> = (0..texts).map(long).collect();
                 place.pages(&painter.faces.medium, &painter.texts, notes, &more)
@@ -772,7 +772,7 @@ pub(super) mod tests {
     fn in_hebrew_the_field_starts_on_the_right() {
         let sides = |language, prompt: &str, dots| {
             let painter = speaking(language, (1920, 1080), 1.0);
-            let place = FieldPlace::new(&painter.measures, painter.size, false, Tones::GLOW);
+            let place = FieldPlace::new(&painter.measures, painter.size, false, Tones::BUILT_IN);
             let leftwards = painter.texts.run_leftwards();
             let face = &painter.faces.medium;
             let stamp = place
@@ -808,7 +808,7 @@ pub(super) mod tests {
             ("he_IL.UTF-8", "\u{200f}\u{2068}2\u{2069} מתוך \u{2068}"),
         ] {
             let painter = speaking(language, (1024, 768), 3.0);
-            let place = FieldPlace::new(&painter.measures, painter.size, false, Tones::GLOW);
+            let place = FieldPlace::new(&painter.measures, painter.size, false, Tones::BUILT_IN);
             let pages = place.pages(&painter.faces.medium, &painter.texts, &[], &says);
             assert_eq!(pages[0][0].text, "You have mail");
             let counted = &pages[1].last().unwrap().text;

@@ -1,5 +1,6 @@
 mod apps;
 mod parts;
+mod wallpaper;
 
 use std::env;
 use std::ffi::OsStr;
@@ -11,7 +12,7 @@ use std::process::ExitCode;
 
 use bach_theme::{Followed, LOOKS_EVERY, SHADES, Shade, by_hand};
 
-const USAGE: &str = "usage: bach-theme\n       bach-theme dark|light|toggle|file\n       bach-theme check|write\n\nTells other people's apps to be dark or light and which accent to take, as ~/.config/bach/theme.kdl says, until Bach ends. Start it from wm.kdl with `autostart \"bach-theme\"`.\n`dark`, `light` and `toggle` change everything at once, until you save that file, log out or say `file`. `check` says what is wrong with the file. `write` puts the colours for the bar, the notifications, the launcher and the terminal of Bach's desktop into $XDG_RUNTIME_DIR/bach-theme, as `bach-theme` does by itself at each change.";
+const USAGE: &str = "usage: bach-theme\n       bach-theme dark|light|toggle|file\n       bach-theme check|write|wallpaper\n\nTells other people's apps to be dark or light and which accent to take, as ~/.config/bach/theme.kdl says, until Bach ends. Start it from wm.kdl with `autostart \"bach-theme\"`.\n`dark`, `light` and `toggle` change everything at once, until you save that file, log out or say `file`. `check` says what is wrong with the file. `write` puts the colours for the bar, the notifications, the launcher and the terminal of Bach's desktop into $XDG_RUNTIME_DIR/bach-theme, as `bach-theme` does by itself at each change. `wallpaper` shows the wallpaper of the theme with swaybg and changes it with the theme, until Bach ends.";
 
 fn say(line: &str) {
     let _ = writeln!(io::stderr().lock(), "bach-theme: {line}");
@@ -27,6 +28,7 @@ fn main() -> ExitCode {
         [] => serves(),
         [Some("check")] => checks().map(drop),
         [Some("write")] => checks().and_then(|followed| parts::write(&followed)),
+        [Some("wallpaper")] => hangs(),
         [Some("file")] => chooses(None),
         [Some("toggle")] => {
             let mut followed = followed();
@@ -108,21 +110,37 @@ fn session() -> Result<UnixStream, String> {
 }
 
 fn serves() -> Result<(), String> {
-    let mut session = session()?;
+    let session = session()?;
     chooses(None)?;
+    let mut begins = true;
+    follows(session, |followed, changed| {
+        if changed || begins {
+            tells(followed);
+        }
+        begins = false;
+    });
+    Ok(())
+}
+
+fn hangs() -> Result<(), String> {
+    let mut wallpaper = wallpaper::Wallpaper::default();
+    follows(session()?, |followed, _| {
+        wallpaper.shows(followed.wallpaper(), say)
+    });
+    Ok(())
+}
+
+fn follows(mut session: UnixStream, mut each: impl FnMut(&Followed, bool)) {
     let mut followed = followed();
-    followed.looks(say);
-    tells(&followed);
     loop {
+        let changed = followed.looks(say);
+        each(&followed, changed);
         match session.read(&mut [0; 64]) {
-            Ok(0) => return Ok(()),
+            Ok(0) => return,
             Ok(_) => {}
             Err(error) if matches!(error.kind(), ErrorKind::WouldBlock | ErrorKind::TimedOut) => {}
             Err(error) if error.kind() == ErrorKind::Interrupted => {}
-            Err(_) => return Ok(()),
-        }
-        if followed.looks(say) {
-            tells(&followed);
+            Err(_) => return,
         }
     }
 }

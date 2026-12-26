@@ -1,58 +1,22 @@
-// Glow, Bach's own theme.
-//
-// A theme names its colours by what they are for, once for dark and once for
-// light. To make one of your own, copy this file to
-// ~/.config/bach/themes/NAME.kdl, change the colours, and write
-// `theme "NAME"` into ~/.config/bach/theme.kdl.
-//
-// Every colour has to be there, in both blocks. Text has to be readable: a
-// theme in which it is not is refused, with the line and the reason.
+// Glow: blue to green. aurora.kdl beside it explains each colour.
 
 version 1
 
 dark {
-    // What the window is filled with.
     background "#0b0f14"
-
-    // Lists and questions that lie over the window.
     card "#10161d"
-
-    // The line or button that is chosen.
     chosen "#17202a"
-
-    // What you read first.
     text "#ffffff"
-
-    // The names of settings.
     soft-text "#dbe3ec"
-
-    // Notes and hints.
     quiet-text "#d3dae6"
-
-    // Edges and buttons that stand out begin with this colour
     accent "#33ccff"
-    // and fade to this one.
     accent-end "#00ff99"
-
-    // Words that stand out.
     accent-text "#6df0cf"
-
-    // Words on a button in the accent colour.
     on-accent "#04140f"
-
-    // The edge around what the keyboard is on.
     focus "#33ccff"
-
-    // The ring around the monitor that is chosen.
     ring "#19e6bd"
-
-    // The light around edges.
     glow "#14dcbe"
-
-    // What went wrong.
     error "#ffa08f"
-
-    // What needs you soon.
     warning "#ffb02e"
 }
 

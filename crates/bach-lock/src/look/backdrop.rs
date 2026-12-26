@@ -1,6 +1,6 @@
 use std::iter;
 
-use bach_config::theme::{Colours, GLOW, contrast};
+use bach_config::theme::{BUILT_IN, Colours, contrast};
 use bach_look::{DARK, WHITE};
 use bach_window::Dots;
 
@@ -30,7 +30,7 @@ pub struct Tones {
 }
 
 impl Tones {
-    pub const GLOW: Self = Self::of(&GLOW.dark);
+    pub const BUILT_IN: Self = Self::of(&BUILT_IN.dark);
 
     pub const fn of(colours: &Colours) -> Self {
         Self {
@@ -115,7 +115,7 @@ impl Shrinking {
         Backdrop {
             width: self.to.0,
             dots,
-            tones: Tones::GLOW,
+            tones: Tones::BUILT_IN,
         }
         .blurred()
         .coloured()
@@ -477,7 +477,7 @@ mod tests {
             glow: [255; 3],
         };
         for backdrop in [
-            Backdrop::plain(Tones::GLOW),
+            Backdrop::plain(Tones::BUILT_IN),
             Backdrop::plain(whitest),
             white,
             spot,

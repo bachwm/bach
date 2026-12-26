@@ -177,7 +177,7 @@ mod tests {
         }
 
         fn prepares(&self) -> String {
-            self.places().prepares(Tones::GLOW).1.join("\n")
+            self.places().prepares(Tones::BUILT_IN).1.join("\n")
         }
 
         fn kept(&self) -> PathBuf {
@@ -223,7 +223,7 @@ mod tests {
         let home = Home::new();
         fs::write(home.0.join("two.jpg"), PICTURE).unwrap();
         fs::write(home.0.join("text.jpg"), "no picture").unwrap();
-        let plain = Backdrop::plain(Tones::GLOW).saved();
+        let plain = Backdrop::plain(Tones::BUILT_IN).saved();
         let ends = [
             ("version 1\n", ""),
             (
@@ -259,7 +259,7 @@ mod tests {
         let home = Home::new();
         let red = Tones {
             glow: [255, 0, 0],
-            ..Tones::GLOW
+            ..Tones::BUILT_IN
         };
         assert_eq!(home.places().prepares(red).1, [""; 0]);
         let kept = home.places().saved().unwrap();
@@ -328,21 +328,21 @@ mod tests {
 
         assert_eq!(home.prepares(), "");
         fs::create_dir(folder.join(NEW)).unwrap();
-        let (kept, told) = home.places().prepares(Tones::GLOW);
+        let (kept, told) = home.places().prepares(Tones::BUILT_IN);
         assert!(kept.is_none());
         let told = told.join("\n");
         assert!(told.contains("cannot be kept in"), "{told}");
         assert!(told.contains("background.new cannot be removed"), "{told}");
         assert_eq!(left(), [NEW]);
         fs::remove_dir(folder.join(NEW)).unwrap();
-        assert!(home.places().prepares(Tones::GLOW).0.is_some());
+        assert!(home.places().prepares(Tones::BUILT_IN).0.is_some());
         assert!(home.places().saved().is_some());
 
         home.settings("version 1\n");
         fs::set_permissions(&folder, PermissionsExt::from_mode(0o500)).unwrap();
-        let (kept, told) = home.places().prepares(Tones::GLOW);
+        let (kept, told) = home.places().prepares(Tones::BUILT_IN);
         fs::set_permissions(&folder, PermissionsExt::from_mode(0o700)).unwrap();
-        let is_plain = fs::read(home.kept()).unwrap() == Backdrop::plain(Tones::GLOW).saved();
+        let is_plain = fs::read(home.kept()).unwrap() == Backdrop::plain(Tones::BUILT_IN).saved();
         assert_eq!((kept.is_some(), told.is_empty()), (is_plain, is_plain));
     }
 

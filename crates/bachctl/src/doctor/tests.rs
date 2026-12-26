@@ -660,16 +660,16 @@ fn mistakes_in_each_settings_file_are_told_with_their_place() {
 #[test]
 fn the_theme_that_is_named_is_looked_at_too() {
     let fake = Fake::healthy();
-    let glow = include_str!("../../../../share/bach/themes/glow.kdl");
+    let aurora = include_str!("../../../../share/bach/themes/aurora.kdl");
     let finds = |verdict, text: &str| fake.finds("Settings files", verdict, text, "");
-    fake.put("/h/.config/bach/themes/glow.kdl", "version 1\n");
-    finds(Verdict::Problem, "themes/glow.kdl cannot be used");
+    fake.put("/h/.config/bach/themes/aurora.kdl", "version 1\n");
+    finds(Verdict::Problem, "themes/aurora.kdl cannot be used");
     fake.put("/h/.config/bach/theme.kdl", "version 1\ntheme \"sand\"\n");
     finds(
         Verdict::Problem,
         "/usr/share/bach/themes/sand.kdl cannot be used",
     );
-    fake.put("/usr/share/bach/themes/sand.kdl", glow);
+    fake.put("/usr/share/bach/themes/sand.kdl", aurora);
     finds(Verdict::Fine, "themes/sand.kdl has no mistakes");
     fake.put("/h/.config/bach/themes/sand.kdl", "version 1\n");
     finds(

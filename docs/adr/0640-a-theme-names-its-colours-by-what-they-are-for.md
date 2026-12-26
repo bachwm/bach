@@ -1,6 +1,6 @@
 # 0640: A theme names its colours by what they are for
 
-Status: Accepted
+Status: Accepted, partly superseded by 0680 (rules 3 and 5: the built-in theme is Aurora)
 
 ## Context
 

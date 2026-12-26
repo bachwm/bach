@@ -7,7 +7,7 @@ use bach_config::theme::{Choice, PARTS, Theme, USUAL, read, read_choice};
 use bach_file::{full, told, whole};
 
 pub use bach_config::theme::{
-    Colour, Colours, GLOW, Part, SHADES, STEPS, Shade, between, contrast,
+    BUILT_IN, Colour, Colours, Part, SHADES, STEPS, Shade, between, contrast,
 };
 
 pub const LOOKS_EVERY: Duration = Duration::from_secs(1);
@@ -15,6 +15,8 @@ pub const LOOKS_EVERY: Duration = Duration::from_secs(1);
 const FILE: &str = "theme.kdl";
 const BY_HAND: &str = "bach-theme-mode";
 const THEMES: &str = "themes";
+const WALLPAPER: &str = "desktop/wallpaper.jpg";
+const WALLPAPERS: &str = "desktop/wallpapers";
 const SHARED: &str = "/usr/share/bach";
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -53,7 +55,7 @@ impl Followed {
             by_hand,
             files: None,
             choice: Choice::default(),
-            theme: GLOW,
+            theme: BUILT_IN,
             held: None,
         }
     }
@@ -75,6 +77,20 @@ impl Followed {
         self.theme.colours(Shade::Dark, self.choice.accent)
     }
 
+    pub fn wallpaper(&self) -> PathBuf {
+        let shade = match self.mode() {
+            Shade::Dark => "dark",
+            Shade::Light => "light",
+        };
+        let name = format!("{}-{shade}.jpg", self.choice.theme);
+        let own = self.own.as_ref().map(|own| own.join(THEMES).join(&name));
+        let shared = self.shared.join(WALLPAPERS).join(&name);
+        own.into_iter()
+            .chain([shared])
+            .find(|picture| picture.is_file())
+            .unwrap_or_else(|| self.shared.join(WALLPAPER))
+    }
+
     pub fn looks(&mut self, say: impl Fn(&str)) -> bool {
         let before = self.all();
         let begins = self.files.is_none();
@@ -94,7 +110,7 @@ impl Followed {
         }
         let problems = match chosen {
             Err(problems) => problems,
-            Ok(choice) => match files.theme.as_ref().map_or(Ok(GLOW), worn) {
+            Ok(choice) => match files.theme.as_ref().map_or(Ok(BUILT_IN), worn) {
                 Ok(theme) => {
                     self.theme = theme;
                     self.choice = choice;
@@ -114,7 +130,7 @@ impl Followed {
             self.held = files.by_hand.or(self.held);
             problems.iter().for_each(|problem| say(problem));
             say(if begins {
-                "starting with the theme `glow` instead"
+                "starting with the theme `aurora` instead"
             } else {
                 "going on with the colours from before"
             });

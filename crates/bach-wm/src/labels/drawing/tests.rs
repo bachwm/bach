@@ -1,4 +1,4 @@
-use bach_theme::GLOW;
+use bach_theme::BUILT_IN;
 
 use super::*;
 
@@ -95,7 +95,7 @@ fn a_label_is_drawn_in_the_dots_of_its_screen_and_keeps_its_size() {
     let look = Look {
         faces: &faces,
         texts: &texts,
-        colours: GLOW.dark,
+        colours: BUILT_IN.dark,
     };
     let shown = Shown::Window {
         sign: Sign::Letters("W".to_string()),
@@ -125,7 +125,7 @@ fn the_workspace_in_view_and_the_focused_window_are_the_bright_ones() {
     let look = Look {
         faces: &faces,
         texts: &texts,
-        colours: GLOW.dark,
+        colours: BUILT_IN.dark,
     };
     let light = |shown: &Shown| {
         let picture = drawn(look, shown, ONE).unwrap();
@@ -152,7 +152,7 @@ fn the_workspace_in_view_and_the_focused_window_are_the_bright_ones() {
 #[test]
 fn labels_can_be_read_in_dark_and_in_light() {
     let (faces, texts) = (faces(), texts("en_US.UTF-8"));
-    for colours in [GLOW.dark, GLOW.light] {
+    for colours in [BUILT_IN.dark, BUILT_IN.light] {
         let look = Look {
             faces: &faces,
             texts: &texts,
@@ -197,7 +197,7 @@ fn asked_in(
     let look = Look {
         faces: &faces(),
         texts: &texts(language),
-        colours: GLOW.dark,
+        colours: BUILT_IN.dark,
     };
     let picture = drawn(look, &Shown::Field(text), ONE * 2).unwrap();
     assert_eq!((picture.width, picture.height), FIELD_SIZE);
@@ -207,8 +207,8 @@ fn asked_in(
     let seen = (0..960).rev().find(|x| dot(from_start(*x)).alpha() > 0);
     let edge = dot(from_start(1));
     assert!(edge.alpha() > 0);
-    let blue = u32::from(edge.blue()).saturating_sub(edge.red().into());
-    (seen.unwrap(), blue)
+    let green = u32::from(edge.green()).saturating_sub(edge.red().into());
+    (seen.unwrap(), green)
 }
 
 #[test]

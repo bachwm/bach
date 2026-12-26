@@ -1,0 +1,39 @@
+// Fern: lime to green. aurora.kdl beside it explains each colour.
+
+version 1
+
+dark {
+    background "#0b0e09"
+    card "#12160f"
+    chosen "#1c2217"
+    text "#ffffff"
+    soft-text "#e0e7d8"
+    quiet-text "#d0d9c6"
+    accent "#d6f54a"
+    accent-end "#5fce62"
+    accent-text "#cdee6a"
+    on-accent "#0f1603"
+    focus "#c4e63c"
+    ring "#a8dc48"
+    glow "#a6dc3c"
+    error "#ff9f8f"
+    warning "#ffb84d"
+}
+
+light {
+    background "#f2f5ec"
+    card "#ffffff"
+    chosen "#e6edd9"
+    text "#151b0e"
+    soft-text "#2a3220"
+    quiet-text "#545e47"
+    accent "#b9dc2e"
+    accent-end "#5fc04e"
+    accent-text "#3f6600"
+    on-accent "#0f1603"
+    focus "#5c8a00"
+    ring "#4f8a1c"
+    glow "#8fc233"
+    error "#b3261e"
+    warning "#8f5200"
+}

@@ -177,7 +177,7 @@ fn a_saved_theme_is_told_with_its_colours() {
     save(&dir.join("bach/theme.kdl"), "version 1\nmode light\n");
     assert_eq!(woken.recv_timeout(WAIT), Ok(()));
     let news = watcher.news();
-    assert_eq!(news.colours, Some(bach_theme::GLOW.light));
+    assert_eq!(news.colours, Some(bach_theme::BUILT_IN.light));
     assert_eq!((news.settings, news.standing), (None, None));
     drop(watcher);
     let _ = std::fs::remove_dir_all(&dir);

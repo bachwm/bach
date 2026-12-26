@@ -9,7 +9,7 @@ use bach_logout::act::Act;
 use bach_logout::panel::{Look, Panel};
 use bach_logout::veil::veiled;
 use bach_look::Faces;
-use bach_theme::GLOW;
+use bach_theme::BUILT_IN;
 use bach_window::picture::Picture;
 use tiny_skia::{FilterQuality, Pixmap, PixmapPaint, Transform};
 
@@ -48,7 +48,7 @@ fn main() -> Result<(), Box<dyn Error>> {
     };
     let open = [window(1, "notes.md (changed) – Text editor")];
     let names = ["work".to_owned()];
-    for (shade, colours) in [("dark", GLOW.dark), ("light", GLOW.light)] {
+    for (shade, colours) in [("dark", BUILT_IN.dark), ("light", BUILT_IN.light)] {
         for language in ["en", "ru", "he"] {
             let name = OsString::from(format!("{language}.UTF-8"));
             let texts = Texts::of_the_logout(|asked| (asked == "LC_ALL").then(|| name.clone()));

@@ -1,4 +1,4 @@
-use bach_theme::GLOW;
+use bach_theme::BUILT_IN;
 
 use super::*;
 
@@ -91,7 +91,7 @@ fn every_button_is_where_it_is_drawn_in_both_directions_and_none_covers_another(
 
 #[test]
 fn the_bar_is_drawn_anew_only_when_it_looks_different() {
-    let look = Look::new(GLOW.dark).unwrap();
+    let look = Look::new(BUILT_IN.dark).unwrap();
     let mut bar = bar(false, area(0.0, 0.0, 100.0, 100.0), (1920.0, 1080.0));
     let stands = Stands {
         tool: Tool::Arrow,

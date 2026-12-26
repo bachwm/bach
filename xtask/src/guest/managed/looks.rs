@@ -168,8 +168,8 @@ const SMALL: [Spot; 9] = [
     ),
     spot(
         (372, 147),
-        [25, 200, 215],
-        [55, 230, 250],
+        [55, 202, 172],
+        [85, 232, 207],
         "the box of the workspace's number",
     ),
     spot(

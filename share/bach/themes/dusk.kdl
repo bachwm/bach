@@ -1,0 +1,39 @@
+// Dusk: violet to rose. aurora.kdl beside it explains each colour.
+
+version 1
+
+dark {
+    background "#0e0c15"
+    card "#15121f"
+    chosen "#201b2f"
+    text "#ffffff"
+    soft-text "#e4dff0"
+    quiet-text "#d5cfe4"
+    accent "#9b7bff"
+    accent-end "#ff7ea8"
+    accent-text "#cdb8ff"
+    on-accent "#0d0620"
+    focus "#a78bff"
+    ring "#c58bff"
+    glow "#b878f0"
+    error "#ff9f8f"
+    warning "#ffc24d"
+}
+
+light {
+    background "#f4f2f9"
+    card "#ffffff"
+    chosen "#ebe6f7"
+    text "#191426"
+    soft-text "#2f293f"
+    quiet-text "#5c556e"
+    accent "#a68cff"
+    accent-end "#ff8fb2"
+    accent-text "#6236c9"
+    on-accent "#0d0620"
+    focus "#7a4df0"
+    ring "#9a46c8"
+    glow "#a97be0"
+    error "#b3261e"
+    warning "#8f5200"
+}

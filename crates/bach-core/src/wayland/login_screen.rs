@@ -162,7 +162,7 @@ impl Stage {
 
     fn points(&mut self, login: &Login, spot: Spot) {
         let (x, y) = lies(
-            &painter(Backdrop::plain(Tones::GLOW)).picture(&scene(Some(login))),
+            &painter(Backdrop::plain(Tones::BUILT_IN)).picture(&scene(Some(login))),
             spot,
         );
         self.server.pointer_to(x, y);
@@ -308,7 +308,7 @@ fn a_click_is_for_the_list_that_is_seen_and_not_for_one_that_still_waits() {
         }),
         ..login("kim", 0)
     };
-    let mut painter = painter(Backdrop::plain(Tones::GLOW));
+    let mut painter = painter(Backdrop::plain(Tones::BUILT_IN));
     let mut listed = |before: Option<&Picture>, at| {
         painter.picture_after(before, &scene(Some(&with(0, Some(at)))))
     };
@@ -375,7 +375,7 @@ fn the_wallpaper_that_bach_hands_over_lies_behind_the_login_when_nobody_can_chan
         u32::from_be_bytes([0xff, red, green, blue])
     };
     let blue = middle(Backdrop::from_shared(&bytes).unwrap());
-    let plain = middle(Backdrop::plain(Tones::GLOW));
+    let plain = middle(Backdrop::plain(Tones::BUILT_IN));
     assert_ne!(blue, plain);
     for (sealed, wanted) in [(true, blue), (false, plain)] {
         for before in [true, false] {

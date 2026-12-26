@@ -21,7 +21,7 @@ autostart "bach-power"
 autostart "bach-theme"
 autostart "/usr/share/bach/desktop/themed" "waybar" "--config" "/usr/share/bach/desktop/bar.jsonc" "--style" "@bar.css"
 autostart "/usr/share/bach/desktop/themed" "mako" "--config" "@mako.conf"
-autostart "swaybg" "--mode" "fill" "--image" "/usr/share/bach/desktop/wallpaper.jpg"
+autostart "bach-theme" "wallpaper"
 autostart "/usr/lib/mate-polkit/polkit-mate-authentication-agent-1"
 autostart "/usr/share/bach/desktop/keys" "--once"
 

@@ -695,16 +695,16 @@ fn a_theme_colours_only_what_the_file_leaves_open() {
         settings.wears(dress(colours));
         settings
     };
-    let (dark, light) = (bach_theme::GLOW.dark, bach_theme::GLOW.light);
+    let (dark, light) = (bach_theme::BUILT_IN.dark, bach_theme::BUILT_IN.light);
     let fades = Shade {
-        from: 0xff33_ccff,
-        to: 0xff00_ff99,
+        from: 0xff2f_f0a8,
+        to: 0xff9a_86ff,
     };
     let bare = worn("border width=3", dark).look.border;
     assert_eq!((bare.width, bare.angle), (3, 45));
     assert_eq!(
         (bare.focused, bare.other),
-        (fades, Shade::plain(0xff17_202a))
+        (fades, Shade::plain(0xff19_1f2e))
     );
     let named = "border focused=\"#112233\"";
     for colours in [dark, light] {
@@ -713,7 +713,7 @@ fn a_theme_colours_only_what_the_file_leaves_open() {
         assert_eq!(border.other, dress(colours).other);
     }
     assert_eq!(worn("", light).look.glow, Halo::NONE);
-    assert_eq!(worn("glow size=20", light).look.glow.color, 0x9914_bea5);
+    assert_eq!(worn("glow size=20", light).look.glow.color, 0x994c_c0b4);
     assert_eq!(
         worn("glow color=\"#112233\"", light).look.glow.color,
         0x9911_2233
@@ -726,7 +726,7 @@ fn a_theme_colours_only_what_the_file_leaves_open() {
         light,
     );
     let look = rules::over(&ruled.rules[0].looks, ruled.look(), ruled.usual_glow);
-    assert_eq!(look.glow.color, 0xff14_bea5);
+    assert_eq!(look.glow.color, 0xff4c_c0b4);
     assert_eq!(look.border.focused, dress(light).focused);
     assert_eq!(look.border.other, Shade::plain(0xff44_5566));
 }

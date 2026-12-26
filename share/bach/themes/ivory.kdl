@@ -1,0 +1,39 @@
+// Ivory: warm white, almost without colour. aurora.kdl beside it explains each colour.
+
+version 1
+
+dark {
+    background "#0d0d0e"
+    card "#151516"
+    chosen "#212123"
+    text "#ffffff"
+    soft-text "#e6e5e2"
+    quiet-text "#d3d2ce"
+    accent "#fffaf0"
+    accent-end "#b8b0a2"
+    accent-text "#f3e9d2"
+    on-accent "#141210"
+    focus "#e8e0cf"
+    ring "#f0e8d8"
+    glow "#d8d0c0"
+    error "#ff9f8f"
+    warning "#ffc24d"
+}
+
+light {
+    background "#f4f3f1"
+    card "#ffffff"
+    chosen "#e9e7e3"
+    text "#191817"
+    soft-text "#302e2c"
+    quiet-text "#5b5854"
+    accent "#4a4640"
+    accent-end "#1f1d1b"
+    accent-text "#3a3732"
+    on-accent "#ffffff"
+    focus "#3a3732"
+    ring "#3a3732"
+    glow "#7a7368"
+    error "#b3261e"
+    warning "#8f5200"
+}

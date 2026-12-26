@@ -10,7 +10,7 @@ use crate::row::{self, Label, Row, Stands};
 use crate::shape::Shape;
 use crate::told::{Area, Shades};
 
-pub const BLUE_TO_GREEN: Shades = [[0x33, 0xcc, 0xff, 0xff], [0x00, 0xff, 0x99, 0xff]];
+pub const GREEN_TO_VIOLET: Shades = [[0x2f, 0xf0, 0xa8, 0xff], [0x9a, 0x86, 0xff, 0xff]];
 const URGENT: [u8; 4] = [0xff, 0xb0, 0x2e, 0xff];
 const PLAIN: f32 = 0.38;
 const FLOATING: f32 = 0.62;

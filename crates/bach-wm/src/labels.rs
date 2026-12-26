@@ -8,7 +8,7 @@ use std::collections::BTreeMap;
 use std::sync::Arc;
 
 use bach_signs::icons::Places;
-use bach_theme::{Colours, GLOW};
+use bach_theme::{BUILT_IN, Colours};
 use bach_wm_model::WindowId;
 use bach_wm_model::finding::Finding;
 use bach_wm_model::tags::{CardTag, Tags, WindowTag};
@@ -232,7 +232,7 @@ impl Labels {
             scale: label.scale,
         });
         painter.paints(
-            self.colours.unwrap_or(GLOW.dark),
+            self.colours.unwrap_or(BUILT_IN.dark),
             self.field.wanted().into_iter().chain(wanted).collect(),
         );
     }

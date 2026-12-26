@@ -1,0 +1,39 @@
+// Reef: teal to apricot. aurora.kdl beside it explains each colour.
+
+version 1
+
+dark {
+    background "#0a1013"
+    card "#0f171b"
+    chosen "#172227"
+    text "#ffffff"
+    soft-text "#dbe5e8"
+    quiet-text "#d2dce1"
+    accent "#1fe0c8"
+    accent-end "#ffb27a"
+    accent-text "#7eeedb"
+    on-accent "#04140f"
+    focus "#2fdcc6"
+    ring "#7fd8b0"
+    glow "#3fd8bc"
+    error "#ff9db0"
+    warning "#ffd84d"
+}
+
+light {
+    background "#eef4f4"
+    card "#ffffff"
+    chosen "#e4efee"
+    text "#101c1e"
+    soft-text "#24343a"
+    quiet-text "#51626a"
+    accent "#1fc9b6"
+    accent-end "#ffb482"
+    accent-text "#006f66"
+    on-accent "#04140f"
+    focus "#008577"
+    ring "#008070"
+    glow "#36c4ae"
+    error "#b0124a"
+    warning "#7d5a00"
+}

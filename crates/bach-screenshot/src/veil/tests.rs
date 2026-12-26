@@ -2,7 +2,7 @@ use std::rc::Rc;
 
 use tiny_skia::{Color, Pixmap};
 
-use bach_theme::GLOW;
+use bach_theme::BUILT_IN;
 
 use super::*;
 
@@ -20,7 +20,7 @@ fn veil() -> Veil {
     Veil::new(
         Picture::new(WIDE, HIGH, dots.collect()).unwrap(),
         1.0,
-        GLOW.dark,
+        BUILT_IN.dark,
     )
 }
 
@@ -57,7 +57,9 @@ fn only_what_is_marked_keeps_its_brightness_behind_a_bright_edge() {
             if deep {
                 assert_eq!(seen, bright(x, y), "{x} {y}");
             } else if inside {
-                assert!(seen[1] >= 0xcc && seen[2] <= 0x33, "{x} {y} {seen:?}");
+                let [blue, green, red] = seen;
+                let is_the_edge = blue >= 0xa8 && green >= 0x86 && red <= 0x9a;
+                assert!(is_the_edge, "{x} {y} {seen:?}");
             }
         }
     }

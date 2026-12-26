@@ -386,7 +386,7 @@ impl Stage {
 
 #[test]
 fn the_mark_is_drawn_in_the_colours_of_the_theme() {
-    for (mode, accent) in [("dark", [0xff, 0xcc, 0x33]), ("light", [0xee, 0xb9, 0x2f])] {
+    for (mode, accent) in [("dark", [0xa8, 0xf0, 0x2f]), ("light", [0x9a, 0xd3, 0x1f])] {
         let mut stage = Stage::new();
         let own = stage.home.join(".config/bach");
         fs::create_dir_all(&own).unwrap();

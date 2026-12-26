@@ -1,0 +1,39 @@
+// Ember: coral to amber. aurora.kdl beside it explains each colour.
+
+version 1
+
+dark {
+    background "#0d0b11"
+    card "#15121a"
+    chosen "#221c27"
+    text "#ffffff"
+    soft-text "#ece2e4"
+    quiet-text "#dcd1d5"
+    accent "#ff6a4d"
+    accent-end "#ffb84d"
+    accent-text "#ffb088"
+    on-accent "#1f0803"
+    focus "#ff7a5c"
+    ring "#ff8f5a"
+    glow "#ff7a45"
+    error "#ff9db8"
+    warning "#ffe066"
+}
+
+light {
+    background "#f7f3f3"
+    card "#ffffff"
+    chosen "#f5e9e7"
+    text "#1f1519"
+    soft-text "#38292d"
+    quiet-text "#66545a"
+    accent "#ff7b5c"
+    accent-end "#ffb648"
+    accent-text "#a93a16"
+    on-accent "#1f0803"
+    focus "#d9481f"
+    ring "#d9531f"
+    glow "#ff8a50"
+    error "#b0124a"
+    warning "#7d5a00"
+}

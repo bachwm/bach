@@ -263,7 +263,7 @@ fn the_template_of_theme_kdl_shows_every_setting_with_the_values_that_are_built_
     );
     let usual = SHADES.iter().find(|(_, shade)| *shade == mode).unwrap().0;
     shows(&[
-        ("theme", THEME.contains("\n/-theme \"glow\"\n")),
+        ("theme", THEME.contains("\n/-theme \"aurora\"\n")),
         ("mode", THEME.contains(&format!("\n/-mode {usual}\n"))),
         ("accent", accent.is_some()),
         (

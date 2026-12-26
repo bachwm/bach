@@ -42,7 +42,7 @@ pub fn serves(line: OwnedFd, named: impl Fn(&str) -> Option<OsString>) -> Result
             ("lock", number) => {
                 let first = number == "1";
                 let saved = places.filter(|_| first).and_then(|places| places.saved());
-                let backdrop = saved.unwrap_or_else(|| Backdrop::plain(Tones::GLOW));
+                let backdrop = saved.unwrap_or_else(|| Backdrop::plain(Tones::BUILT_IN));
                 let texts = Rc::new(Texts::of_the_lock(&named));
                 let given = Given::new(&named, &texts, backdrop);
                 let [wayland, guard] = two(handles, "the lock")?;

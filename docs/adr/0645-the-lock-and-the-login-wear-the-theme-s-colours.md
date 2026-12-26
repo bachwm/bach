@@ -1,6 +1,6 @@
 # 0645: The lock and the login wear the theme's colours
 
-Status: Accepted
+Status: Accepted, partly superseded by 0680 (rules 3 and 4: the lock falls back to Aurora)
 
 ## Context
 

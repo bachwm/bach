@@ -15,7 +15,7 @@ use bach_signs::tmux::Beside;
 use rustix::event::{PollFd, PollFlags, Timespec, poll};
 use rustix::io::Errno;
 
-use crate::paint::BLUE_TO_GREEN;
+use crate::paint::GREEN_TO_VIOLET;
 use crate::row::Hit;
 use crate::told::{self, Shades, Told};
 
@@ -334,7 +334,7 @@ fn follow(
 }
 
 pub fn focus(news: &News) -> Shades {
-    news.focus.unwrap_or(BLUE_TO_GREEN)
+    news.focus.unwrap_or(GREEN_TO_VIOLET)
 }
 
 #[cfg(test)]

@@ -21,6 +21,7 @@ mod program {
             for (tool, does) in [
                 ("gsettings", "echo \"$3 $4\" >>\"$HOME/told\""),
                 ("pkill", "exit 1"),
+                ("busctl", "echo \"$*\" >>\"$HOME/bus\"; exit 1"),
             ] {
                 let tool = folder.join("bin").join(tool);
                 fs::write(&tool, format!("#!/bin/sh\n{does}\n")).unwrap();
@@ -79,8 +80,9 @@ mod program {
         }
     }
 
-    const DARK: &str = "color-scheme prefer-dark\naccent-color blue\ngtk-theme adw-gtk3-dark\n";
-    const LIGHT: &str = "color-scheme prefer-light\naccent-color blue\ngtk-theme adw-gtk3\n";
+    const DARK: &str = "color-scheme prefer-dark\naccent-color teal\ngtk-theme adw-gtk3-dark\n";
+    const LIGHT: &str = "color-scheme prefer-light\naccent-color teal\ngtk-theme adw-gtk3\n";
+    const RELOADS_MAKO: &str = "--user call --auto-start=no org.freedesktop.Notifications /fr/emersion/Mako fr.emersion.Mako Reload\n";
     const ORANGE: &str = "color-scheme prefer-light\naccent-color orange\ngtk-theme adw-gtk3\n";
 
     #[test]
@@ -98,6 +100,10 @@ mod program {
         let file = home.0.join("config/bach/theme.kdl");
         fs::write(file, "version 1\nmode light\naccent \"#ff8800\"\n").unwrap();
         home.waits_for(&[DARK, LIGHT, DARK, ORANGE].concat());
+        assert_eq!(
+            fs::read_to_string(home.0.join("bus")).unwrap(),
+            RELOADS_MAKO.repeat(4)
+        );
         drop(session);
         assert!(serves.0.wait().unwrap().success());
     }
@@ -120,7 +126,7 @@ mod program {
         let home = Home::new("theme-parts");
         let shipped = concat!(env!("CARGO_MANIFEST_DIR"), "/../../share/bach/desktop");
         let named = fs::read_to_string(format!("{shipped}/bar.css")).unwrap();
-        for (mode, ground, black) in [("dark", "0b0f14", "1c2430"), ("light", "ffffff", "25313c")] {
+        for (mode, ground, black) in [("dark", "0b0f16", "1c2430"), ("light", "ffffff", "25313c")] {
             let file = home.0.join("config/bach/theme.kdl");
             fs::write(&file, format!("version 1\nmode {mode}\n")).unwrap();
             assert!(home.runs(&["write"]).status.success());
@@ -152,6 +158,59 @@ mod program {
             fs::read_dir(home.0.join("run/bach-theme")).unwrap().count(),
             4
         );
+    }
+
+    #[test]
+    fn the_wallpaper_changes_with_the_theme_also_when_the_colours_stay() {
+        let home = Home::new("theme-wallpaper");
+        let tool = home.0.join("bin/swaybg");
+        let shows = "echo \"$$ $*\" >>\"$HOME/told\"\nexec sleep 20";
+        fs::write(&tool, format!("#!/bin/sh\n{shows}\n")).unwrap();
+        fs::set_permissions(&tool, fs::Permissions::from_mode(0o755)).unwrap();
+        let themes = home.0.join("config/bach/themes");
+        fs::create_dir_all(&themes).unwrap();
+        let aurora = concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../../share/bach/themes/aurora.kdl"
+        );
+        fs::copy(aurora, themes.join("sand.kdl")).unwrap();
+        for picture in ["aurora-dark.jpg", "sand-dark.jpg"] {
+            fs::write(themes.join(picture), "").unwrap();
+        }
+        let bach = UnixListener::bind(home.0.join("run/wayland-7")).unwrap();
+        let mut hangs = Ends(home.program(&["wallpaper"]).spawn().unwrap());
+        let (session, _) = bach.accept().unwrap();
+        let shown = |count: usize| {
+            let begun = Instant::now();
+            loop {
+                let told = fs::read_to_string(home.0.join("told")).unwrap_or_default();
+                if told.lines().count() == count {
+                    let last = told.lines().last().unwrap();
+                    let (id, words) = last.split_once(' ').unwrap();
+                    return (id.to_string(), words.to_string());
+                }
+                assert!(begun.elapsed() < Duration::from_secs(20), "{told}");
+                std::thread::sleep(Duration::from_millis(20));
+            }
+        };
+        let words = |name: &str| format!("--mode fill --image {}", themes.join(name).display());
+        let (first, said) = shown(1);
+        assert_eq!(said, words("aurora-dark.jpg"));
+        let choice = home.0.join("config/bach/theme.kdl");
+        fs::write(choice, "version 1\ntheme \"sand\"\n").unwrap();
+        let (second, said) = shown(2);
+        assert_eq!(said, words("sand-dark.jpg"));
+        let runs = |id: &str| fs::exists(format!("/proc/{id}")).unwrap();
+        let begun = Instant::now();
+        while runs(&first) {
+            assert!(begun.elapsed() < Duration::from_secs(20));
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        assert!(runs(&second));
+        drop(session);
+        assert!(hangs.0.wait().unwrap().success());
+        let ended = Command::new("kill").arg(second).status().unwrap();
+        assert!(ended.success());
     }
 
     #[test]

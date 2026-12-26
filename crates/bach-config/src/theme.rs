@@ -3,7 +3,7 @@ use std::collections::BTreeMap;
 use crate::syntax::{Entry, Node, Value};
 use crate::{Error, Errors, MAX_ERRORS, examine_as, leaf, version_first, wm};
 
-pub const USUAL: &str = "glow";
+pub const USUAL: &str = "aurora";
 pub const MAX_NAME_BYTES: usize = 64;
 pub const SHADES: [(&str, Shade); 2] = [("dark", Shade::Dark), ("light", Shade::Light)];
 
@@ -22,7 +22,7 @@ const READABLE: f64 = 4.5;
 const SEEN: f64 = 3.0;
 pub const STEPS: u8 = 16;
 
-const THEME_TAKES: &str = "`theme` takes the name of one theme in quotes, 1 to 64 bytes of letters, digits, `.`, `_` and `-` that begin with a letter, as in `theme \"glow\"`";
+const THEME_TAKES: &str = "`theme` takes the name of one theme in quotes, 1 to 64 bytes of letters, digits, `.`, `_` and `-` that begin with a letter, as in `theme \"aurora\"`";
 const MODE_TAKES: &str = "`mode` takes one of the words `dark` and `light`, without quotes";
 const ACCENT_TAKES: &str =
     "`accent` takes one colour written `\"#rrggbb\"`, as in `accent \"#33ccff\"`";
@@ -94,38 +94,38 @@ pub struct Theme {
     pub light: Colours,
 }
 
-pub const GLOW: Theme = Theme {
+pub const BUILT_IN: Theme = Theme {
     dark: Colours {
-        background: [0x0b, 0x0f, 0x14],
-        card: [0x10, 0x16, 0x1d],
-        chosen: [0x17, 0x20, 0x2a],
+        background: [0x0b, 0x0f, 0x16],
+        card: [0x10, 0x15, 0x1f],
+        chosen: [0x19, 0x1f, 0x2e],
         text: [0xff, 0xff, 0xff],
-        soft_text: [0xdb, 0xe3, 0xec],
-        quiet_text: [0xd3, 0xda, 0xe6],
-        accent: [0x33, 0xcc, 0xff],
-        accent_end: [0x00, 0xff, 0x99],
-        accent_text: [0x6d, 0xf0, 0xcf],
-        on_accent: [0x04, 0x14, 0x0f],
-        focus: [0x33, 0xcc, 0xff],
-        ring: [0x19, 0xe6, 0xbd],
-        glow: [0x14, 0xdc, 0xbe],
+        soft_text: [0xdd, 0xe2, 0xee],
+        quiet_text: [0xd5, 0xda, 0xea],
+        accent: [0x2f, 0xf0, 0xa8],
+        accent_end: [0x9a, 0x86, 0xff],
+        accent_text: [0xa8, 0xf0, 0xd2],
+        on_accent: [0x05, 0x13, 0x0f],
+        focus: [0x4f, 0xe8, 0xb4],
+        ring: [0x6f, 0xd0, 0xd8],
+        glow: [0x58, 0xd8, 0xc0],
         error: [0xff, 0xa0, 0x8f],
         warning: [0xff, 0xb0, 0x2e],
     },
     light: Colours {
-        background: [0xee, 0xf2, 0xf6],
+        background: [0xef, 0xf2, 0xf7],
         card: [0xff, 0xff, 0xff],
-        chosen: [0xe6, 0xee, 0xf3],
-        text: [0x11, 0x1a, 0x22],
-        soft_text: [0x25, 0x31, 0x3c],
-        quiet_text: [0x52, 0x60, 0x6d],
-        accent: [0x2f, 0xb9, 0xee],
-        accent_end: [0x14, 0xd9, 0x8c],
-        accent_text: [0x00, 0x70, 0x5f],
-        on_accent: [0x04, 0x14, 0x0f],
-        focus: [0x00, 0x88, 0xcc],
-        ring: [0x00, 0x95, 0x7a],
-        glow: [0x14, 0xbe, 0xa5],
+        chosen: [0xe7, 0xec, 0xf4],
+        text: [0x12, 0x18, 0x24],
+        soft_text: [0x27, 0x2f, 0x3e],
+        quiet_text: [0x54, 0x5d, 0x70],
+        accent: [0x1f, 0xd3, 0x9a],
+        accent_end: [0xa5, 0x94, 0xff],
+        accent_text: [0x00, 0x70, 0x4f],
+        on_accent: [0x05, 0x13, 0x0f],
+        focus: [0x00, 0x84, 0x5c],
+        ring: [0x3c, 0x74, 0xb8],
+        glow: [0x4c, 0xc0, 0xb4],
         error: [0xb3, 0x26, 0x1e],
         warning: [0x8f, 0x52, 0x00],
     },
@@ -461,7 +461,7 @@ fn faded(found: &BTreeMap<&str, (Colour, usize)>) -> Option<(f64, usize, &'stati
 mod tests {
     use super::*;
 
-    const FILE: &str = include_str!("../../../share/bach/themes/glow.kdl");
+    const FILE: &str = include_str!("../../../share/bach/themes/aurora.kdl");
 
     fn refused(file: &str) -> Vec<String> {
         let read = read(file.as_bytes()).unwrap_err();
@@ -473,14 +473,39 @@ mod tests {
     }
 
     #[test]
-    fn the_file_of_glow_holds_the_built_in_theme() {
-        assert_eq!(read(FILE.as_bytes()), Ok(GLOW));
+    fn the_file_of_aurora_holds_the_built_in_theme() {
+        assert_eq!(read(FILE.as_bytes()), Ok(BUILT_IN));
     }
 
     #[test]
-    fn a_file_with_nothing_but_its_version_is_glow_in_dark() {
+    fn every_theme_that_bach_brings_can_be_used() {
+        let folder = concat!(env!("CARGO_MANIFEST_DIR"), "/../../share/bach/themes");
+        let mut names = Vec::new();
+        for file in std::fs::read_dir(folder).unwrap() {
+            let path = file.unwrap().path();
+            let theme = read(&std::fs::read(&path).unwrap());
+            assert!(theme.is_ok(), "{path:?}: {theme:?}");
+            let name = path.file_stem().unwrap().to_str().unwrap().to_owned();
+            for shade in ["dark", "light"] {
+                let picture = format!("{folder}/../desktop/wallpapers/{name}-{shade}.jpg");
+                let shipped = name == USUAL && shade == "dark";
+                assert!(shipped || std::fs::exists(&picture).unwrap(), "{picture}");
+            }
+            names.push(name);
+        }
+        names.sort();
+        assert_eq!(
+            names,
+            [
+                "aurora", "dusk", "ember", "fern", "gilt", "glow", "ivory", "lagoon", "reef"
+            ]
+        );
+    }
+
+    #[test]
+    fn a_file_with_nothing_but_its_version_is_aurora_in_dark() {
         assert_eq!(chosen(""), Ok(Choice::default()));
-        assert_eq!(Choice::default().theme, "glow");
+        assert_eq!(Choice::default().theme, "aurora");
         assert_eq!(Choice::default().mode, Shade::Dark);
         assert!(read_choice(b"").is_err());
     }
@@ -574,10 +599,10 @@ mod tests {
 
     #[test]
     fn a_theme_whose_text_is_hard_to_read_is_refused_at_the_line_of_that_text() {
-        let broken = FILE.replacen("quiet-text \"#d3dae6\"", "quiet-text \"#5a6470\"", 1);
+        let broken = FILE.replacen("quiet-text \"#d5daea\"", "quiet-text \"#5a6470\"", 1);
         let at = FILE
             .lines()
-            .position(|line| line.contains("#d3dae6"))
+            .position(|line| line.contains("#d5daea"))
             .unwrap();
         let errors = read(broken.as_bytes()).unwrap_err();
         let [error] = errors.as_slice() else {
@@ -593,9 +618,9 @@ mod tests {
     #[test]
     fn words_have_to_be_readable_on_the_whole_fade_of_the_accent() {
         let broken = FILE
-            .replacen("accent \"#33ccff\"", "accent \"#000000\"", 1)
-            .replacen("accent-end \"#00ff99\"", "accent-end \"#ffffff\"", 1)
-            .replacen("on-accent \"#04140f\"", "on-accent \"#757575\"", 1);
+            .replacen("accent \"#2ff0a8\"", "accent \"#000000\"", 1)
+            .replacen("accent-end \"#9a86ff\"", "accent-end \"#ffffff\"", 1)
+            .replacen("on-accent \"#05130f\"", "on-accent \"#757575\"", 1);
         let errors = read(broken.as_bytes()).unwrap_err();
         let [error] = errors.as_slice() else {
             panic!("{errors:?}");
@@ -620,12 +645,12 @@ mod tests {
     fn an_accent_of_your_own_can_be_read_whatever_colour_it_is() {
         let steps = [0, 51, 102, 119, 128, 153, 204, 255];
         for shade in [Shade::Dark, Shade::Light] {
-            let usual = GLOW.colours(shade, None);
+            let usual = BUILT_IN.colours(shade, None);
             for red in steps {
                 for green in steps {
                     for blue in steps {
                         let accent = [red, green, blue];
-                        let mut colours = GLOW.colours(shade, Some(accent));
+                        let mut colours = BUILT_IN.colours(shade, Some(accent));
                         assert_eq!((colours.accent, colours.accent_end), (accent, accent));
                         assert_eq!((colours.text, colours.card), (usual.text, usual.card));
                         let mut of = |wanted: &str| {
@@ -647,10 +672,10 @@ mod tests {
     #[test]
     fn an_accent_that_can_be_read_stays_as_it_is() {
         let accent = [0xff, 0x80, 0x00];
-        let dark = GLOW.colours(Shade::Dark, Some(accent));
+        let dark = BUILT_IN.colours(Shade::Dark, Some(accent));
         assert_eq!([dark.accent_text, dark.focus, dark.ring], [accent; 3]);
         assert_eq!(dark.on_accent, [0; 3]);
-        let light = GLOW.colours(Shade::Light, Some(accent));
+        let light = BUILT_IN.colours(Shade::Light, Some(accent));
         assert_ne!(light.accent_text, accent);
     }
 }

@@ -1,6 +1,6 @@
 # 0641: The settings window follows the theme
 
-Status: Accepted
+Status: Accepted, partly superseded by 0680 (rules 1 and 3: Aurora is the theme that comes from memory)
 
 ## Context
 

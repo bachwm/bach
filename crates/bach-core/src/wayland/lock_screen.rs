@@ -110,7 +110,7 @@ impl Wanted {
     }
 
     pub(super) fn with(lit: &Lit, field: Option<&Field>, login: Option<&Login>) -> Self {
-        Self::over(lit, field, login, Backdrop::plain(Tones::GLOW))
+        Self::over(lit, field, login, Backdrop::plain(Tones::BUILT_IN))
     }
 
     pub(super) fn over(
@@ -666,7 +666,7 @@ fn the_wallpaper_is_made_ready_beforehand_and_left_out_at_a_second_start() {
             .sees(&lit())
             .is_some_and(|seen| wallpaper.is_on(&seen))
     });
-    let plain = painted(Backdrop::plain(Tones::GLOW));
+    let plain = painted(Backdrop::plain(Tones::BUILT_IN));
     assert!(!plain.is_on(&stage.sees(&lit()).unwrap()));
     let Stage {
         mut bench,
@@ -704,7 +704,10 @@ fn the_wallpaper_is_made_ready_beforehand_and_left_out_at_a_second_start() {
 fn the_lock_is_dark_in_the_colours_of_the_theme_also_when_the_mode_is_light() {
     let home = Home::new("theme");
     let theme = home.0.join(".config/bach/theme.kdl");
-    for (written, tones) in [(ORANGE, orange()), ("version 1\nmode light\n", Tones::GLOW)] {
+    for (written, tones) in [
+        (ORANGE, orange()),
+        ("version 1\nmode light\n", Tones::BUILT_IN),
+    ] {
         fs::write(&theme, written).unwrap();
         let (bench, troubles) = prepared(&home);
         assert_eq!(troubles, [""; 0]);

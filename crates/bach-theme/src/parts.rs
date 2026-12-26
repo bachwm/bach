@@ -28,7 +28,7 @@ const TERMINAL: [(Shade, [&str; 16]); 2] = [
 ];
 const TELLS: &str =
     "pkill -USR1 -u \"$(id -u)\" -f '^kitty --config /usr/share/bach/desktop/kitty[.]conf( |$)'
-pkill -0 -u \"$(id -u)\" -x mako && makoctl reload";
+busctl --user call --auto-start=no org.freedesktop.Notifications /fr/emersion/Mako fr.emersion.Mako Reload";
 
 pub fn write(followed: &Followed) -> Result<(), String> {
     let folder = env::var_os("XDG_RUNTIME_DIR").ok_or("XDG_RUNTIME_DIR names no folder")?;

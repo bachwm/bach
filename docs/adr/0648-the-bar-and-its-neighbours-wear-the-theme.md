@@ -1,6 +1,6 @@
 # 0648: The bar and its neighbours wear the theme
 
-Status: Accepted
+Status: Accepted, partly superseded by 0680 (rule 1: the shipped colours are those of Aurora) and 0681 (rule 4: how mako is told)
 
 ## Context
 

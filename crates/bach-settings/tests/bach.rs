@@ -17,7 +17,7 @@ mod bach {
     use bach_settings::painter::Painter;
     use bach_settings::plan::{Fitted, Plan, plan};
     use bach_settings::told::{Refused, State, Turn};
-    use bach_theme::{Colours, GLOW};
+    use bach_theme::{BUILT_IN, Colours};
     use serde_json::{Value, json};
     use wayland_client::Connection;
 
@@ -235,7 +235,7 @@ mod bach {
                 pointer: AWAY,
                 page,
                 faces: Rc::new(Faces::built_in().unwrap()),
-                colours: GLOW.dark,
+                colours: BUILT_IN.dark,
             }
         }
 
@@ -439,10 +439,10 @@ mod bach {
         let config = stage.control.path.with_extension("config");
         fs::create_dir_all(config.join("bach")).unwrap();
         fs::write(config.join("bach/theme.kdl"), "version 1\nmode light\n").unwrap();
-        stage.colours = GLOW.light;
+        stage.colours = BUILT_IN.light;
         stage.reads("the light colours");
         fs::remove_dir_all(&config).unwrap();
-        stage.colours = GLOW.dark;
+        stage.colours = BUILT_IN.dark;
         stage.reads("the usual colours again");
     }
 

@@ -14,7 +14,7 @@ use bach_screenshot::pick::Area;
 use bach_screenshot::picture::Picture;
 use bach_screenshot::piece::{Ink, Tool, Wide};
 use bach_screenshot::veil::{Shows, Veil};
-use bach_theme::GLOW;
+use bach_theme::BUILT_IN;
 
 const SCREEN: (u32, u32) = (1920, 1080);
 const WINDOW: Dots = Dots {
@@ -95,10 +95,10 @@ fn main() -> Result<(), Box<dyn Error>> {
     let folder = Path::new(&folder);
     fs::create_dir_all(folder)?;
     let looks = [
-        ("en", GLOW.dark),
-        ("ru", GLOW.dark),
-        ("he", GLOW.dark),
-        ("en-light", GLOW.light),
+        ("en", BUILT_IN.dark),
+        ("ru", BUILT_IN.dark),
+        ("he", BUILT_IN.dark),
+        ("en-light", BUILT_IN.light),
     ];
     for (name, colours) in looks {
         let look = Look::new(colours).ok_or("no font")?;

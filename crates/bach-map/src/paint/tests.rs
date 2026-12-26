@@ -3,7 +3,7 @@ use crate::map::Tile;
 
 const COLOURS: Colours = Colours {
     text: [1.0, 1.0, 1.0, 1.0],
-    focus: BLUE_TO_GREEN,
+    focus: GREEN_TO_VIOLET,
 };
 
 fn area(x: f64, y: f64, width: f64, height: f64) -> Area {
@@ -54,10 +54,10 @@ fn the_frame_and_the_tiles_stand_in_the_middle_of_the_bar() {
     assert_eq!(at(&seen, 5, 23), [0; 4]);
     assert_eq!(at(&seen, 60, 6), [255; 4]);
     assert_eq!(at(&seen, 60, 40 - 1), [255; 4]);
-    let [blue, green, _, solid] = at(&seen, 16, 12);
-    assert!(blue > 0xe0 && green > 0xc8 && solid == 255);
+    let [blue, green, red, solid] = at(&seen, 16, 12);
+    assert!(blue < 0xb8 && green > 0xe0 && red < 0x40 && solid == 255);
     let [blue, green, red, _] = at(&seen, 61, 34);
-    assert!(blue < 0xb0 && green > 0xf0 && red < 0x10);
+    assert!(blue > 0xf0 && green < 0x98 && red > 0x88);
     let [.., plain] = at(&seen, 90, 23);
     assert!((94..100).contains(&plain), "{plain}");
     let big = drawn(&map, 0.0, (132, 46), 2);

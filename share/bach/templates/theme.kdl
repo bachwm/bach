@@ -11,11 +11,20 @@
 version 1
 
 
-// The theme, by its name. `glow` is Bach's own. Your own ones are files in
-// ~/.config/bach/themes: the theme "sand" is the file sand.kdl there. To make
-// one, copy /usr/share/bach/themes/glow.kdl.
+// The theme, by its name:
+//
+//   aurora   green to violet          gilt     gold on midnight blue
+//   glow     blue to green            dusk     violet to rose
+//   lagoon   turquoise to lime        fern     lime to green
+//   reef     teal to apricot          ivory    warm white, almost no colour
+//   ember    coral to amber
+//
+// Your own ones are files in ~/.config/bach/themes: the theme "sand" is the
+// file sand.kdl there. To make one, copy /usr/share/bach/themes/aurora.kdl.
+// Bach's desktop also changes its wallpaper with the theme. For "sand" it takes
+// sand-dark.jpg and sand-light.jpg from the same folder, when they are there.
 
-/-theme "glow"
+/-theme "aurora"
 
 
 // Whether everything is `dark` or `light`. Every theme has colours for both.

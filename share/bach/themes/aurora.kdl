@@ -1,0 +1,75 @@
+// Aurora, the theme Bach starts with: green to violet, like northern lights.
+//
+// A theme names its colours by what they are for, once for dark and once for
+// light. To make one of your own, copy this file to
+// ~/.config/bach/themes/NAME.kdl, change the colours, and write
+// `theme "NAME"` into ~/.config/bach/theme.kdl.
+//
+// Every colour has to be there, in both blocks. Text has to be readable: a
+// theme in which it is not is refused, with the line and the reason.
+
+version 1
+
+dark {
+    // What the window is filled with.
+    background "#0b0f16"
+
+    // Lists and questions that lie over the window.
+    card "#10151f"
+
+    // The line or button that is chosen.
+    chosen "#191f2e"
+
+    // What you read first.
+    text "#ffffff"
+
+    // The names of settings.
+    soft-text "#dde2ee"
+
+    // Notes and hints.
+    quiet-text "#d5daea"
+
+    // Edges and buttons that stand out begin with this colour
+    accent "#2ff0a8"
+    // and fade to this one.
+    accent-end "#9a86ff"
+
+    // Words that stand out.
+    accent-text "#a8f0d2"
+
+    // Words on a button in the accent colour.
+    on-accent "#05130f"
+
+    // The edge around what the keyboard is on.
+    focus "#4fe8b4"
+
+    // The ring around the monitor that is chosen.
+    ring "#6fd0d8"
+
+    // The light around edges.
+    glow "#58d8c0"
+
+    // What went wrong.
+    error "#ffa08f"
+
+    // What needs you soon.
+    warning "#ffb02e"
+}
+
+light {
+    background "#eff2f7"
+    card "#ffffff"
+    chosen "#e7ecf4"
+    text "#121824"
+    soft-text "#272f3e"
+    quiet-text "#545d70"
+    accent "#1fd39a"
+    accent-end "#a594ff"
+    accent-text "#00704f"
+    on-accent "#05130f"
+    focus "#00845c"
+    ring "#3c74b8"
+    glow "#4cc0b4"
+    error "#b3261e"
+    warning "#8f5200"
+}

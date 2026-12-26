@@ -612,7 +612,7 @@ mod tests {
                     };
                     assert!(area.width < 440 && area.height < 80, "{area:?}");
                     let dots = picture.dots(area);
-                    let is_the_caret = |dot: &[u8; 4]| *dot == [0xff, 0xcc, 0x33, 0xff];
+                    let is_the_caret = |dot: &[u8; 4]| *dot == [0xa8, 0xf0, 0x2f, 0xff];
                     let caret = dots
                         .as_chunks::<4>()
                         .0

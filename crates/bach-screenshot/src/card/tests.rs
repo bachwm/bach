@@ -1,4 +1,4 @@
-use bach_theme::GLOW;
+use bach_theme::BUILT_IN;
 
 use super::*;
 
@@ -29,7 +29,7 @@ fn a_path_stands_in_two_lines() {
 
 #[test]
 fn a_long_text_keeps_its_end() {
-    let look = Look::new(GLOW.dark).unwrap();
+    let look = Look::new(BUILT_IN.dark).unwrap();
     let face = &look.faces.medium;
     let whole = "/a/very/long/path/that/goes/on/and/on/until/it/does/not/fit";
     assert_eq!(shortened(face, whole, 14.0, 2000.0), whole);
@@ -42,7 +42,7 @@ fn a_long_text_keeps_its_end() {
 
 #[test]
 fn every_text_finds_room_in_each_language_and_the_font_has_its_letters() {
-    let look = Look::new(GLOW.dark).unwrap();
+    let look = Look::new(BUILT_IN.dark).unwrap();
     let face = &look.faces.medium;
     let titles = [
         Title::SavedAndCopied,
@@ -85,7 +85,7 @@ fn a_click_finds_the_button_that_is_seen_there() {
 
 #[test]
 fn any_picture_fits_and_what_is_lit_looks_different() {
-    let look = Look::new(GLOW.dark).unwrap();
+    let look = Look::new(BUILT_IN.dark).unwrap();
     let texts = texts("C");
     for size in [(1, 1), (3840, 20), (20, 2160), (3840, 2160)] {
         let mut card = card(size, false);
@@ -103,7 +103,7 @@ fn any_picture_fits_and_what_is_lit_looks_different() {
 
 #[test]
 fn a_small_screen_gets_a_card_with_every_button() {
-    let look = Look::new(GLOW.dark).unwrap();
+    let look = Look::new(BUILT_IN.dark).unwrap();
     let texts = texts("C");
     for room in [(640.0, 360.0), (400.0, 300.0), (300.0, 260.0)] {
         for leftwards in [false, true] {
@@ -134,7 +134,10 @@ fn a_card_goes_eight_seconds_after_the_mouse_left_it() {
 
 #[test]
 fn a_card_has_the_colours_it_is_given() {
-    for (colours, other) in [(GLOW.dark, GLOW.light), (GLOW.light, GLOW.dark)] {
+    for (colours, other) in [
+        (BUILT_IN.dark, BUILT_IN.light),
+        (BUILT_IN.light, BUILT_IN.dark),
+    ] {
         let look = Look::new(colours).unwrap();
         let mut card = card((400, 200), false);
         let drawn = card.paint(&look, &texts("C")).unwrap();

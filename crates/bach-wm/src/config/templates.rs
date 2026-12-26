@@ -15,7 +15,7 @@ fn read(text: &str) -> Settings {
 
 fn alike(settings: Settings) -> Settings {
     let mut settings = settings;
-    settings.wears(dress(bach_theme::GLOW.dark));
+    settings.wears(dress(bach_theme::BUILT_IN.dark));
     settings.looks = Looks::default();
     settings
 }

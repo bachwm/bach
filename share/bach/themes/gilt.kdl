@@ -1,0 +1,39 @@
+// Gilt: gold on midnight blue. aurora.kdl beside it explains each colour.
+
+version 1
+
+dark {
+    background "#0a0c14"
+    card "#10131d"
+    chosen "#1b1f2c"
+    text "#ffffff"
+    soft-text "#e6e3dc"
+    quiet-text "#d6d3cb"
+    accent "#ffdf8c"
+    accent-end "#e2953a"
+    accent-text "#f7d27a"
+    on-accent "#1a1200"
+    focus "#f0bc4a"
+    ring "#f0bc4a"
+    glow "#e8b040"
+    error "#ff9c8c"
+    warning "#ff9f55"
+}
+
+light {
+    background "#f5f4f0"
+    card "#ffffff"
+    chosen "#eeeadf"
+    text "#15171f"
+    soft-text "#2c2f3a"
+    quiet-text "#585a63"
+    accent "#f2c24d"
+    accent-end "#d99a2b"
+    accent-text "#7a5500"
+    on-accent "#1a1200"
+    focus "#a06d00"
+    ring "#a06d00"
+    glow "#dda935"
+    error "#b3261e"
+    warning "#9a4200"
+}

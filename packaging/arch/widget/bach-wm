@@ -1,7 +1,7 @@
 #!/bin/bash
 
 case "$*" in
-  'msg --json settings') echo '{"border":{"focused":"#33ccff","focused_to":"#00ff99"}}' ;;
+  'msg --json settings') echo '{"border":{"focused":"#2ff0a8","focused_to":"#9a86ff"}}' ;;
   'msg watch windows workspaces monitors')
     jq --null-input --compact-output '
       def window($id; $workspace; $app; $x): {

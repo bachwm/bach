@@ -37,7 +37,7 @@ pub fn serves(line: OwnedFd, named: impl Fn(&str) -> Option<OsString>) -> Result
             ("picture", _) => backdrop = shared(handles),
             ("start", _) => {
                 let texts = Rc::new(Texts::of_the_login(&named));
-                let backdrop = backdrop.unwrap_or_else(|| Backdrop::plain(Tones::GLOW));
+                let backdrop = backdrop.unwrap_or_else(|| Backdrop::plain(Tones::BUILT_IN));
                 let given = Given::new(&named, &texts, backdrop);
                 let [wayland, guard] = two(handles, "the start")?;
                 let asking = Asking::new(Line::from(guard), a_secret(), texts, Instant::now());
