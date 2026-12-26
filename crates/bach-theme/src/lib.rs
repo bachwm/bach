@@ -1,0 +1,181 @@
+use std::ffi::OsString;
+use std::path::{Path, PathBuf};
+use std::time::Duration;
+
+use bach_config::MAX_BYTES;
+use bach_config::theme::{Choice, PARTS, Theme, USUAL, read, read_choice};
+use bach_file::{full, told, whole};
+
+pub use bach_config::theme::{
+    Colour, Colours, GLOW, Part, SHADES, STEPS, Shade, between, contrast,
+};
+
+pub const LOOKS_EVERY: Duration = Duration::from_secs(1);
+
+const FILE: &str = "theme.kdl";
+const BY_HAND: &str = "bach-theme-mode";
+const THEMES: &str = "themes";
+const SHARED: &str = "/usr/share/bach";
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct Found {
+    path: PathBuf,
+    bytes: bach_file::Read,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct Files {
+    choice: Option<Found>,
+    theme: Option<Found>,
+    by_hand: Option<Shade>,
+}
+
+pub struct Followed {
+    own: Option<PathBuf>,
+    shared: PathBuf,
+    by_hand: Option<PathBuf>,
+    files: Option<Files>,
+    choice: Choice,
+    theme: Theme,
+    held: Option<Shade>,
+}
+
+impl Followed {
+    pub fn named(named: impl Fn(&str) -> Option<OsString>) -> Followed {
+        let own = bach_file::of_settings(&named).map(|config| config.join("bach"));
+        Followed::at(own, SHARED.into(), by_hand(named))
+    }
+
+    fn at(own: Option<PathBuf>, shared: PathBuf, by_hand: Option<PathBuf>) -> Followed {
+        Followed {
+            own,
+            shared,
+            by_hand,
+            files: None,
+            choice: Choice::default(),
+            theme: GLOW,
+            held: None,
+        }
+    }
+
+    pub fn colours_of(&self, part: Part) -> Colours {
+        self.theme.colours(self.mode_of(part), self.choice.accent)
+    }
+
+    pub fn mode_of(&self, part: Part) -> Shade {
+        let always = self.choice.always.get(&part).copied();
+        always.unwrap_or(self.mode())
+    }
+
+    pub fn mode(&self) -> Shade {
+        self.held.unwrap_or(self.choice.mode)
+    }
+
+    pub fn dark(&self) -> Colours {
+        self.theme.colours(Shade::Dark, self.choice.accent)
+    }
+
+    pub fn looks(&mut self, say: impl Fn(&str)) -> bool {
+        let before = self.all();
+        let begins = self.files.is_none();
+        let choice = self.own.as_ref().map(|own| found(own.join(FILE)));
+        let chosen = match choice.as_ref().map(chosen) {
+            None => Ok(Choice::default()),
+            Some(chosen) => chosen,
+        };
+        let theme = chosen.as_ref().ok().and_then(|choice| self.worn(choice));
+        let files = Files {
+            choice,
+            theme,
+            by_hand: self.chosen_by_hand(),
+        };
+        if self.files.as_ref() == Some(&files) {
+            return false;
+        }
+        let problems = match chosen {
+            Err(problems) => problems,
+            Ok(choice) => match files.theme.as_ref().map_or(Ok(GLOW), worn) {
+                Ok(theme) => {
+                    self.theme = theme;
+                    self.choice = choice;
+                    Vec::new()
+                }
+                Err(problems) => {
+                    if begins {
+                        self.choice = choice;
+                    }
+                    problems
+                }
+            },
+        };
+        if problems.is_empty() {
+            self.held = files.by_hand;
+        } else {
+            self.held = files.by_hand.or(self.held);
+            problems.iter().for_each(|problem| say(problem));
+            say(if begins {
+                "starting with the theme `glow` instead"
+            } else {
+                "going on with the colours from before"
+            });
+        }
+        self.files = Some(files);
+        self.all() != before
+    }
+
+    fn all(&self) -> [(Shade, Colours); PARTS.len()] {
+        PARTS.map(|(_, part)| (self.mode_of(part), self.colours_of(part)))
+    }
+
+    fn chosen_by_hand(&self) -> Option<Shade> {
+        let path = self.by_hand.as_ref()?;
+        let bytes = whole(path, MAX_BYTES).ok()?;
+        let saved = |path: &Path| path.metadata().ok()?.modified().ok();
+        let file = self.own.as_ref().and_then(|own| saved(&own.join(FILE)));
+        let counts = file.is_none_or(|file| saved(path).is_some_and(|by_hand| by_hand >= file));
+        let shades = SHADES.into_iter().filter(|_| counts);
+        let mut named = shades.filter(|(name, _)| name.as_bytes() == bytes.trim_ascii());
+        named.next().map(|(_, shade)| shade)
+    }
+
+    fn worn(&self, choice: &Choice) -> Option<Found> {
+        let name = format!("{}.kdl", choice.theme);
+        let own = self.own.as_ref().map(|own| own.join(THEMES).join(&name));
+        let own = own.map(found).filter(|own| own.bytes != Ok(None));
+        if own.is_some() || choice.theme == USUAL {
+            return own;
+        }
+        Some(found(self.shared.join(THEMES).join(&name)))
+    }
+}
+
+pub fn by_hand(named: impl Fn(&str) -> Option<OsString>) -> Option<PathBuf> {
+    Some(full(&named, "XDG_RUNTIME_DIR")?.join(BY_HAND))
+}
+
+fn found(path: PathBuf) -> Found {
+    let bytes = bach_file::read(&path);
+    Found { path, bytes }
+}
+
+fn chosen(file: &Found) -> Result<Choice, Vec<String>> {
+    match &file.bytes {
+        Err(why) => Err(vec![why.clone()]),
+        Ok(None) => Ok(Choice::default()),
+        Ok(Some(bytes)) => read_choice(bytes).map_err(|errors| told(&file.path, &errors)),
+    }
+}
+
+fn worn(file: &Found) -> Result<Theme, Vec<String>> {
+    match &file.bytes {
+        Err(why) => Err(vec![why.clone()]),
+        Ok(None) => Err(vec![format!(
+            "there is no theme of that name: {} is missing",
+            file.path.display()
+        )]),
+        Ok(Some(bytes)) => read(bytes).map_err(|errors| told(&file.path, &errors)),
+    }
+}
+
+#[cfg(test)]
+mod tests;

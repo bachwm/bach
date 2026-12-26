@@ -1,0 +1,13 @@
+[Trigger]
+Operation = Remove
+Type = Path
+Target = usr/bin/bach
+Target = usr/lib/lib*.so*
+Target = usr/lib/security/*.so
+
+[Action]
+Description = Checking what a running Bach and the login still need...
+When = PreTransaction
+Exec = /usr/bin/bachctl may-go
+NeedsTargets
+AbortOnFail

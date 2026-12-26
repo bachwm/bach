@@ -1,0 +1,49 @@
+@define-color bach_ground #0b0f14;
+@define-color bach_text #dbe3ec;
+@define-color bach_dim #a7aeb6;
+@define-color bach_faint #80868e;
+@define-color bach_strong #ffffff;
+@define-color bach_accent #33ccff;
+@define-color bach_line #33ccff;
+@define-color bach_good #6df0cf;
+@define-color bach_warning #ffb02e;
+@define-color bach_urgent #ffa08f;
+
+@define-color bach_workspace alpha(@bach_strong, 0.07);
+@define-color bach_workspace_text @bach_dim;
+@define-color bach_edge alpha(@bach_strong, 0.10);
+@define-color bach_icon @bach_dim;
+@define-color bach_focused alpha(@bach_accent, 0.22);
+@define-color bach_focused_icon @bach_strong;
+
+* {
+    font-family: Manrope, "Symbols Nerd Font", sans-serif;
+    font-size: 14px;
+    font-weight: 500;
+    border: none;
+    min-height: 0;
+}
+
+window#waybar {
+    background: alpha(@bach_ground, 0.82);
+    color: @bach_text;
+}
+
+tooltip {
+    background: @bach_ground;
+    border: 1px solid alpha(@bach_line, 0.5);
+    border-radius: 10px;
+}
+
+tooltip label { color: @bach_text; }
+
+.modules-left { padding-left: 8px; }
+#custom-title { color: @bach_dim; }
+
+#tray, #network, #wireplumber, #battery, #custom-layout, #clock { padding: 0 10px; }
+#clock { padding-right: 16px; }
+
+#network.disconnected, #wireplumber.muted { color: @bach_faint; }
+#battery.charging { color: @bach_good; }
+#battery.low:not(.charging) { color: @bach_warning; }
+#battery.empty:not(.charging) { color: @bach_urgent; }

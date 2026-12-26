@@ -1,0 +1,8 @@
+post_install() {
+  echo 'Bach is installed. Choose "Bach" at your login screen.'
+  echo 'For the login screen of Bach, install bach-login and run: sudo bachctl login setup gui'
+}
+
+post_upgrade() {
+  echo 'Bach is updated. A session that runs keeps the old version until you log out of it.'
+}

@@ -1,0 +1,38 @@
+# 0397: `bach-lock` is a lock program like any other
+
+Status: Accepted
+
+## Context
+
+ADR 0396 made the drawing of Bach's lock screen. What surrounds it exists too: Bach locks by itself (ADR 0382), starts the lock program and starts it again (ADR 0383), and opens the session on the word of its guard (ADR 0390). What was missing is the program itself. It hears the keys, passes on what was typed and covers every screen.
+
+It has to do three things. The lock must withstand what broke other locks (`attacks.md`). It must cope with monitors that come and go while the session is locked, which other lock screens get wrong. And each of Bach's tools must be replaceable by somebody else's (RFC 0056).
+
+## Decision
+
+1. **`bach-lock` speaks `guarded 1` and has no other way in.** It uses what `contracts.md` and the Wayland protocols offer, and Bach treats it like any program with that contract. Only Bach can start it. Started by anybody else it says so and ends.
+2. **One loop draws, hears the keys and says `well` every 4 seconds.** So Bach notices when it stands still. It never waits while it sends: when a line takes nothing more or is closed, the program ends, and Bach starts it anew.
+3. **The slow work is done beforehand.** When Bach asks it to prepare, it reads `lock.kdl` and makes the wallpaper small and soft. It keeps the result as plain colours in `$XDG_CACHE_HOME/bach-lock/background`, which only the person can read, and writes that file under another name first. At the lock it reads only this file, and only when its length fits to the byte. No picture format is decoded while the session is locked. From the second start under one lock on it does without the file too, since that may be what broke the first.
+4. **When the wallpaper cannot be used, the background is the plain one,** and `bachctl status` says why. The result of an earlier time is removed then, also when the new one cannot be written, so that the lock shows what the status says.
+5. **`lock.kdl` holds one setting, `background "PATH"`,** with a path from the root or from the home folder (`~/`). `bach-config` reads it by the rules of the other settings files: it begins with `version 1`, and a mistake is told with its line.
+6. **The field keeps the four rules of the contract, and says in words what happens:** type, press Enter, checking, wrong password, how long to wait, what PAM says, and why no password can be checked. It shows the keyboard layout as a short word such as `en`, that Caps Lock is on, that Num Lock is off once a key of the number pad typed nothing, and how many passwords were wrong since the lock. All that PAM says about one password stays until the next one is sent. When it does not fit under the field, it is shown page by page, each for 6 seconds, with a line such as "1 of 2" below.
+7. **`libxkbcommon` says what a key types,** with the keymap that Bach hands over. So dead keys and the person's own compose file work as in the apps. A key together with Ctrl, Alt or Super types nothing. Only Backspace repeats while it is held, until another key is pressed, the keymap changes or the field goes to another screen. An accent that waits for its letter goes along to that screen, an Enter that does nothing leaves it alone, and it is forgotten with the rest when nobody types for 30 seconds.
+8. **What is typed stays in one place.** The new crate `bach-secret` holds it, for the lock program, the guard and the checker: one buffer of fixed size that is never written to the swap space, wiped in a way the compiler cannot leave out. It was a file of `bach-guard`. In all of these only this crate and the guard's `pam.rs` have `unsafe` code. `bach-lock` marks itself as not dumpable, so a crash leaves no memory file and no other program of the person can look into it.
+9. **Screens may come, go and change at any time.** Each lit screen has a surface of its own. What was typed and a check that is running belong to the program and not to a screen, so nothing is lost when one goes. The field is on the screen with the pointer, or on the first one. Each screen is drawn dot for dot at its own scale. It has at most two pictures, and only the parts that changed are written.
+10. **The pointer is hidden** until it is moved, again 3 seconds after it came to rest, and with each key.
+11. **The clock follows the time zone of the system.** It is drawn anew with each minute and when somebody sets the time. `tz-rs` reads the zone; that crate forbids itself `unsafe` code.
+12. **The dependencies:** `wayland-client`, `wayland-protocols` and `rustix`, as in `bach-wm`; `xkbcommon`, which Smithay uses already; and `tz-rs`, the only one that is new. `bach-core` may use `bach-lock` in its tests alone. There the real program runs on a thread against the real server.
+
+## Consequences
+
+- The lock screen works with `program "bach-lock"` and `contract "guarded 1"` in the `lock` block. It is not the default yet, and it does not stand in for other programs yet. Before it is used on a real session comes a stage: Bach in a window, locked by a program of your choice.
+- There is no sign for the finger. It comes with the fingerprint.
+- **Making it showed one fault of Bach's.** A lock surface was first told the scale of the screen under the pointer, and a moment later that of its own screen. So every other screen was drawn in a wrong size first. Each one is told its own scale from the start now.
+- **Limits.** The Wayland library keeps the numbers of the last keys in its own buffers, and nobody can wipe those. Where the system lets a program keep no memory out of the swap space, `bach-lock` says so on its error output, as the guard does, and works all the same.
+- Tests with the real program against the real server (`wayland/lock_screen.rs`): it sends what was typed and ends when the guard opens; Enter pressed 1,000 times and held in an empty field starts nothing; a password that is too long is refused whole, the longest one is sent; the guard hears whenever something stands in the field and when nothing does; every screen is covered dot for dot while screens come, go, turn and change their scale; the screen with the field goes while a password is checked; an accent typed on one screen gets its letter on another; all that PAM says at once is shown; the wallpaper is prepared and left out at a second start; a lock that belongs to another program is given back.
+- One more test types a password of random letters, sends it once and takes it back once, and then searches the whole memory of its process: the password is nowhere, and 20,000 presses of Enter make that memory no larger.
+- The VM part `--locked` ends with a run of `bach-lock` beside the real guard and PAM. The lock key locks. Two screens are pulled out and put back. The first goes and another comes while a wrong password is being checked, and the test's PAM file holds that check up until then. Enter is held. The lock screen is killed. After each of these the session is locked and every lit screen shows only the lock. The right password opens it, twice. Neither the black box nor what was printed holds a password, and the black box holds neither the program's name nor the path of the wallpaper. What Bach prints may name both, as with every program (ADR 0266).
+
+## In plain words
+
+This is the lock screen itself. You press the lock key, each screen shows your blurred wallpaper and the clock, and one of them the glowing field for your password. The program cannot open anything: it passes on what you typed, and Bach's guard decides. You can plug and unplug screens while it is locked, even in the moment when your password is being checked. When the lock screen crashes, the session stays locked and the lock screen comes back.

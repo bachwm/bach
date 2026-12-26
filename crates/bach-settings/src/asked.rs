@@ -1,0 +1,327 @@
+use crate::desk::{self, Stand, Way};
+use crate::told::{Mode, Monitor, State, Turn, on_the_desk};
+
+pub const PERCENTS: [u32; 9] = [100, 125, 150, 175, 200, 225, 250, 275, 300];
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Wish {
+    Mode(Mode),
+    Percent(u32),
+    Turn(Turn),
+    Mirror(Option<u64>),
+    Lit(bool),
+    Move(Way),
+    Main,
+    Drop { x: i64, y: i64, snap: i64 },
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Change {
+    pub saw: Option<u64>,
+    pub lines: Vec<String>,
+}
+
+impl Change {
+    pub fn written(&self) -> String {
+        let saw = self
+            .saw
+            .map_or_else(|| "none".to_owned(), |saw| saw.to_string());
+        let mut written = format!("change {saw}\n");
+        for line in &self.lines {
+            written.push_str(line);
+            written.push('\n');
+        }
+        written.push_str("apply\n");
+        written
+    }
+}
+
+pub fn desk(state: &State) -> Vec<Stand> {
+    state
+        .plugged()
+        .filter_map(|(id, monitor)| {
+            let shows = monitor.on_the_desk()?;
+            let (width, height) = shows.size();
+            Some(Stand {
+                id,
+                x: shows.x,
+                y: shows.y,
+                width,
+                height,
+            })
+        })
+        .collect()
+}
+
+pub fn sizes(modes: &[Mode]) -> Vec<(u32, u32)> {
+    let mut sizes = Vec::new();
+    for mode in modes {
+        if !sizes.contains(&mode.size()) {
+            sizes.push(mode.size());
+        }
+    }
+    let best = usize::from(!sizes.is_empty());
+    if let Some(rest) = sizes.get_mut(best..) {
+        rest.sort_by_key(|(width, height)| {
+            std::cmp::Reverse((u64::from(*width) * u64::from(*height), *width))
+        });
+    }
+    sizes
+}
+
+pub fn rates(modes: &[Mode], size: (u32, u32)) -> Vec<Mode> {
+    let mut rates: Vec<Mode> = modes
+        .iter()
+        .filter(|mode| mode.size() == size)
+        .copied()
+        .collect();
+    rates.sort_by_key(|mode| std::cmp::Reverse(mode.mhz));
+    rates.dedup();
+    rates
+}
+
+pub fn best_of(modes: &[Mode], size: (u32, u32)) -> Option<Mode> {
+    modes
+        .first()
+        .filter(|best| best.size() == size)
+        .copied()
+        .or_else(|| rates(modes, size).first().copied())
+}
+
+pub fn may_go_dark(state: &State, id: u64) -> bool {
+    let Some(monitor) = state.monitor(id) else {
+        return false;
+    };
+    let others = desk(state).iter().any(|one| one.id != id);
+    !state.is_copied(id) && (others || monitor.on_the_desk().is_none())
+}
+
+pub fn may_copy(state: &State, id: u64, copied: u64) -> bool {
+    let stands = state
+        .monitor(copied)
+        .is_some_and(|monitor| monitor.on_the_desk().is_some());
+    id != copied && stands && !state.is_copied(id)
+}
+
+fn rate(mhz: u32) -> String {
+    let (whole, part) = (mhz / 1000, mhz % 1000);
+    if part == 0 {
+        return whole.to_string();
+    }
+    let part = format!("{part:03}");
+    format!("{whole}.{}", part.trim_end_matches('0'))
+}
+
+fn is_placed(state: &State) -> bool {
+    state
+        .plugged()
+        .any(|(_, monitor)| monitor.shows.is_some() && monitor.setting("position").is_some())
+}
+
+fn asked_place(monitor: &Monitor) -> Option<(i64, i64)> {
+    let (x, y) = monitor.setting("position")?.value.split_once(' ')?;
+    let along = |written: &str, name: &str| written.strip_prefix(name)?.parse::<i32>().ok();
+    Some((along(x, "x=")?.into(), along(y, "y=")?.into()))
+}
+
+fn corner_asked(state: &State) -> Option<(i64, i64)> {
+    let mut corners = desk(state).into_iter().filter_map(|one| {
+        let (x, y) = asked_place(state.monitor(one.id)?)?;
+        Some((x - one.x, y - one.y))
+    });
+    let first = corners.next()?;
+    corners.all(|corner| corner == first).then_some(first)
+}
+
+fn places(state: &State, desk: impl IntoIterator<Item = Stand>) -> impl Iterator<Item = String> {
+    let (left, top) = corner_asked(state).unwrap_or((0, 0));
+    desk.into_iter().map(move |one| {
+        let (x, y) = (one.x + left, one.y + top);
+        format!("monitor {} position x={x} y={y}", one.id)
+    })
+}
+
+fn sizes_it_may_have(monitor: &Monitor) -> Option<Vec<(i64, i64)>> {
+    let value = |kind: &str| Some(monitor.setting(kind)?.value.as_str());
+    let asked = value("mode").and_then(|mode| {
+        let size = mode.split_once('@').map_or(mode, |(size, _)| size);
+        let (width, height) = size.split_once('x')?;
+        let size = (width.parse().ok()?, height.parse().ok()?);
+        best_of(&monitor.modes, size)
+    });
+    let mode = asked.or_else(|| monitor.modes.first().copied())?;
+    let turn = value("turned")
+        .and_then(Turn::read)
+        .unwrap_or(Turn::Upright);
+    let known = value("scale").and_then(|scale| {
+        PERCENTS
+            .into_iter()
+            .find(|percent| scale_written(*percent) == scale)
+    });
+    let percents = known.map_or_else(|| PERCENTS.to_vec(), |known| vec![known]);
+    Some(
+        percents
+            .into_iter()
+            .map(|percent| on_the_desk(mode, percent, turn))
+            .collect(),
+    )
+}
+
+fn asks_to_copy(one: &Monitor, other: &Monitor) -> bool {
+    one.setting("mirror").is_some_and(|mirror| {
+        mirror.value == other.name || other.given.as_ref() == Some(&mirror.value)
+    })
+}
+
+fn wants_its_own(monitor: &Monitor) -> bool {
+    monitor
+        .setting("mirror")
+        .is_none_or(|mirror| mirror.value == "none")
+}
+
+fn will_copy(state: &State, id: u64) -> bool {
+    state.monitor(id).is_some_and(|monitor| {
+        state.plugged().any(|(other, copied)| {
+            let stands = other != id && copied.on_the_desk().is_some();
+            stands && wants_its_own(copied) && asks_to_copy(monitor, copied)
+        })
+    })
+}
+
+fn back_on_the_desk(state: &State, id: u64, may_be_copied: bool) -> Option<Vec<Stand>> {
+    let monitor = state.monitor(id)?;
+    let now = state
+        .plugged()
+        .filter(|(other, copy)| may_be_copied && *other != id && asks_to_copy(copy, monitor))
+        .fold(desk(state), |desk, (copy, _)| desk::without(&desk, copy));
+    let sizes = sizes_it_may_have(monitor)?;
+    let stand = |(x, y): (i64, i64), (width, height): (i64, i64)| Stand {
+        id,
+        x,
+        y,
+        width,
+        height,
+    };
+    let before = asked_place(monitor)
+        .zip(corner_asked(state))
+        .map(|((x, y), (left, top))| (x - left, y - top));
+    if let Some(before) = before {
+        for size in &sizes {
+            let mut all = now.clone();
+            all.push(stand(before, *size));
+            if desk::is_sound(&all) {
+                return Some(all);
+            }
+        }
+        if let [size] = sizes.as_slice() {
+            return Some(desk::with(&now, stand(before, *size)));
+        }
+    }
+    let end = desk::at_the_end(&now).unwrap_or((0, 0));
+    let mut all = now;
+    all.push(stand(end, *sizes.first()?));
+    Some(all)
+}
+
+fn scale_written(percent: u32) -> String {
+    rate(percent / 100 * 1000 + percent % 100 * 10)
+}
+
+pub fn change(state: &State, id: u64, wish: Wish) -> Option<Change> {
+    let monitor = state.monitor(id)?;
+    let shows = monitor.shows;
+    let stands = monitor.on_the_desk();
+    let now = desk(state);
+    let of = |setting: String| format!("monitor {id} {setting}");
+    let mut lines = Vec::new();
+    let mut after = None;
+    match wish {
+        Wish::Mode(mode) => {
+            if shows.is_some_and(|shows| shows.mode == mode) || !monitor.modes.contains(&mode) {
+                return None;
+            }
+            let (width, height) = mode.size();
+            lines.push(of(format!("mode {width}x{height}@{}", rate(mode.mhz))));
+            after = stands
+                .map(|shows| desk::resized(&now, id, on_the_desk(mode, shows.percent, shows.turn)));
+        }
+        Wish::Percent(percent) => {
+            if shows?.percent == percent || !PERCENTS.contains(&percent) {
+                return None;
+            }
+            lines.push(of(format!("scale {}", scale_written(percent))));
+            after = stands
+                .map(|shows| desk::resized(&now, id, on_the_desk(shows.mode, percent, shows.turn)));
+        }
+        Wish::Turn(turn) => {
+            if shows?.turn == turn {
+                return None;
+            }
+            lines.push(of(format!("turned {}", turn.word())));
+            after = stands
+                .map(|shows| desk::resized(&now, id, on_the_desk(shows.mode, shows.percent, turn)));
+        }
+        Wish::Mirror(None) => {
+            shows?.mirrors?;
+            lines.push(of("mirror none".to_owned()));
+            after = back_on_the_desk(state, id, true);
+        }
+        Wish::Mirror(Some(copied)) => {
+            let already = shows.is_some_and(|shows| shows.mirrors == Some(copied));
+            if already || !may_copy(state, id, copied) {
+                return None;
+            }
+            if monitor.is_off() {
+                lines.push(of("screen on".to_owned()));
+            }
+            lines.push(of(format!("mirror {copied}")));
+            after = stands.map(|_| desk::without(&now, id));
+        }
+        Wish::Lit(true) => {
+            if !monitor.is_off() {
+                return None;
+            }
+            lines.push(of("screen on".to_owned()));
+            if !will_copy(state, id) {
+                after = back_on_the_desk(state, id, wants_its_own(monitor));
+            }
+        }
+        Wish::Lit(false) => {
+            if monitor.is_off() || !may_go_dark(state, id) {
+                return None;
+            }
+            lines.push(of("screen off".to_owned()));
+            after = stands.map(|_| desk::without(&now, id));
+        }
+        Wish::Main => {
+            stands?;
+            if state.main.is_none_or(|main| main.chosen && main.id == id) {
+                return None;
+            }
+            lines.push(of("main yes".to_owned()));
+        }
+        Wish::Move(way) => lines.extend(places(state, desk::moved(&now, id, way)?)),
+        Wish::Drop { x, y, snap } => {
+            stands?;
+            let after = desk::dropped(&now, id, (x, y), snap);
+            if after == now {
+                return None;
+            }
+            lines.extend(places(state, after));
+        }
+    }
+    if let Some(after) = after.filter(|after| is_placed(state) && desk::is_sound(after)) {
+        let gone: Vec<Stand> = now
+            .into_iter()
+            .filter(|one| after.iter().all(|stays| stays.id != one.id))
+            .collect();
+        lines.extend(places(state, after.into_iter().chain(gone)));
+    }
+    Some(Change {
+        saw: state.trial.map(|trial| trial.number),
+        lines,
+    })
+}
+
+#[cfg(test)]
+mod tests;

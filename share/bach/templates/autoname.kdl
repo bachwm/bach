@@ -1,0 +1,61 @@
+// Workspace names made from the apps that are open: the settings of
+// bach-wm-autoname. The bar then shows "1 web term" instead of "1".
+//
+// Copy this file to ~/.config/bach/autoname.kdl and change what you like. It
+// only counts when bach-wm-autoname runs, so wm.kdl needs the line
+//
+//     autostart-always "bach-wm-autoname"
+//
+// A line with two slashes in front is only text. A setting with /- in front is
+// switched off: take the /- away to switch it on. It shows what the program
+// does anyway, except where the text above it says "Example".
+// `bach-wm-autoname check` names each mistake with its line.
+//
+// Each text has at most 64 bytes. The words in braces are filled in.
+
+
+// The version of these settings. It has to be the first line, and it is 1.
+
+version 1
+
+
+// The icon of an app. "Icon" can be any text: a word, or a sign from a font
+// such as Nerd Fonts. `app-id` and `title` say which windows it is for: * is
+// any text, ? is any one letter. When several lines fit, the last one counts,
+// so put the special ones last. `bach-wm msg windows` says what your windows
+// are called. Example:
+
+/-icon "web" app-id="firefox*"
+/-icon "term" app-id="kitty"
+/-icon "mail" app-id="kitty" title="*neomutt*"
+
+// The icon of every other app. {app-id} is the name the app has for itself.
+// With "" other apps are not shown.
+
+/-other-icon "{app-id}"
+
+// The name of a workspace with windows, and of one without.
+
+/-workspace "{number} {icons}"
+/-empty "{number}"
+
+// How an icon is written: for any window, for the one you are in, and for one
+// that fills the whole screen.
+
+/-window "{icon}"
+/-focused-window "{icon}"
+/-fullscreen-window "[{icon}]"
+
+// What stands between two icons.
+
+/-separator " "
+
+// yes: an icon that is there already is not shown again, so three windows with
+// the same icon give one, also when they are of different apps.
+
+/-same-once yes
+
+// How many icons a name has at most, 1 to 32, and what stands for the rest.
+
+/-most-icons 6
+/-more "…"

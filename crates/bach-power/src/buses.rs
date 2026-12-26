@@ -1,0 +1,290 @@
+use std::collections::HashMap;
+use std::fmt::Display;
+use std::time::Duration;
+
+use bach_config::power::Power;
+use bach_locale::Texts;
+use zbus::connection::Builder;
+use zbus::{Connection, OwnedVariant, Variant};
+
+use crate::rules::{Level, Why};
+
+const LOGIND: &str = "org.freedesktop.login1";
+const LOGIND_PATH: &str = "/org/freedesktop/login1";
+const MANAGER: &str = "org.freedesktop.login1.Manager";
+const OWN_SESSION: &str = "/org/freedesktop/login1/session/auto";
+const SESSION: &str = "org.freedesktop.login1.Session";
+const PROPERTIES: &str = "org.freedesktop.DBus.Properties";
+const NOTICES: &str = "org.freedesktop.Notifications";
+const NOTICES_PATH: &str = "/org/freedesktop/Notifications";
+const ANSWER_WITHIN: Duration = Duration::from_secs(5);
+const NORMAL: u8 = 1;
+const CRITICAL: u8 = 2;
+const AS_LONG_AS_USUAL: i32 = -1;
+const UNTIL_CLOSED: i32 = 0;
+
+#[derive(Default)]
+pub struct Buses {
+    pub system: Option<String>,
+    pub session: Option<String>,
+}
+
+type Inhibitor = (String, String, String, String, u32, u32);
+
+#[derive(Debug, PartialEq, Eq)]
+struct Notice {
+    title: String,
+    text: String,
+    urgency: u8,
+    stays: i32,
+}
+
+fn notice(level: Level, percent: u8, settings: &Power, texts: &Texts) -> Notice {
+    let at = |text, percent: u64| {
+        let percent = format!("{percent}%");
+        texts.with(text, [("percent", percent.into())])
+    };
+    let (title, text, urgency, stays) = match level {
+        Level::Low => (
+            at("battery-at", percent.into()),
+            texts.text("charge-soon"),
+            NORMAL,
+            AS_LONG_AS_USUAL,
+        ),
+        Level::VeryLow => (
+            at("battery-at", percent.into()),
+            match settings.sleeps_at {
+                0 => texts.text("charge-now"),
+                sleeps => at("charge-now-or-sleep", sleeps),
+            },
+            CRITICAL,
+            UNTIL_CLOSED,
+        ),
+        Level::Last => (
+            at("last-minute", percent.into()),
+            texts.text("stays-awake"),
+            CRITICAL,
+            UNTIL_CLOSED,
+        ),
+    };
+    Notice {
+        title,
+        text,
+        urgency,
+        stays,
+    }
+}
+
+fn keeps_awake(inhibitors: &[Inhibitor]) -> Option<String> {
+    inhibitors.iter().find_map(|(what, who, why, mode, _, _)| {
+        let sleep = what
+            .split(':')
+            .any(|what| what == "sleep" || what == "idle");
+        (sleep && mode.starts_with("block")).then(|| format!("{who} keeps it awake: {why}"))
+    })
+}
+
+async fn connected(address: Option<&str>, own: Builder<'_>) -> zbus::Result<Connection> {
+    address
+        .map_or(own, Builder::address)
+        .method_timeout(ANSWER_WITHIN)
+        .build()
+        .await
+}
+
+fn because<E: Display>(what: &'static str) -> impl Fn(E) -> String {
+    move |error| format!("{what}: {error}")
+}
+
+pub struct Cleared(Connection);
+
+impl Cleared {
+    pub fn sleeps(self) -> Result<(), String> {
+        zbus::block_on(self.0.call_method(
+            Some(LOGIND),
+            LOGIND_PATH,
+            Some(MANAGER),
+            "Suspend",
+            &(false,),
+        ))
+        .map(drop)
+        .map_err(because("logind did not let the computer sleep"))
+    }
+}
+
+impl Buses {
+    pub fn may_sleep(&self, why: Why) -> Result<Cleared, String> {
+        zbus::block_on(async {
+            let bus = connected(self.system.as_deref(), Builder::system())
+                .await
+                .map_err(because("cannot connect to the system bus"))?;
+            if why == Why::Unused {
+                nobody_minds(&bus).await?;
+            }
+            Ok(Cleared(bus))
+        })
+    }
+
+    pub fn warns(
+        &self,
+        (level, percent): (Level, u8),
+        settings: &Power,
+        texts: &Texts,
+        replaces: Option<u32>,
+    ) -> Result<u32, String> {
+        let notice = notice(level, percent, settings, texts);
+        let hints = HashMap::from([("urgency", Variant::from(notice.urgency))]);
+        let actions: [&str; 0] = [];
+        zbus::block_on(async {
+            let bus = connected(self.session.as_deref(), Builder::session())
+                .await
+                .map_err(because("cannot connect to the session bus"))?;
+            bus.call_method(
+                Some(NOTICES),
+                NOTICES_PATH,
+                Some(NOTICES),
+                "Notify",
+                &(
+                    "Bach",
+                    replaces.unwrap_or(0),
+                    "battery-caution",
+                    notice.title,
+                    notice.text,
+                    &actions[..],
+                    hints,
+                    notice.stays,
+                ),
+            )
+            .await
+            .and_then(|reply| reply.body().deserialize::<u32>())
+            .map_err(because("no program shows notifications"))
+        })
+    }
+
+    pub fn takes_back(&self, shown: u32) -> Result<(), String> {
+        zbus::block_on(async {
+            let bus = connected(self.session.as_deref(), Builder::session())
+                .await
+                .map_err(because("cannot connect to the session bus"))?;
+            bus.call_method(
+                Some(NOTICES),
+                NOTICES_PATH,
+                Some(NOTICES),
+                "CloseNotification",
+                &(shown,),
+            )
+            .await
+            .map(drop)
+            .map_err(because("the notification stays"))
+        })
+    }
+}
+
+async fn nobody_minds(bus: &Connection) -> Result<(), String> {
+    let inhibitors = bus
+        .call_method(
+            Some(LOGIND),
+            LOGIND_PATH,
+            Some(MANAGER),
+            "ListInhibitors",
+            &(),
+        )
+        .await
+        .and_then(|reply| reply.body().deserialize::<Vec<Inhibitor>>())
+        .map_err(because("logind did not say who keeps the computer awake"))?;
+    if let Some(who) = keeps_awake(&inhibitors) {
+        return Err(who);
+    }
+    let active = bus
+        .call_method(
+            Some(LOGIND),
+            OWN_SESSION,
+            Some(PROPERTIES),
+            "Get",
+            &(SESSION, "Active"),
+        )
+        .await
+        .and_then(|reply| reply.body().deserialize::<OwnedVariant>())
+        .and_then(bool::try_from)
+        .map_err(because(
+            "logind did not say whether this session is in front",
+        ))?;
+    if active {
+        Ok(())
+    } else {
+        Err("another session is in front, so the computer stays awake".to_string())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn held(what: &str, mode: &str) -> Inhibitor {
+        let word = str::to_string;
+        (
+            word(what),
+            word("pacman"),
+            word("updating"),
+            word(mode),
+            1000,
+            42,
+        )
+    }
+
+    #[test]
+    fn only_who_blocks_sleep_or_idling_keeps_the_computer_awake() {
+        for (what, mode) in [("sleep", "block"), ("shutdown:idle", "block-weak")] {
+            assert_eq!(
+                keeps_awake(&[held("shutdown", "block"), held(what, mode)]).unwrap(),
+                "pacman keeps it awake: updating"
+            );
+        }
+        assert_eq!(
+            keeps_awake(&[held("sleep", "delay"), held("handle-lid-switch", "block")]),
+            None
+        );
+    }
+
+    #[test]
+    fn each_warning_says_what_to_do_and_what_comes() {
+        let settings = Power::default();
+        let english = Texts::of_the_power(|_| None);
+        let low = notice(Level::Low, 15, &settings, &english);
+        assert_eq!((low.urgency, low.stays), (NORMAL, AS_LONG_AS_USUAL));
+        let very_low = notice(Level::VeryLow, 5, &settings, &english);
+        assert_eq!(
+            very_low.text,
+            "Plug in the charger now. At 3% the computer goes to sleep."
+        );
+        assert_eq!((very_low.urgency, very_low.stays), (CRITICAL, UNTIL_CLOSED));
+        let never = Power {
+            sleeps_at: 0,
+            ..settings
+        };
+        assert_eq!(
+            notice(Level::VeryLow, 5, &never, &english).text,
+            "Plug in the charger now."
+        );
+        assert_eq!(
+            notice(Level::Last, 3, &settings, &english).title,
+            "Battery at 3%: going to sleep in one minute"
+        );
+    }
+
+    #[test]
+    fn a_warning_is_in_the_language_of_the_session() {
+        let russian = Texts::of_the_power(|_| Some("ru_RU.UTF-8".into()));
+        let settings = Power::default();
+        let warned = notice(Level::VeryLow, 5, &settings, &russian);
+        assert_eq!(warned.title, "Заряд батареи 5%");
+        assert_eq!(
+            warned.text,
+            "Подключите зарядку сейчас. При 3% компьютер уснёт."
+        );
+        let hebrew = Texts::of_the_power(|_| Some("he_IL.UTF-8".into()));
+        let warned = notice(Level::VeryLow, 5, &settings, &hebrew);
+        assert_eq!(warned.title, "\u{200f}סוללה: \u{2068}5%\u{2069}");
+        assert!(warned.text.contains("ב־\u{2068}3%\u{2069} "));
+    }
+}

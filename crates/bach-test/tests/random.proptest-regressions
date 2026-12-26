@@ -1,0 +1,14 @@
+# Seeds for failure cases proptest has generated in the past. It is
+# automatically read and these particular cases re-run before any
+# novel cases are generated.
+#
+# It is recommended to check this file in to source control so that
+# everyone who runs the test benefits from these saved cases.
+cc a73593bae987e9fb0a0690116aa4e6580ddd2655d3b78bf211d0dd254279e38a # shrinks to turns = [Take, Open, Wait(1000)]
+cc 82a79544c67074e9cc2d958edd140fd4adb157eb5f123cc36dee998988944408 # shrinks to turns = [Open, Open, Open, Open, Open, Open, Take, Size(5, 1), Close(5)]
+cc ae18d30b7b24be274ec1308a154fb874487bc3d20cfda4a731cb3989f6c32f76 # shrinks to turns = [Open, Open, Open, Take, Keyboard(Some(4)), Done, Close(4)]
+cc d1164484a9ec6b5bba0aa1a2fe53eb7c9bf0585b1334d65bc391f987f1604ac3 # shrinks to rules = None, own = false, turns = [Configured(Some(Rules { contract: Plain, fallback: false, restarts: 0 })), Lock, Asks, Yes(Program, true), Away(true), Ends(Gone), Yes(Right, false)]
+cc 0e51b81c4b9561bc267b08ef54c3696ba18b115a2427d8a94096a8de1693db03 # shrinks to rules = None, own = true, turns = [OthersLock, Take(None), Ends(Gone), Yes(Right, true), Ends(Gone), StarterGone, Wait(1000)]
+cc 4262d0129aaf1a8bb49294b5af2cdf6a0f1cd00c5a4a86b4c4e01345d9187fb9 # shrinks to rules = Some(Rules { contract: Guarded, fallback: false, restarts: 0 }), own = false, turns = [StarterGone, Lock, Take(Some(Plain)), Sleeps]
+cc 8864d2f901b8355a77188c93ec97a6229660f95c7ec8262838146be8a751698e # shrinks to rules = Some(Rules { contract: Guarded, fallback: false, restarts: 1 }), own = false, turns = [Lock, Yes(Right, false), Lock, Emergency]
+cc 732991b8ec4503209d024f5af0734f101d132beebaa79fe44d0a2e0ccaceac1f # shrinks to rules = None, own = true, turns = [Configured(Some(Rules { contract: Guarded, fallback: false, restarts: 0 })), Lock, Configured(None), Lock, Lock, Take(None), Ends(Gone), Ends(Gone), GuardCannotStart]

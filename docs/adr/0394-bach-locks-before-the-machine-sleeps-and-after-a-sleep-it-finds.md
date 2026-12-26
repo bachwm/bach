@@ -1,0 +1,36 @@
+# 0394: Bach locks before the machine sleeps, and after a sleep it finds
+
+Status: Accepted
+
+## Context
+
+Bach switches its screens off before a sleep (ADR 0019) and finds a sleep that nobody announced by the kernel's clocks (ADR 0020). It locks for neither. A person who closes the lid opens it again to an open session, unless a tool such as `swayidle` ran a lock program in time.
+
+RFC 0055 says that with a `lock` block Bach always locks before a sleep, that the first picture after the wake-up is a locked one, and that a password from before the sleep counts for nothing after it. The rules for that are in `bach-model` since ADR 0381 (`Locker::sleeps`, `Locker::woke`), and the guard knows the word `sleeps N` since ADR 0388. Nothing called them yet.
+
+RFC 0055 has Bach switch the screens off first and show a locked frame only when that fails. That order does not work. The switch-off begins by forgetting what each screen shows, and when the kernel then refuses it, Bach has no screen left on which it could draw anything until the next full look at the monitors.
+
+## Decision
+
+1. **With a `lock` block Bach locks at logind's notice, also with `after-minutes 0`.** That setting is about time; a sleep is no question of time. Without a `lock` block nothing changes.
+2. **First the lock is shown, then the screens go off, then the sleep may go on.** After the notice Bach waits until every lit screen has shown a locked frame, which takes one or two frames, and at most 1 second. Then it switches the screens off, and only then it lets go of logind's lock. So when the switch-off fails, what stands in the graphics card is a locked picture. This changes the order in RFC 0055 and nothing of what it promises.
+3. **When no locked frame could be shown and the switch-off fails too,** Bach tries the switch-off again every quarter of a second, until 4.5 seconds after the notice. logind waits 5 seconds unless its settings say otherwise, so Bach stops a moment before logind would go on by itself. Then it lets the sleep go on, writes it in the black box and says it in `bachctl status` until a sleep that comes 10 seconds later or more: the screens may show the open session for a moment at the wake-up. It says the same when the machine sleeps before these tries are over, since logind can be set to wait for less than 5 seconds. logind's notice of the wake-up counts as such a sleep whatever the clocks say, so a sleep that was called off during the tries is reported too. So does a console that is given away during them. A second notice before the first one is dealt with changes nothing: logind goes on waiting, and the 4.5 seconds do not start again. Without a `lock` block there is one try, as ADR 0019 says, also while a lock program that somebody else started has the session.
+4. **The rules for these seconds are a small state of their own** (`backend/falling.rs`), without any input or output, so that each of them is tested with made-up times.
+5. **A sleep that Bach finds locks before anything else happens.** Bach compares the clocks before it passes on an event of a keyboard or a mouse, before it draws a frame, when it gets its console back and at the start of each turn of its loop. It locks right there. A wake-up that logind announces without having announced the sleep counts as such a sleep too. When the open session was on the screens until then, `bachctl status` says that as well, since the kernel may have shown it before Bach ran. It says so too when Bach gave its console away less than 2 seconds before, not counting the sleep: some kernels switch to a console of their own at a sleep, and what the card shows then is not known.
+6. **What was typed before a sleep is gone after it.** At each sleep Bach ends a `plain` lock program, and one that speaks `guarded 1` when a key had been sent to it. The next one starts after the wake-up and costs no restart. A notice that Bach reads only after its sleep, because logind did not wait, counts as one more sleep: Bach cannot tell it from the lid that was closed again at once. A `plain` program is then started twice, which costs a moment and no restart. A lock program that somebody asks for with `bachctl lock take` between the notice and the wake-up gets the lock after the wake-up. Bach raises the number of the sleep at the notice and once more at the wake-up, and tells it to the guard each time, which then ends the check that runs. A yes with an older number opens nothing.
+7. **A lock that begins with the sleep starts a program that speaks `guarded 1` at once,** since it cannot open anything by itself and shall be there when the lid opens. A `plain` one starts after the wake-up: Bach could not tell whether an answer of it belongs to the time before.
+8. **When Bach cannot make a sleep wait, `bachctl status` says so.** That is so without logind, and when logind refuses. When logind refuses, its notice still comes, and Bach locks at once, but the machine may be asleep first. Without logind Bach locks after the wake-up, by its clocks. The line goes away once logind has agreed to wait, not when Bach asks it again.
+
+## Consequences
+
+- `swayidle -w before-sleep 'bachctl lock'` is no longer needed, and does no harm.
+- Closing the lid takes up to two frames longer until the machine sleeps.
+- One limit stays, as RFC 0055 says: a sleep that nobody announced, or one that logind does not hold up long enough, can leave the open session in the graphics card. The kernel may show it for a moment at the wake-up. No key reaches an app then.
+- The lock signals of logind (`loginctl lock-session`) and the person's other sessions are the next step.
+- Tests: the times of the way into a sleep (`backend/falling.rs`); the driver's tries and which sleeps count as found (`adapter/driver.rs`); the lock at both kinds of sleep, the program that is ended and the one that stays, answers from before, during and after a sleep, a session that was opened a moment before the notice, a guard that reads nothing any more, and what the status says (`wayland/asleep.rs`). In the VM test, `--unused` announces two sleeps through a stand-in logind, one, twice in a row, with the session open and one with a lock program that has the lock; `--sleep` and `--announced` put the VM to sleep for real, without and with a notice, and look at the lock after the wake-up. Two planted bugs leave the session open at a notice and at a found sleep, and a third keeps a lock program from before a sleep. A fourth lets the second notice end logind's waiting.
+
+## In plain words
+
+Close the lid, and Bach now locks before the laptop falls asleep. First it puts the lock on every screen, then it switches the screens off, and only then it lets the machine sleep. So when you open the lid again, the first thing you see is the lock, not your mail. If you had typed half a password before you closed the lid, it is thrown away: whoever opens the lid cannot just press Enter.
+
+Sometimes a machine sleeps without telling Bach. Bach notices that from the clocks the moment it wakes, and locks before it takes a key or draws a picture. In that rare case the old picture can flash up for a moment, and `bachctl status` tells you that it may have happened.

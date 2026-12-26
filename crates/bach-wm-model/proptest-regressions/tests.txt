@@ -1,0 +1,26 @@
+# Seeds for failure cases proptest has generated in the past. It is
+# automatically read and these particular cases re-run before any
+# novel cases are generated.
+#
+# It is recommended to check this file in to source control so that
+# everyone who runs the test benefits from these saved cases.
+cc 4ed6a38d2261d8af375170827f142ae002d89973cb1cc2e204e2710ab7deb8ba # shrinks to steps = [Round, RemoveOutput(1), Open(0), AddOutput(0)]
+cc 49ad9a35e4c7a5185588d61801d57e0a380acbc2526c277adc743c6c9b002b46 # shrinks to steps = [Dialog(11, 0), Maximize(11, true), Open(0), Open(0)]
+cc 0e2d158291310f9a3b4f2bc7f4ab2d7ca65aa47d103d4f7a187257c4f5d08b7c # shrinks to steps = [AddOutput(2), Open(0), Open(0), Open(0), Round, RemoveOutput(1), AddOutput(1), Held(1, true)]
+cc 650f708a0fc068eb1edb6b4d2097d810e26cc92450407e03d0d19e9e243c3f61 # shrinks to steps = [Key(111), RemoveOutput(1), AddOutput(0), Open(0), Round, Key(143), Key(177)]
+cc 1b8b04c0d0f37fde4b9c1a2d7ef2d949062d6dca2df393dcca764a0f8e0d76f2 # shrinks to steps = [Open(0), AddOutput(0), Open(0), Open(0), Open(0), Open(0), Round, Open(0), Key(212), Round, AddOutput(2), RemoveOutput(1), Key(36), AddOutput(1), Round]
+cc 9cc965ed330ce480919b18614c6ba32fb8b27c822048cc475438e1013fab6e31 # shrinks to tied = true, steps = [AddOutput(2), Round, Key(97), Key(117), Open(0), Round, RemoveOutput(2), Open(0), Round, Held(1, true), AddOutput(3), AddOutput(2), Open(0)]
+cc ba81acd9b41c00a22bc86650aa222252d2099fa859ebd8c3a0f3cabde58bc35e # shrinks to tied = 2, steps = [Open(0), Round, Key(215), Round, AddOutput(0), Repeat(0)]
+cc 8d647b71c1cbc2de6e61ec04e7cf470d18337cb93b599fe3a535bce9a2be2fc2 # shrinks to tied = 2, rebooted = false, steps = [Settings(13, 3539566592), Key(185), Open(6), AddOutput(2), Dialog(1, 0), Round, Held(0, false), AddOutput(0), Round, RemoveOutput(2)]
+cc f1573fb778167e25b19bc5edefea516c6336a387289eef2a4dbdeca6e7a89876 # shrinks to tied = 0, rebooted = false, steps = [Round, RemoveOutput(1), Open(0), Round, AddOutput(0), Key(220), Held(0, true), AddOutput(2)]
+cc b37a69913d11fb27a4d1ecc778ec8e146cc3e312f7a144b440b238099b33016f # shrinks to tied = 0, rebooted = false, steps = [AddOutput(0), Open(0), Open(0), Round, RemoveOutput(0), AddOutput(0), Key(220), Held(0, true)]
+cc f2f3761d9f2757a6390980826e37f8bc0954bba3dbee7aa6221826dde4f950bc # shrinks to tied = 0, rebooted = false, steps = [Open(0), Dialog(0, 0), Open(0), Open(3), Open(0), Close(0), Round, PutAway, Open(9), Dialog(0, 0), Round, Open(4), PutAway, Parent(4, 9), Round, Activate(4, true), Parent(4, 3)]
+cc db775ec586a09f59adc501981ebeadc55bb2539a89ffbd57947727aa4d2321be # shrinks to tied = 0, rebooted = false, steps = [Settings(0, 2651508888), Open(8), Round, Open(1), Open(0), Call(false), Parent(8, 1), Settings(0, 1141734400), Parent(1, 8)]
+cc 24c4cb1d83edb69d65521f9b5b99ad9a48dc8f23a1c7562cba4e9f06e98af6ae # shrinks to tied = 0, rebooted = false, steps = [AddOutput(2), Round, Held(0, false), Open(0), Round, Key(45), Open(0), RemoveOutput(1), Round, Held(2, true), AddOutput(1), Switch(false), Round, Key(17)]
+cc c56d6bc875774eb26793bf79384eab072afc1fd507be0751479646c06a09c7b0 # shrinks to tied = 0, rebooted = false, steps = [Open(2), Enter(2), Round, Open(0), Button(0), Unswallow, Drag(0, -13), Open(0), Round]
+cc 6e88df06e8ff225a4a54b6160ba0af38e9fe953e09bba569ce3cc873bdf25a9c # shrinks to tied = 0, rebooted = true, steps = [Open(0), Open(0), Open(3), Arrive(1), Open(0), Open(4), Open(0), Open(0), Open(0), Open(0), Enter(3), Open(0), Round, Drag(0, 0), Maximize(0, false), Bars(0, 0), Open(8), Open(0), Button(0), Drag(0, 8), Round, RemoveOutput(0), Dialog(3, 0), Fullscreen(0, true), Close(1), Fullscreen(1, false), Fullscreen(4, false), Maximize(4, true)]
+cc 2d267542bb5b762e8659f6b8b2b51c16b2909ce30c04b48824cb8fc1dfa28149 # shrinks to tied = 0, rebooted = false, steps = [Held(0, false), Open(0), Dialog(0, 0), Enter(0), Open(0), Open(0), Bars(0, 0), Hover, Open(0), Round, Button(0), Drag(0, -8), AddOutput(2), Fullscreen(1, false), Drag(0, 0), Open(1), Name(false), Open(0), Key(185), Open(0), LetGo, Open(2), Round, Key(90)]
+cc 09454769c458e36d333d59912233b081f29bd66ede9d43d584c337c8c257015e # shrinks to tied = 3, rebooted = false, steps = [Bars(0, 0), Open(0), Round, Dialog(3, 0), Unswallow, Settings(157, 147812352), SwipeBegins, Swipes(-38, 0, 0)]
+cc fec448148350f146950f0e69b2771fa7325619733ccb6d31e4ffc4a6bbf81949 # shrinks to steps = [Title(2, true), Overview, Types(1)], dark = [], window = 1, light = [(2, 0), (1, 0), (0, 3)]
+cc 7d06711cfc232617a335e27a05d16abea9281889977a2658fc01323711114fc6 # shrinks to tied = 0, rebooted = false, steps = [Overview, Overview, Open(3), Open(0), Enter(3), Title(0, true), Round, Switch(false), Overview, PutAway, Open(1), Round, Held(0, false), Types(1), Button(0), Call(false), Call(false), Round, Activate(0, true), AddOutput(2)]
+cc 2f48fcac2698df710d730aeab2b902870b219dd8d3521e82cc7b7c2dc4b4e969 # shrinks to tied = 3, rebooted = false, steps = [Open(0), Dialog(1, 1), Takes(1, 500, 0), AddOutput(0), Enter(0), Finds(false), Hover, Overview, Open(0), Open(9), Release, Settings(34, 829715221), Round, Button(2), Settings(132, 0), Button(0)]

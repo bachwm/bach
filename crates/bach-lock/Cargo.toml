@@ -1,0 +1,28 @@
+[package]
+name = "bach-lock"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+license.workspace = true
+
+[dependencies]
+bach-config.workspace = true
+bach-file.workspace = true
+bach-keys.workspace = true
+bach-locale.workspace = true
+bach-look.workspace = true
+bach-secret.workspace = true
+bach-theme.workspace = true
+bach-version.workspace = true
+bach-window.workspace = true
+png = { workspace = true }
+rustix.workspace = true
+tiny-skia = { workspace = true }
+tz-rs = { version = "0.7.3", default-features = false, features = ["std"] }
+wayland-client = "0.31"
+wayland-protocols = { version = "0.32", features = ["client", "staging", "unstable"] }
+zune-jpeg = { workspace = true }
+
+[lints]
+workspace = true

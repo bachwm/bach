@@ -1,0 +1,2821 @@
+use std::collections::{BTreeMap, BTreeSet};
+use std::time::{Duration, Instant};
+
+use bach_model::{
+    Arrangement, Asked, COMMANDED, Change, Chosen, Command, Commanded, Config, Connected,
+    ConnectorId, CrtcId, Drive, Event, Fit, Grace, Hold, InstanceId, Key, Kind, Layouts, Link,
+    Mode, Model, OnTrial, Outcome, Phase, PlaceId, Places, Scale, Screen, Seen, Setting, Shows,
+    Size, Snapshot, Spot, Standing, Time, Turn, Unsound, Wanted, built_in, closest, on_the_desktop,
+    shows, stays_lit,
+};
+
+use crate::blackbox::Journal;
+use crate::control;
+use crate::control::changing::{self, Done, No, Tried, What};
+use crate::control::profiles::Asked as Asks;
+use crate::control::spoken::Code;
+use crate::control::state::{self, Origin};
+use crate::kept::Kept;
+
+use super::repeats::{Looks, Repeats};
+use super::{
+    Answer, Called, Clocks, Copied, Directory, Doubts, GIVEN_BACK_ASKED_EVERY, GIVEN_BACK_HELD,
+    Look, Naps, PLACES_TOLD, Picture, Probing, Profile, Request, Rereads, Unlit, WAKE_UP_OVERDUE,
+    Wish, called, clock, flip_wished, given_names, hertz, mirror_wished, mode_wished, monitors,
+    name_of, off_wished, position_wished, preferred_first, shape, since_start, stands_for,
+    turn_wished, wish_settings,
+};
+
+mod main_screen;
+mod profiles;
+mod saving;
+
+const STALLED: &str = "a frame did not complete within a second";
+pub const FAILING: &str = "its frames keep failing";
+const LOST: &str = "its mode could not be changed and the mode it had could not be put back";
+const LINK_BROKEN: &str = "its link stays broken";
+pub const SCREENS_OFF: &str =
+    "the screens are asked off; `bachctl screens on` or a key press lights them again";
+pub const SCREENS_ON: &str = "the screens are asked on again";
+pub const STARTS_OVER: &str = "Bach found a fault in what it keeps of the screens and starts over; the screens go dark for a moment";
+
+pub trait Display {
+    type Mode: Clone + PartialEq;
+
+    fn describe(mode: &Self::Mode) -> Mode;
+    fn look(&mut self, request: Request) -> bool;
+    fn owned(&mut self) -> bool;
+    fn reset(&mut self) -> Result<(), String>;
+    fn light(
+        &mut self,
+        connector: ConnectorId,
+        crtc: CrtcId,
+        mode: &Self::Mode,
+    ) -> Result<(), Unlit>;
+    fn fits_beside(
+        &mut self,
+        new: (ConnectorId, CrtcId, &Self::Mode),
+        lowered: (ConnectorId, CrtcId, &Self::Mode),
+    ) -> Result<(), Unlit>;
+    fn switch_off(&mut self, crtc: CrtcId) -> Result<(), String>;
+    fn drain(&mut self) -> bool;
+    fn blocked(&self) -> Vec<u32>;
+    fn let_sleep(&mut self);
+    fn asleep_total(&mut self) -> Option<Duration>;
+    fn placed(&mut self, places: &[(ConnectorId, PlaceId)]);
+    fn turned(&mut self, turns: &[(ConnectorId, Turn)]);
+    fn flipped(&mut self, flips: &[ConnectorId]);
+    fn mirrored(&mut self, copies: &[(ConnectorId, Copied)]);
+    fn arranged(&mut self, spots: &[Spot]);
+    fn remember(&mut self, known: &[Arrangement]);
+    fn changes_kept(&mut self, kept: &Kept);
+    fn for_the_login(&mut self, monitors: &str);
+    fn note(&mut self, message: &str);
+    fn remark(&mut self, message: &str);
+    fn tell(&mut self, message: &str);
+    fn now(&self) -> Instant;
+}
+
+type Wished = (PlaceId, Setting);
+
+struct Numbered {
+    place: PlaceId,
+    key: Option<Key>,
+    port: bach_model::Port,
+    name: String,
+    number: u64,
+}
+
+struct Offer {
+    since: Instant,
+    asked: Instant,
+}
+
+struct Darkness {
+    dark: Vec<PlaceId>,
+    shut: Vec<PlaceId>,
+    all_shut: bool,
+    kept: Option<PlaceId>,
+}
+
+pub struct Driver<D: Display> {
+    model: Model,
+    directory: Directory<D::Mode>,
+    probing: Probing,
+    rereads: Rereads,
+    reread_raised: bool,
+    doubts: Doubts,
+    offer: Option<Offer>,
+    places: Places,
+    given: Vec<PlaceId>,
+    untold: u64,
+    seats: Vec<(ConnectorId, PlaceId)>,
+    desk: Vec<Screen>,
+    lit: Vec<(PlaceId, Size)>,
+    wishes: Vec<Wish>,
+    file: Vec<Wish>,
+    base: Vec<Wish>,
+    profiles: Vec<Profile>,
+    written_profiles: Vec<Profile>,
+    file_main: Vec<String>,
+    main: Option<PlaceId>,
+    trying: Option<saving::Trying>,
+    untold_profile: Option<String>,
+    spots_due: BTreeSet<String>,
+    told_the_login: Option<String>,
+    using: Option<String>,
+    using_told: Option<(usize, usize)>,
+    shelves: Kept,
+    commanded: Commanded,
+    modes: Vec<(PlaceId, Vec<Mode>)>,
+    run_out_untold: bool,
+    written: Kept,
+    called: Vec<(ConnectorId, Called)>,
+    numbers: Vec<Numbered>,
+    numbered: u64,
+    looks: Vec<(PlaceId, String, Look, Option<String>)>,
+    mirrored: Vec<(ConnectorId, Copied)>,
+    names: Vec<(PlaceId, String)>,
+    named: Vec<bach_config::Name>,
+    aliases: Vec<(PlaceId, String)>,
+    fits: Vec<(PlaceId, Wanted, Chosen)>,
+    dark: Vec<PlaceId>,
+    lid: Option<bool>,
+    lit_when_alone: bool,
+    shut: Vec<PlaceId>,
+    all_shut: bool,
+    kept: Option<PlaceId>,
+    unlit: Vec<PlaceId>,
+    unsound: Option<Unsound>,
+    layouts: Layouts,
+    grace: Grace,
+    settles: Option<Time>,
+    around: bool,
+    undrained: bool,
+    requested: bool,
+    stopped: bool,
+    away: bool,
+    asleep: bool,
+    dark_asleep: bool,
+    current: bool,
+    naps: Naps,
+    unannounced: bool,
+    found: bool,
+    jumped: bool,
+    slept_at: Option<Instant>,
+    deadline: Option<Time>,
+    started: Instant,
+    journal: Option<Journal>,
+    repeats: Repeats,
+    troubles: BTreeMap<InstanceId, String>,
+    gives: Option<(ConnectorId, Mode, InstanceId, ConnectorId)>,
+    gave_way: BTreeMap<InstanceId, InstanceId>,
+    untested: Option<String>,
+    aside: BTreeSet<InstanceId>,
+    check: fn(&Model) -> Option<String>,
+    mends: bool,
+    fault: Option<String>,
+    mended: Option<(u64, String)>,
+    untold_fault: bool,
+}
+
+impl<D: Display> Driver<D> {
+    pub fn new(config: Config, grace: Grace, layouts: Vec<Arrangement>, started: Instant) -> Self {
+        let mut probing = Probing::default();
+        probing.something_changed();
+        Self {
+            model: Model::new(config, Time(0)),
+            directory: Directory::default(),
+            probing,
+            rereads: Rereads::default(),
+            reread_raised: false,
+            doubts: Doubts::default(),
+            offer: None,
+            places: Places::new(grace),
+            given: Vec::new(),
+            untold: 0,
+            seats: Vec::new(),
+            desk: Vec::new(),
+            lit: Vec::new(),
+            wishes: Vec::new(),
+            file: Vec::new(),
+            base: Vec::new(),
+            profiles: Vec::new(),
+            written_profiles: Vec::new(),
+            file_main: Vec::new(),
+            main: None,
+            trying: None,
+            untold_profile: None,
+            spots_due: BTreeSet::new(),
+            told_the_login: None,
+            using: None,
+            using_told: None,
+            shelves: Kept::default(),
+            commanded: Commanded::default(),
+            modes: Vec::new(),
+            run_out_untold: false,
+            written: Kept::default(),
+            called: Vec::new(),
+            numbers: Vec::new(),
+            numbered: 0,
+            looks: Vec::new(),
+            mirrored: Vec::new(),
+            names: Vec::new(),
+            named: Vec::new(),
+            aliases: Vec::new(),
+            fits: Vec::new(),
+            dark: Vec::new(),
+            lid: None,
+            lit_when_alone: false,
+            shut: Vec::new(),
+            all_shut: false,
+            kept: None,
+            unlit: Vec::new(),
+            unsound: None,
+            layouts: Layouts::new(layouts),
+            grace,
+            settles: None,
+            around: false,
+            undrained: false,
+            requested: true,
+            stopped: false,
+            away: false,
+            asleep: false,
+            dark_asleep: false,
+            current: false,
+            naps: Naps::default(),
+            unannounced: false,
+            found: false,
+            jumped: false,
+            slept_at: None,
+            deadline: None,
+            started,
+            journal: None,
+            repeats: Repeats::default(),
+            troubles: BTreeMap::new(),
+            gives: None,
+            gave_way: BTreeMap::new(),
+            untested: None,
+            aside: BTreeSet::new(),
+            check: Model::broken,
+            mends: !cfg!(debug_assertions),
+            fault: None,
+            mended: None,
+            untold_fault: false,
+        }
+    }
+
+    #[cfg(test)]
+    pub fn mend(&mut self, mends: bool) {
+        self.mends = mends;
+    }
+
+    pub fn fault(&self) -> Option<&str> {
+        self.fault.as_deref()
+    }
+
+    pub fn mended(&self) -> Option<(u64, &str)> {
+        self.mended
+            .as_ref()
+            .map(|(times, last)| (*times, last.as_str()))
+    }
+
+    pub fn keep(&mut self, journal: Journal) {
+        self.journal = Some(journal);
+    }
+
+    pub fn give_profiles(&mut self, profiles: Vec<Profile>) {
+        self.written_profiles = profiles;
+        self.gather_profiles();
+    }
+
+    pub fn wish(&mut self, wishes: Vec<Wish>) {
+        self.file = wishes;
+        self.shelve();
+        self.unshelve();
+    }
+
+    pub fn keeps_the_panel_lit_when_alone(&mut self, lit: bool) {
+        self.lit_when_alone = lit;
+    }
+
+    pub fn lid(&mut self, display: &mut D, closed: bool, now: Instant) {
+        let was = self.lid.replace(closed).unwrap_or_default();
+        if was == closed {
+            return;
+        }
+        let said = if closed { LID_CLOSED } else { LID_OPEN };
+        display.tell(said);
+        self.write_down("lid", said);
+        self.handle(Event::Hotplug, self.time(now));
+        self.requested = true;
+    }
+
+    fn built_in(&self, place: PlaceId) -> bool {
+        self.places
+            .places()
+            .iter()
+            .any(|known| known.id == place && built_in(&known.port))
+    }
+
+    pub fn docked(&self) -> bool {
+        self.lid.is_some()
+            && self
+                .places
+                .places()
+                .iter()
+                .any(|place| !built_in(&place.port))
+    }
+
+    pub fn dark_under_the_lid(&self) -> bool {
+        self.all_shut
+    }
+
+    pub fn lid_told(&self) -> Option<Vec<u64>> {
+        (self.lid == Some(true)).then(|| self.shut.iter().map(|place| place.0).collect())
+    }
+
+    pub fn restore(&mut self, display: &mut D, kept: Kept) {
+        self.shelve();
+        self.written = kept.clone();
+        self.shelves = kept;
+        self.gather_profiles();
+        self.drop_what_the_file_gives();
+        self.unshelve();
+        self.write_kept(display);
+    }
+
+    fn write_kept(&mut self, display: &mut D) {
+        let kept = self.all_kept();
+        if kept != self.written {
+            display.changes_kept(&kept);
+            self.written = kept;
+        }
+    }
+
+    pub fn settings_changed(
+        &mut self,
+        display: &mut D,
+        wishes: Vec<Wish>,
+        grace: Grace,
+        now: Instant,
+    ) {
+        if self.shelve() {
+            display.tell(TRIAL_ENDED_BY_A_SAVE);
+            self.write_down("command", TRIAL_ENDED_BY_A_SAVE);
+            self.layouts.put_back();
+        }
+        self.file = wishes;
+        self.drop_what_the_file_gives();
+        self.pick();
+        self.tell_profile(display);
+        self.unshelve();
+        self.write_kept(display);
+        self.grace = grace;
+        self.places.keep_for(grace);
+        self.handle(Event::Hotplug, self.time(now));
+        self.requested = true;
+    }
+
+    pub fn command(
+        &mut self,
+        display: &mut D,
+        now: Instant,
+        who: &control::Who,
+        setting: Setting,
+    ) -> String {
+        let said = setting_as_written(&setting);
+        let place = match self.told(who, setting).and_then(|wished| {
+            let place = wished.0;
+            self.change(display, now, &[wished], BACHCTL)
+                .map(|()| place)
+        }) {
+            Ok(place) => place,
+            Err(no) => return refused(&no.text),
+        };
+        let changed = format!("{}: {said}", self.place_shown(place));
+        match self.commanded.left(self.time(now)) {
+            Some(left) => control::answered(&format!(
+                "{changed}; it is put back in {} s unless `bachctl keep` keeps it",
+                left.div_ceil(1_000)
+            )),
+            None => control::answered(&format!("{changed}; {NOTHING_ON_TRIAL}")),
+        }
+    }
+
+    fn told(&self, who: &control::Who, setting: Setting) -> Result<Wished, No> {
+        let unknown = |who: String| {
+            let why = format!("{who} is not a monitor Bach knows");
+            no(Code::Monitor, None, why)
+        };
+        let (place, _) = self.monitor(who).ok_or_else(|| unknown(who_written(who)))?;
+        let setting = match setting {
+            Setting::Mirror(Some(copied)) => match self.copied_monitor(&copied) {
+                Some((_, own)) => Setting::Mirror(Some(own)),
+                None => return Err(unknown(copied)),
+            },
+            other => other,
+        };
+        Ok((place, setting))
+    }
+
+    pub fn screen_tool_asks(
+        &mut self,
+        display: &mut D,
+        now: Instant,
+        asked: Vec<(ConnectorId, Vec<Setting>)>,
+        test: bool,
+    ) -> Result<(), String> {
+        let mut wished: Vec<Wished> = Vec::new();
+        for (connector, settings) in asked {
+            let seat = self.seats.iter().find(|(known, _)| *known == connector);
+            let Some((_, place)) = seat else {
+                return Err(format!(
+                    "connector {} is not a monitor Bach knows",
+                    connector.0
+                ));
+            };
+            wished.extend(settings.into_iter().map(|setting| (*place, setting)));
+        }
+        let done = match test {
+            true => self.would_change(display, now, &wished).map(|_| ()),
+            false => self.change(display, now, &wished, "a screen tool"),
+        };
+        done.map_err(|no| no.text)
+    }
+
+    fn would_change(
+        &mut self,
+        display: &mut D,
+        now: Instant,
+        wished: &[Wished],
+    ) -> Result<Commanded, No> {
+        let time = self.time(now);
+        self.watch_trial(time);
+        self.tell_run_out(display);
+        let mut named: Vec<(&str, &Setting)> = Vec::new();
+        for (at, (place, setting)) in wished.iter().enumerate() {
+            let line = Some(at.saturating_add(1));
+            let name = self.only_name(*place, line)?;
+            if let Setting::Mirror(Some(copied)) = setting {
+                self.only_one(copied, line)?;
+            }
+            if let Some(why) = self.refuses(*place, name, setting) {
+                return Err(no(Code::Setting, line, why));
+            }
+            named.push((name, setting));
+        }
+        for (at, ((place, setting), (name, _))) in wished.iter().zip(&named).enumerate() {
+            if *setting == Setting::Main
+                && let Some(why) = self.refuses_main(*place, name, &named)
+            {
+                return Err(no(Code::Setting, Some(at.saturating_add(1)), why));
+            }
+        }
+        let mut commanded = self.commanded.clone();
+        for (name, setting) in named {
+            commanded
+                .change(name, setting.clone(), time)
+                .map_err(|_| no(Code::Full, None, no_room()))?;
+        }
+        Ok(commanded)
+    }
+
+    fn change(
+        &mut self,
+        display: &mut D,
+        now: Instant,
+        wished: &[Wished],
+        by: &str,
+    ) -> Result<(), No> {
+        let commanded = self.would_change(display, now, wished)?;
+        if wished.is_empty() {
+            return Ok(());
+        }
+        let time = self.time(now);
+        let fresh = !self.commanded.on_trial();
+        self.commanded = commanded;
+        if fresh && self.commanded.on_trial() {
+            self.layouts.hold();
+        }
+        self.watch_trial(time);
+        for (place, setting) in wished {
+            display.tell(&format!(
+                "{by} changed {}: {}",
+                self.place_shown(*place),
+                setting_as_written(setting)
+            ));
+            let written = self.setting_written_down(setting);
+            self.write_down("command", &format!("{by}: place {} {written}", place.0));
+        }
+        self.lay_over(time);
+        Ok(())
+    }
+
+    fn place_shown(&self, place: PlaceId) -> String {
+        let name = self.given_to(place).or_else(|| self.name(place));
+        format!("place {} ({})", place.0, name.unwrap_or_default())
+    }
+
+    fn only_name(&self, place: PlaceId, line: Option<usize>) -> Result<&str, No> {
+        let name = self.name(place).ok_or_else(|| {
+            let why = format!("place {} has no monitor any more", place.0);
+            no(Code::Monitor, line, why)
+        })?;
+        self.only_one(name, line).map(|()| name)
+    }
+
+    fn only_one(&self, name: &str, line: Option<usize>) -> Result<(), No> {
+        let same = self.names.iter().filter(|(_, known)| known == name);
+        match same.count() > 1 {
+            true => Err(no(
+                Code::Ambiguous,
+                line,
+                format!("more than one monitor is called {name}; a change cannot tell them apart"),
+            )),
+            false => Ok(()),
+        }
+    }
+
+    pub fn tried(&mut self, display: &mut D, now: Instant, tried: Tried) -> Result<Done, No> {
+        let time = self.time(now);
+        self.watch_trial(time);
+        self.tell_run_out(display);
+        let saw = match &tried {
+            Tried::Change { saw, .. } => *saw,
+            Tried::Keep(trial) | Tried::Revert(trial) => Some(*trial),
+            Tried::Profile { saw, .. } => *saw,
+        };
+        let names_none =
+            matches!(&tried, Tried::Profile { asked, .. } if !matches!(asked, Asks::Use(_)));
+        let runs = self.trial(now).map(|trial| trial.number);
+        if !names_none && saw != runs {
+            return Err(no(Code::Trial, None, OTHER_TRIAL.to_string()));
+        }
+        match tried {
+            Tried::Change { asked, .. } => {
+                let wished = self.numbered(&asked)?;
+                self.change(display, now, &wished, "a program")?;
+                Ok(Done::Changed(self.trial(now).map(|trial| trial.number)))
+            }
+            Tried::Profile { asked, .. } => self.profile_asked(display, now, asked),
+            Tried::Keep(_) => {
+                self.keep_trial(display, now);
+                Ok(Done::Settled)
+            }
+            Tried::Revert(_) => {
+                self.revert_trial(display, now);
+                Ok(Done::Settled)
+            }
+        }
+    }
+
+    fn numbered(&self, asked: &[changing::Asked]) -> Result<Vec<Wished>, No> {
+        let numbered = |number: u64, line: usize| {
+            let place = self
+                .numbers
+                .iter()
+                .find(|numbered| numbered.number == number)
+                .map(|numbered| numbered.place)
+                .filter(|place| self.seats.iter().any(|(_, seat)| seat == place));
+            place.ok_or_else(|| {
+                let why = format!("there is no monitor with the number {number} any more");
+                no(Code::Monitor, Some(line), why)
+            })
+        };
+        let wished = asked.iter().zip(1..).map(|(asked, line)| {
+            let place = numbered(asked.monitor, line)?;
+            let setting = match &asked.what {
+                What::Mirror(copied) => {
+                    let copied = self.only_name(numbered(*copied, line)?, Some(line))?;
+                    Setting::Mirror(Some(copied.to_string()))
+                }
+                What::Setting(setting) => setting.clone(),
+            };
+            Ok((place, setting))
+        });
+        wished.collect()
+    }
+
+    pub fn keep_trial(&mut self, display: &mut D, now: Instant) -> String {
+        let time = self.time(now);
+        self.watch_trial(time);
+        self.tell_run_out(display);
+        if self.commanded.keep(time) {
+            self.layouts.let_go();
+            self.keep_in_profile(time);
+            self.requested = true;
+            self.write_kept(display);
+            self.write_down("command", TRIAL_KEPT);
+            control::answered(TRIAL_KEPT)
+        } else {
+            control::answered(NO_TRIAL)
+        }
+    }
+
+    pub fn revert_trial(&mut self, display: &mut D, now: Instant) -> String {
+        let time = self.time(now);
+        self.watch_trial(time);
+        if self.tell_run_out(display) {
+            return control::answered(NO_TRIAL);
+        }
+        if self.commanded.revert() {
+            self.write_down("command", TRIAL_REVERTED);
+            if self.switch_back() {
+                self.tell_profile(display);
+            }
+            self.lay_over(time);
+            control::answered(TRIAL_REVERTED)
+        } else {
+            control::answered(NO_TRIAL)
+        }
+    }
+
+    pub fn commanded(&self, now: Instant) -> control::Commanded {
+        let time = self.time(now);
+        let settings = self
+            .changed_with_bachctl()
+            .into_iter()
+            .map(|(name, setting, _)| {
+                let place = self
+                    .names
+                    .iter()
+                    .find(|(_, known)| known == name)
+                    .map(|(place, _)| *place);
+                let shown = place.and_then(|place| self.given_to(place)).unwrap_or(name);
+                (
+                    place.map(|place| place.0),
+                    shown.to_string(),
+                    setting_as_written(setting),
+                )
+            })
+            .collect();
+        control::Commanded {
+            settings,
+            left_ms: self.commanded.left(time),
+            stopped: self.unseen(),
+            switches: self.trying.as_ref().map(|trying| {
+                trying
+                    .choice
+                    .as_ref()
+                    .map_or_else(|| "none".to_string(), |name| format!("\"{name}\""))
+            }),
+        }
+    }
+
+    fn monitor(&self, who: &control::Who) -> Option<(PlaceId, String)> {
+        let place = match who {
+            control::Who::Place(number) => PlaceId(*number),
+            control::Who::Named(named) => self
+                .aliases
+                .iter()
+                .find(|(_, given)| given == named)
+                .or_else(|| self.names.iter().find(|(_, name)| name == named))
+                .map(|(place, _)| *place)?,
+        };
+        self.names
+            .iter()
+            .find(|(known, _)| *known == place)
+            .map(|(place, name)| (*place, name.clone()))
+    }
+
+    pub fn grace(&self) -> Grace {
+        self.grace
+    }
+
+    fn commanded_origin(&self, name: &str, setting: &Setting) -> Origin {
+        if *setting == Setting::Main && self.commanded.main_on_trial() == Some(name) {
+            return Origin::Trial;
+        }
+        let kept = self
+            .commanded
+            .kept()
+            .any(|(known, held)| known == name && held == setting);
+        if kept { Origin::Kept } else { Origin::Trial }
+    }
+
+    fn settings_of(&self, place: Option<PlaceId>, name: &str) -> Vec<(Setting, Origin)> {
+        let file: Vec<Setting> = self
+            .file
+            .iter()
+            .find(|wish| wish.name == name)
+            .map(wish_settings)
+            .unwrap_or_default();
+        let guessed = self
+            .looks
+            .iter()
+            .find(|(known, called, look, _)| {
+                Some(*known) == place && called == name && look.guessed && look.shows == Shows::Own
+            })
+            .map(|(_, _, look, _)| Setting::Scale(look.scale));
+        let profile = self
+            .profile_wish(name)
+            .map(wish_settings)
+            .unwrap_or_default();
+        let beneath = &self.shelves.without;
+        KINDS_SHOWN
+            .into_iter()
+            .filter_map(|kind| {
+                if let Some(setting) = self.commanded.get(name, kind) {
+                    let origin = self.commanded_origin(name, setting);
+                    return Some((setting.clone(), origin));
+                }
+                let given = |settings: &[Setting], origin: Origin| {
+                    settings
+                        .iter()
+                        .find(|setting| setting.kind() == kind)
+                        .map(|setting| (setting.clone(), origin))
+                };
+                let kept = || {
+                    beneath
+                        .iter()
+                        .find(|(known, setting)| known == name && setting.kind() == kind)
+                        .map(|(_, setting)| (setting.clone(), Origin::Kept))
+                };
+                let found = match self.profile_gives(name, kind) {
+                    true => given(&profile, Origin::Profile),
+                    false => kept().or_else(|| given(&file, Origin::File)),
+                };
+                found.or_else(|| {
+                    guessed
+                        .clone()
+                        .filter(|_| kind == Kind::Scale)
+                        .map(|setting| (setting, Origin::Guess))
+                })
+            })
+            .chain(
+                self.named_main_by(name)
+                    .map(|origin| (Setting::Main, origin)),
+            )
+            .collect()
+    }
+
+    pub fn trial(&self, now: Instant) -> Option<OnTrial> {
+        self.commanded.trial(self.time(now))
+    }
+
+    pub fn numbers(&self) -> BTreeMap<u64, u64> {
+        self.numbers
+            .iter()
+            .map(|numbered| (numbered.place.0, numbered.number))
+            .collect()
+    }
+
+    pub fn number_of(&self, place: u64) -> Option<u64> {
+        self.numbers
+            .iter()
+            .find(|numbered| numbered.place.0 == place)
+            .map(|numbered| numbered.number)
+    }
+
+    pub fn monitors_told(&self) -> Vec<state::Monitor> {
+        let statuses = self.monitors();
+        let mut told: Vec<state::Monitor> = self
+            .names
+            .iter()
+            .map(|(place, name)| {
+                let connector = self
+                    .seats
+                    .iter()
+                    .find(|(_, seat)| seat == place)
+                    .map(|(connector, _)| *connector);
+                let port = connector.and_then(|connector| {
+                    self.called
+                        .iter()
+                        .find(|(known, _)| *known == connector)
+                        .map(|(_, called)| called.port.clone())
+                });
+                let status = connector.and_then(|connector| {
+                    statuses
+                        .iter()
+                        .find(|status| status.connector == connector.0)
+                });
+                let standing = match (status, &port) {
+                    (_, None) => UNPLUGGED,
+                    (Some(status), _) => standing_told(status.showing),
+                    (None, _) if self.shut.contains(place) => LID_STANDING,
+                    (None, _) if self.dark.contains(place) => SWITCHED_OFF,
+                    (None, _) => SETTING_UP,
+                };
+                state::Monitor {
+                    id: self.number_of(place.0),
+                    place: Some(place.0),
+                    name: name.clone(),
+                    given: self.given_to(*place).map(str::to_string),
+                    port,
+                    standing,
+                    why: status.and_then(|status| status.why.clone()),
+                    shows: None,
+                    modes: connector
+                        .map(|connector| self.modes_of(connector))
+                        .unwrap_or_default()
+                        .into_iter()
+                        .map(mode_seen)
+                        .collect(),
+                    settings: self.settings_of(Some(*place), name),
+                }
+            })
+            .collect();
+        let mut absent: Vec<&str> = self
+            .changed_with_bachctl()
+            .into_iter()
+            .map(|(name, ..)| name)
+            .filter(|name| !self.names.iter().any(|(_, known)| known == name))
+            .collect();
+        absent.sort_unstable();
+        absent.dedup();
+        told.extend(absent.into_iter().map(|name| state::Monitor {
+            id: None,
+            place: None,
+            name: name.to_string(),
+            given: name_of(&self.named, name).map(str::to_string),
+            port: None,
+            standing: UNPLUGGED,
+            why: None,
+            shows: None,
+            modes: Vec::new(),
+            settings: self.settings_of(None, name),
+        }));
+        told
+    }
+
+    fn number(&mut self, connectors: &[ConnectorId], connected: &[Connected], seen: &Seen) {
+        for ((connector, monitor), given) in connectors.iter().zip(connected).zip(&seen.places) {
+            let name = self
+                .called
+                .iter()
+                .find(|(known, _)| known == connector)
+                .map(|(_, called)| called.name.clone())
+                .unwrap_or_default();
+            let returned = seen.changes.iter().any(
+                |change| matches!(change, Change::Returned { place, .. } if *place == given.place),
+            );
+            let alike = |key: &Option<Key>| *key == monitor.key;
+            let sure = monitor.key.as_ref().is_some_and(|key| key.serial.is_some())
+                && connected.iter().filter(|other| alike(&other.key)).count() == 1
+                && self
+                    .numbers
+                    .iter()
+                    .filter(|numbered| alike(&numbered.key))
+                    .count()
+                    <= 1;
+            let known = self.numbers.iter_mut().find(|numbered| {
+                numbered.place == given.place
+                    && alike(&numbered.key)
+                    && numbered.name == name
+                    && (sure || (!returned && numbered.port == monitor.port))
+            });
+            if let Some(known) = known {
+                known.port.clone_from(&monitor.port);
+                continue;
+            }
+            self.numbers
+                .retain(|numbered| numbered.place != given.place);
+            self.numbered = self.numbered.saturating_add(1);
+            self.numbers.push(Numbered {
+                place: given.place,
+                key: monitor.key.clone(),
+                port: monitor.port.clone(),
+                name,
+                number: self.numbered,
+            });
+        }
+    }
+
+    pub fn settings_shown(&self) -> Vec<String> {
+        let mut places: Vec<&(PlaceId, String)> = self.names.iter().collect();
+        places.sort_by_key(|(place, _)| *place);
+        let mut lines: Vec<String> = Vec::new();
+        if !self.profiles.is_empty() {
+            lines.push(self.profile_said());
+        }
+        if self.main.is_some() || !self.main_named().is_empty() {
+            lines.extend(self.main_shown());
+        }
+        for (place, name) in places.into_iter().take(PLACES_TOLD) {
+            let parts: Vec<String> = self
+                .settings_of(Some(*place), name)
+                .iter()
+                .map(|(setting, origin)| {
+                    format!("{} ({})", setting_as_written(setting), origin_said(*origin))
+                })
+                .collect();
+            let shown = if parts.is_empty() {
+                NOTHING_SET.to_string()
+            } else {
+                parts.join(", ")
+            };
+            lines.push(format!(
+                "place {} {}: {shown}",
+                place.0,
+                called_as(name, self.given_to(*place))
+            ));
+        }
+        let away: Vec<String> = self
+            .changed_with_bachctl()
+            .into_iter()
+            .filter(|(name, ..)| !self.names.iter().any(|(_, known)| known == name))
+            .map(|(name, setting, origin)| {
+                format!(
+                    "\"{name}\", not here: {} ({})",
+                    setting_as_written(setting),
+                    origin_said(origin)
+                )
+            })
+            .take(PLACES_TOLD)
+            .collect();
+        lines.extend(away);
+        lines.iter().map(|line| visible(line)).collect()
+    }
+
+    pub fn held(&self) -> Vec<PlaceId> {
+        self.places
+            .places()
+            .iter()
+            .filter(|place| matches!(place.standing, Standing::Held { .. }))
+            .map(|place| place.id)
+            .collect()
+    }
+
+    pub fn named_places(&self) -> Vec<(PlaceId, String, Option<String>)> {
+        self.names
+            .iter()
+            .map(|(place, own)| {
+                (
+                    *place,
+                    own.clone(),
+                    name_of(&self.named, own).map(str::to_string),
+                )
+            })
+            .collect()
+    }
+
+    fn given_to(&self, place: PlaceId) -> Option<&str> {
+        self.aliases
+            .iter()
+            .find(|(known, _)| *known == place)
+            .map(|(_, given)| given.as_str())
+    }
+
+    fn copied_monitor(&self, copied: &str) -> Option<(PlaceId, String)> {
+        self.monitor(&control::Who::Named(copied.to_string()))
+            .or_else(|| self.lowest_seated(stands_for(&self.named, copied)?))
+    }
+
+    fn lowest_seated(&self, monitors: &[String]) -> Option<(PlaceId, String)> {
+        self.seats
+            .iter()
+            .filter_map(|(_, place)| {
+                self.names
+                    .iter()
+                    .find(|(known, name)| known == place && monitors.contains(name))
+            })
+            .min_by_key(|(place, _)| *place)
+            .map(|(place, name)| (*place, name.clone()))
+    }
+
+    fn copied_by_the_file(&self, copied: &str) -> Option<String> {
+        match stands_for(&self.named, copied) {
+            Some(monitors) => self.lowest_seated(monitors).map(|(_, name)| name),
+            None => Some(copied.to_string()),
+        }
+    }
+
+    pub fn give_names(&mut self, named: Vec<bach_config::Name>) {
+        let before = std::mem::take(&mut self.aliases);
+        let same: Vec<(PlaceId, String)> = before
+            .into_iter()
+            .filter(|(place, _)| {
+                self.names
+                    .iter()
+                    .find(|(known, _)| known == place)
+                    .is_some_and(|(_, monitor)| {
+                        name_of(&self.named, monitor) == name_of(&named, monitor)
+                    })
+            })
+            .collect();
+        self.named = named;
+        self.aliases = given_names(&self.named, &self.names, &same);
+    }
+
+    fn refuses(&self, place: PlaceId, name: &str, setting: &Setting) -> Option<String> {
+        match setting {
+            Setting::Mode(wanted) => {
+                let modes = self
+                    .modes
+                    .iter()
+                    .find(|(known, _)| *known == place)
+                    .map(|(_, modes)| modes.as_slice())
+                    .unwrap_or_default();
+                if modes.is_empty() {
+                    return Some(format!(
+                        "the monitor of place {} is not plugged in; Bach does not know its modes",
+                        place.0
+                    ));
+                }
+                let fits =
+                    closest(*wanted, modes).is_some_and(|chosen| chosen.fit == Fit::AsWanted);
+                (!fits).then(|| lacks(place, *wanted, modes))
+            }
+            Setting::Mirror(Some(copied)) => (copied == name).then(|| MIRRORS_ITSELF.to_string()),
+            Setting::Off(false) if self.shut.contains(&place) => Some(format!(
+                "the lid is closed; open it, and ask again if the monitor of place {} is dark then",
+                place.0
+            )),
+            _ => None,
+        }
+    }
+
+    fn setting_written_down(&self, setting: &Setting) -> String {
+        match setting {
+            Setting::Mirror(Some(copied)) => {
+                let place = self.copied_monitor(copied);
+                match place {
+                    Some((place, _)) => format!("mirror place {}", place.0),
+                    None => "mirror a monitor that is gone".to_string(),
+                }
+            }
+            other => setting_as_written(other),
+        }
+    }
+
+    fn unseen(&self) -> bool {
+        self.away || self.asleep || self.model.standby()
+    }
+
+    fn watch_trial(&mut self, time: Time) {
+        if self.commanded.ran_out(time) {
+            self.write_down("command", TRIAL_RAN_OUT);
+            self.run_out_untold = true;
+            self.layouts.put_back();
+            if !self.switch_back() {
+                self.lay_wishes();
+            }
+            self.feed(Event::Hotplug, time);
+            self.sound(time);
+            self.requested = true;
+        }
+        if self.unseen() {
+            self.commanded.stop(time);
+        } else {
+            self.commanded.go_on(time);
+        }
+    }
+
+    fn tell_run_out(&mut self, display: &mut D) -> bool {
+        let untold = std::mem::take(&mut self.run_out_untold);
+        if untold {
+            display.tell(TRIAL_RAN_OUT);
+        }
+        self.tell_profile(display);
+        untold
+    }
+
+    fn forget_gone(&mut self, display: &mut D, before: Vec<String>, time: Time) {
+        let gone: Vec<String> = before
+            .into_iter()
+            .filter(|name| !self.names.iter().any(|(_, known)| known == name))
+            .collect();
+        let mut undone = false;
+        for name in gone {
+            if self.commanded.gone(&name) {
+                display.tell(&format!(
+                    "{name} is gone; its changes made with bachctl are put back"
+                ));
+                self.write_down(
+                    "command",
+                    "a monitor is gone; its changes made with bachctl are put back",
+                );
+                undone = true;
+            }
+        }
+        if undone {
+            self.lay_over(time);
+        }
+    }
+
+    fn lay_over(&mut self, time: Time) {
+        if !self.commanded.on_trial() {
+            self.layouts.put_back();
+        }
+        self.lay_wishes();
+        self.handle(Event::Hotplug, time);
+        self.requested = true;
+    }
+
+    pub fn called(&self) -> &[(ConnectorId, Called)] {
+        &self.called
+    }
+
+    pub fn modes_of(&self, connector: ConnectorId) -> Vec<Mode> {
+        self.seats
+            .iter()
+            .find(|(known, _)| *known == connector)
+            .and_then(|(_, place)| self.modes.iter().find(|(known, _)| known == place))
+            .map(|(_, modes)| modes.clone())
+            .unwrap_or_default()
+    }
+
+    pub fn looks(&self) -> Vec<(PlaceId, Look)> {
+        self.looks
+            .iter()
+            .map(|(place, _, look, _)| (*place, *look))
+            .collect()
+    }
+
+    fn write_down(&self, kind: &'static str, text: &str) {
+        if let Some(journal) = &self.journal {
+            journal.record(kind, text);
+        }
+    }
+
+    fn write_looks(&self, looks: &Looks) {
+        if let Some(journal) = &self.journal {
+            journal.record_or_whole("quiet", &looks.count, &looks.whole);
+        }
+    }
+
+    fn write_untold(&mut self) {
+        if let Some(looks) = self.repeats.untold() {
+            self.write_looks(&looks);
+        }
+    }
+
+    fn handle(&mut self, event: Event, time: Time) {
+        self.feed(event, time);
+        self.sound(time);
+        self.watch_trial(time);
+    }
+
+    fn feed(&mut self, event: Event, time: Time) {
+        if let Some(journal) = &self.journal {
+            self.repeats.lost(journal.dropped());
+            if !self.repeats.holds(&event, time) {
+                self.write_untold();
+                self.write_down("event", &format!("{event:?}"));
+            }
+        }
+        self.model.handle(event, time);
+    }
+
+    fn sound(&mut self, time: Time) -> bool {
+        let Some(found) = (self.check)(&self.model) else {
+            return true;
+        };
+        let found: String = found.chars().take(control::WHY_CAP).collect();
+        self.write_down("broken", &found);
+        if !self.mends {
+            self.fault.get_or_insert(found);
+            self.stop();
+            return false;
+        }
+        let times = self.mended.as_ref().map_or(0, |(times, _)| *times);
+        self.mended = Some((times.saturating_add(1), found));
+        self.untold_fault = true;
+        self.troubles.clear();
+        self.gave_way.clear();
+        self.current = false;
+        self.probing.something_changed();
+        self.feed(Event::Broken, time);
+        self.requested = true;
+        false
+    }
+
+    fn time(&self, now: Instant) -> Time {
+        clock(now.saturating_duration_since(self.started))
+    }
+
+    pub fn hotplug(&mut self, now: Instant) {
+        self.probing.something_changed();
+        self.handle(Event::Hotplug, self.time(now));
+        self.requested = true;
+    }
+
+    pub fn retry(&mut self, now: Instant) -> usize {
+        self.put_aside();
+        let aside = self.aside.len();
+        self.handle(Event::Retry, self.time(now));
+        self.requested = true;
+        aside
+    }
+
+    pub fn standby(&mut self, display: &mut D, now: Instant, why: &str) -> bool {
+        if self.stopped || self.model.standby() {
+            return false;
+        }
+        self.write_down("power", &format!("screens off: {why}"));
+        self.handle(Event::Standby, self.time(now));
+        self.tell_run_out(display);
+        self.current = false;
+        self.requested = true;
+        display.remark(SCREENS_OFF);
+        true
+    }
+
+    pub fn rouse(&mut self, display: &mut D, now: Instant, why: &str) -> bool {
+        if self.stopped || !self.model.standby() {
+            return false;
+        }
+        self.write_down("power", &format!("screens on: {why}"));
+        self.handle(Event::Roused, self.time(now));
+        self.requested = true;
+        display.remark(SCREENS_ON);
+        true
+    }
+
+    pub fn power(&self) -> control::Power {
+        if !self.model.standby() {
+            control::Power::On
+        } else if self.away || self.asleep || self.model.needs_reset() {
+            control::Power::AskedOff
+        } else {
+            control::Power::Off
+        }
+    }
+
+    pub fn stalled(&mut self, crtc: CrtcId, now: Instant) -> bool {
+        self.set_up_again(crtc, now, STALLED.to_owned())
+    }
+
+    pub fn lost(&mut self, crtc: CrtcId, now: Instant) -> bool {
+        self.set_up_again(crtc, now, LOST.to_owned())
+    }
+
+    pub fn failing(&mut self, crtc: CrtcId, now: Instant, failure: &str) -> bool {
+        self.set_up_again(crtc, now, format!("{FAILING}: {failure}"))
+    }
+
+    fn set_up_again(&mut self, crtc: CrtcId, now: Instant, why: String) -> bool {
+        let lit: Vec<InstanceId> = self
+            .model
+            .outputs()
+            .iter()
+            .filter(|(_, output)| matches!(output.hold, Hold::Lit { crtc: lit, .. } if lit == crtc))
+            .map(|(id, _)| *id)
+            .collect();
+        self.handle(Event::Stalled { crtc }, self.time(now));
+        self.requested = true;
+        let taken: Vec<InstanceId> = lit
+            .into_iter()
+            .filter(|id| {
+                self.model
+                    .outputs()
+                    .get(id)
+                    .is_some_and(|output| output.hold == Hold::Unknown { crtc })
+            })
+            .collect();
+        for id in &taken {
+            self.troubles.insert(*id, why.clone());
+        }
+        !taken.is_empty()
+    }
+
+    pub fn paused(&mut self, display: &mut D, now: Instant) {
+        for failure in self.doubts.explained(now) {
+            display.note(&failure);
+        }
+        self.offer = None;
+        self.places.freeze(self.time(now));
+        self.handle(Event::Paused, self.time(now));
+        self.current = false;
+        self.away = true;
+        self.watch_trial(self.time(now));
+        self.tell_run_out(display);
+        self.requested = true;
+    }
+
+    pub fn resumed(&mut self, display: &mut D, now: Instant) -> bool {
+        if display.owned() {
+            self.take_back(display, now);
+            return true;
+        }
+        if !self.stopped {
+            display.remark(
+                "the seat gave the display back, but the kernel says it is not Bach's; asking the kernel again for a short while",
+            );
+            self.offer = Some(Offer {
+                since: now,
+                asked: now,
+            });
+        }
+        false
+    }
+
+    pub fn confirmed(&mut self, display: &mut D, now: Instant) -> bool {
+        let Some(offer) = self.offer.as_mut() else {
+            return false;
+        };
+        let last = now.saturating_duration_since(offer.since) >= GIVEN_BACK_HELD;
+        if !last && now.saturating_duration_since(offer.asked) < GIVEN_BACK_ASKED_EVERY {
+            return false;
+        }
+        offer.asked = now;
+        if display.owned() {
+            self.take_back(display, now);
+            return true;
+        }
+        if last {
+            self.offer = None;
+            display.remark(
+                "the kernel still says the display is not Bach's; waiting for the seat to give it again",
+            );
+        }
+        false
+    }
+
+    fn take_back(&mut self, display: &mut D, now: Instant) {
+        self.offer = None;
+        self.watch(display, now);
+        self.away = false;
+        self.current = false;
+        self.dark_asleep = false;
+        self.probing.something_changed();
+        self.places.freeze(self.time(now));
+        self.handle(Event::Resumed, self.time(now));
+        self.requested = true;
+    }
+
+    pub fn card_replaced(&mut self, display: &mut D, now: Instant) {
+        for failure in self.doubts.card_gone(now) {
+            display.note(&failure);
+        }
+        self.current = false;
+        self.dark_asleep = false;
+        self.rereads = Rereads::default();
+        self.reread_raised = false;
+        self.directory.forget();
+        self.troubles.clear();
+        self.gave_way.clear();
+        self.probing.something_changed();
+        self.handle(Event::CardReplaced, self.time(now));
+        self.requested = true;
+    }
+
+    pub fn sleeping(&mut self, display: &mut D, now: Instant) {
+        self.falls_asleep(display, now);
+        display.let_sleep();
+    }
+
+    pub fn falls_asleep(&mut self, display: &mut D, now: Instant) {
+        if self.watch(display, now) == Clocks::Unread {
+            self.naps.forget();
+        }
+        self.places.freeze(self.time(now));
+        self.handle(Event::Sleeping, self.time(now));
+        self.current = false;
+        self.asleep = true;
+        self.watch_trial(self.time(now));
+        self.tell_run_out(display);
+        self.unannounced = false;
+        self.slept_at = None;
+        self.dark_asleep = false;
+        self.requested = true;
+        if !self.away
+            && !self.stopped
+            && let Err(error) = self.darkens(display)
+        {
+            let now = display.now();
+            self.doubt(display, now, error);
+        }
+    }
+
+    fn darkens(&mut self, display: &mut D) -> Result<(), String> {
+        let dark = display.reset().and_then(|()| self.settle(display));
+        self.dark_asleep = dark.is_ok();
+        dark
+    }
+
+    pub fn darkens_again(&mut self, display: &mut D) {
+        if self.asleep && !self.sleeps_dark() {
+            let _ = self.darkens(display);
+        }
+    }
+
+    pub fn is_asleep(&self) -> bool {
+        self.asleep
+    }
+
+    pub fn sleeps_dark(&self) -> bool {
+        self.asleep && (self.dark_asleep || self.away || self.stopped)
+    }
+
+    pub fn looks_since(
+        &mut self,
+        asleep_total: Option<Duration>,
+        display: &mut D,
+        now: Instant,
+    ) -> Clocks {
+        self.naps = asleep_total.map_or_else(Naps::default, Naps::since);
+        let clocks = self.watch(display, now);
+        self.found = false;
+        if clocks == Clocks::Unread {
+            self.naps.forget();
+        }
+        clocks
+    }
+
+    pub fn found_a_sleep(&mut self) -> bool {
+        std::mem::take(&mut self.found)
+    }
+
+    pub fn has_slept(&mut self) -> bool {
+        std::mem::take(&mut self.jumped)
+    }
+
+    pub fn dark_while_asleep(&self) -> bool {
+        self.asleep && self.dark_asleep
+    }
+
+    pub fn woke(&mut self, display: &mut D, now: Instant) {
+        let clocks = self.naps.read(display.asleep_total());
+        self.jumped = true;
+        let known = self.unannounced && clocks != Clocks::Jumped;
+        self.unannounced = false;
+        if !known {
+            if clocks == Clocks::Unread {
+                self.naps.forget();
+            }
+            self.found = !self.asleep;
+            self.start_afresh(now);
+        }
+    }
+
+    pub fn deaf(&mut self, display: &mut D, now: Instant) {
+        if self.asleep {
+            self.woke(display, now);
+        }
+    }
+
+    fn start_afresh(&mut self, now: Instant) {
+        self.asleep = false;
+        self.current = false;
+        self.probing.something_changed();
+        self.places.freeze(self.time(now));
+        self.handle(Event::Woke, self.time(now));
+        self.requested = true;
+    }
+
+    pub fn scanned(&mut self, display: &mut D, answer: Answer<D::Mode>, now: Instant) {
+        self.watch(display, now);
+        self.requested = true;
+        if !self.model.awaits(answer.scan) {
+            return;
+        }
+        match answer.picture {
+            Ok(mut picture) => {
+                let hopeless = hopeless(&picture);
+                let blocked = display.blocked();
+                for port in &mut picture.ports {
+                    port.crtcs.retain(|crtc| !blocked.contains(crtc));
+                }
+                if answer.probed_all {
+                    self.probing.probed(answer.asked);
+                }
+                self.place(display, &picture, now);
+                let seen = picture.clone();
+                let fits = self.wanted_first(&mut picture);
+                self.rereads.seen(&picture, self.time(now));
+                let lit: Vec<ConnectorId> = self
+                    .model
+                    .published()
+                    .iter()
+                    .map(|shown| shown.connector)
+                    .collect();
+                let mut snapshot = self.directory.snapshot(&seen, &picture, &lit, D::describe);
+                self.switch_off(display, &hopeless, &mut snapshot);
+                self.other_modes(display, fits);
+                let event = Event::Scanned {
+                    scan: answer.scan,
+                    snapshot,
+                };
+                self.handle(event, self.time(now));
+                self.shown(display);
+            }
+            Err(error) => display.note(&error),
+        }
+    }
+
+    fn place(&mut self, display: &mut D, picture: &Picture<D::Mode>, now: Instant) {
+        let (connectors, connected): (Vec<ConnectorId>, Vec<_>) =
+            monitors(picture).into_iter().unzip();
+        let seen = self.places.seen(&connected, self.time(now));
+        self.called = called(picture);
+        self.number(&connectors, &connected, &seen);
+        let placed: Vec<(ConnectorId, PlaceId)> = connectors
+            .into_iter()
+            .zip(seen.places.iter().map(|given| given.place))
+            .collect();
+        display.placed(&placed);
+        self.seats = placed;
+        let open: Vec<PlaceId> = self.places.places().iter().map(|place| place.id).collect();
+        self.layouts.closed(&open);
+        self.numbers
+            .retain(|numbered| open.contains(&numbered.place));
+        let before: Vec<String> = self.names.iter().map(|(_, name)| name.clone()).collect();
+        self.names.retain(|(place, _)| open.contains(place));
+        for (connector, place) in &self.seats {
+            let called = self.called.iter().find(|(known, _)| known == connector);
+            if let Some((_, called)) = called {
+                self.names.retain(|(known, _)| known != place);
+                self.names.push((*place, called.name.clone()));
+            }
+        }
+        self.aliases = given_names(&self.named, &self.names, &self.aliases);
+        self.modes = self
+            .seats
+            .iter()
+            .filter_map(|(connector, place)| {
+                let port = picture.ports.iter().find(|port| port.id == connector.0)?;
+                let modes = port.modes.as_ref()?;
+                Some((*place, modes.iter().map(D::describe).collect()))
+            })
+            .collect();
+        self.forget_gone(display, before, self.time(now));
+        self.follow_the_monitors(display);
+        let turns: Vec<(ConnectorId, Turn)> = self
+            .called
+            .iter()
+            .map(|(connector, called)| (*connector, turn_wished(&self.wishes, called)))
+            .collect();
+        display.turned(&turns);
+        let flips: Vec<ConnectorId> = self
+            .called
+            .iter()
+            .filter(|(_, called)| flip_wished(&self.wishes, called))
+            .map(|(connector, _)| *connector)
+            .collect();
+        display.flipped(&flips);
+        for change in seen.changes {
+            let (Change::Opened { place } | Change::Returned { place, .. }) = change else {
+                continue;
+            };
+            if self.given.len() < PLACES_TOLD {
+                self.given.push(place);
+            } else {
+                self.untold = self.untold.saturating_add(1);
+            }
+        }
+    }
+
+    fn name(&self, place: PlaceId) -> Option<&str> {
+        self.names
+            .iter()
+            .find(|(known, _)| *known == place)
+            .map(|(_, name)| name.as_str())
+    }
+
+    fn wanted_first(&self, picture: &mut Picture<D::Mode>) -> Vec<(PlaceId, Wanted, Chosen)> {
+        let mut fits: Vec<(PlaceId, Wanted, Chosen)> = Vec::new();
+        for port in &mut picture.ports {
+            let connector = ConnectorId(port.id);
+            let seat = self.seats.iter().find(|(known, _)| *known == connector);
+            let (Some((_, place)), Some(modes)) = (seat, port.modes.as_mut()) else {
+                continue;
+            };
+            let wanted = self
+                .name(*place)
+                .and_then(|name| mode_wished(&self.wishes, name));
+            let Some(wanted) = wanted else {
+                continue;
+            };
+            let described: Vec<Mode> = modes.iter().map(D::describe).collect();
+            let Some(chosen) = closest(wanted, &described) else {
+                continue;
+            };
+            *modes = preferred_first(modes, |mode| D::describe(mode) == chosen.mode);
+            fits.push((*place, wanted, chosen));
+        }
+        fits
+    }
+
+    fn other_modes(&mut self, display: &mut D, mut fits: Vec<(PlaceId, Wanted, Chosen)>) {
+        fits.retain(|(place, _, _)| !self.dark.contains(place));
+        for fit in &fits {
+            let (place, wanted, chosen) = *fit;
+            if chosen.fit == Fit::AsWanted || self.fits.contains(fit) {
+                continue;
+            }
+            let name = self.name(place).unwrap_or_default().to_string();
+            display.tell(&other_mode(place, &name, wanted, chosen));
+            self.write_down("mode", &other_mode_written_down(place, wanted, chosen));
+        }
+        self.fits = fits;
+    }
+
+    fn darkness(&self, wishes: &[Wish], unlit: &[PlaceId]) -> Darkness {
+        let off = |place: PlaceId| {
+            self.name(place)
+                .is_some_and(|name| off_wished(wishes, name))
+        };
+        let mut asked: Vec<(PlaceId, bool)> = self
+            .places
+            .places()
+            .iter()
+            .map(|place| (place.id, off(place.id)))
+            .collect();
+        self.lights_the_panel_when_the_others_are_gone(&mut asked, unlit);
+        let mut counted: Vec<(PlaceId, bool)> = asked
+            .iter()
+            .copied()
+            .filter(|(place, _)| !unlit.contains(place))
+            .collect();
+        let closed = self.lid == Some(true);
+        let mut shut: Vec<PlaceId> = asked
+            .iter()
+            .map(|(place, _)| *place)
+            .filter(|place| closed && self.built_in(*place))
+            .collect();
+        if self.lit_when_alone && counted.iter().all(|(place, _)| shut.contains(place)) {
+            shut.clear();
+        }
+        counted.retain(|(place, _)| !shut.contains(place));
+        let all_shut = !shut.is_empty() && counted.is_empty();
+        let kept = stays_lit(&counted);
+        let dark: Vec<PlaceId> = asked
+            .iter()
+            .filter(|(place, off)| (*off && Some(*place) != kept) || shut.contains(place))
+            .map(|(place, _)| *place)
+            .collect();
+        Darkness {
+            dark,
+            shut,
+            all_shut,
+            kept,
+        }
+    }
+
+    fn switch_off(&mut self, display: &mut D, hopeless: &[ConnectorId], snapshot: &mut Snapshot) {
+        let unlit: Vec<PlaceId> = self
+            .places
+            .places()
+            .iter()
+            .map(|place| place.id)
+            .filter(|place| {
+                let seat = self.seats.iter().find(|(_, seat)| seat == place);
+                match seat {
+                    Some((connector, _)) => hopeless.contains(connector),
+                    None => self.unlit.contains(place),
+                }
+            })
+            .collect();
+        let Darkness {
+            dark,
+            shut,
+            all_shut,
+            kept,
+        } = self.darkness(&self.wishes, &unlit);
+        for report in &mut snapshot.connectors {
+            let seat = self.seats.iter().find(|(known, _)| *known == report.id);
+            if seat.is_some_and(|(_, place)| dark.contains(place)) {
+                report.monitor = None;
+            }
+        }
+        for place in &shut {
+            if self.shut.contains(place) {
+                continue;
+            }
+            let name = self.name(*place).unwrap_or_default().to_string();
+            display.tell(&format!(
+                "place {} is the monitor \"{name}\": dark, because the lid is closed",
+                place.0
+            ));
+            self.write_down("look", &format!("place {} dark under the lid", place.0));
+        }
+        let switched_off = |place: &PlaceId| dark.contains(place) && !shut.contains(place);
+        for place in dark.iter().filter(|place| switched_off(place)) {
+            if self.dark.contains(place) && !self.shut.contains(place) {
+                continue;
+            }
+            let name = self.name(*place).unwrap_or_default().to_string();
+            display.tell(&format!(
+                "place {} is the monitor \"{name}\": switched off by the settings",
+                place.0
+            ));
+            self.write_down("look", &format!("place {} switched off", place.0));
+        }
+        if let Some(place) = kept
+            && self.kept != kept
+        {
+            let name = self.name(place).unwrap_or_default().to_string();
+            display.tell(&format!(
+                "the settings switch off every monitor that can show a picture; the monitor \"{name}\" (place {}) stays on",
+                place.0
+            ));
+            self.write_down(
+                "look",
+                &format!("place {} stays on, all switched off", place.0),
+            );
+        }
+        self.dark = dark;
+        self.shut = shut;
+        self.all_shut = all_shut;
+        self.kept = kept;
+        self.unlit = unlit;
+    }
+
+    pub fn given(&self) -> (&[PlaceId], u64) {
+        (&self.given, self.untold)
+    }
+
+    pub fn desktop(&self) -> &[Spot] {
+        self.layouts.shown()
+    }
+
+    fn desk_now(&self) -> Vec<Screen> {
+        let mut sizes: Vec<(PlaceId, Size)> = self
+            .desk
+            .iter()
+            .filter(|screen| self.lit.iter().any(|(place, _)| *place == screen.place))
+            .map(|screen| (screen.place, screen.size))
+            .collect();
+        for lit in &self.lit {
+            put(&mut sizes, *lit);
+        }
+        sizes
+            .into_iter()
+            .filter_map(|(id, size)| {
+                let place = self.places.places().iter().find(|place| place.id == id)?;
+                Some(Screen {
+                    place: id,
+                    monitor: Connected {
+                        key: place.key.clone(),
+                        port: place.port.clone(),
+                    },
+                    size,
+                    wished: self
+                        .name(id)
+                        .and_then(|name| position_wished(&self.wishes, name)),
+                })
+            })
+            .collect()
+    }
+
+    fn copies(&self, fresh: &[(PlaceId, String, Look, Size)]) -> Vec<(PlaceId, PlaceId)> {
+        let here: Vec<(PlaceId, &str)> = self
+            .seats
+            .iter()
+            .filter_map(|(connector, place)| {
+                let (_, called) = self.called.iter().find(|(known, _)| known == connector)?;
+                Some((*place, called.name.as_str()))
+            })
+            .collect();
+        let lit: Vec<(PlaceId, &str)> = self
+            .lit
+            .iter()
+            .filter_map(|(place, _)| {
+                let fresh = fresh.iter().map(|(known, name, ..)| (known, name));
+                let looks = self.looks.iter().map(|(known, name, ..)| (known, name));
+                let (_, name) = fresh.chain(looks).find(|(known, _)| *known == place)?;
+                Some((*place, name.as_str()))
+            })
+            .collect();
+        let own_name = |name: &str| self.mirrors_by_own_name(name);
+        self.copying(&self.wishes, &self.dark, &here, &lit, own_name)
+    }
+
+    fn copying(
+        &self,
+        wishes: &[Wish],
+        dark: &[PlaceId],
+        here: &[(PlaceId, &str)],
+        lit: &[(PlaceId, &str)],
+        own_name: impl Fn(&str) -> bool,
+    ) -> Vec<(PlaceId, PlaceId)> {
+        let mirrors: Vec<(PlaceId, &str, Option<String>)> = here
+            .iter()
+            .filter(|(place, _)| !dark.contains(place))
+            .filter_map(|(place, name)| {
+                let mirror = mirror_wished(wishes, name)?;
+                let copied = match own_name(name) {
+                    true => Some(mirror.to_string()),
+                    false => self.copied_by_the_file(mirror),
+                };
+                Some((*place, *name, copied))
+            })
+            .collect();
+        let mut asked: Vec<Asked<'_>> = mirrors
+            .iter()
+            .map(|(place, name, copied)| Asked {
+                place: *place,
+                name,
+                mirror: copied.as_deref(),
+            })
+            .collect();
+        asked.extend(
+            lit.iter()
+                .filter(|(_, name)| mirror_wished(wishes, name).is_none())
+                .map(|(place, name)| Asked {
+                    place: *place,
+                    name,
+                    mirror: None,
+                }),
+        );
+        shows(&asked)
+            .into_iter()
+            .filter_map(|(place, shown)| match shown {
+                Shows::Copy(copied) => Some((place, copied)),
+                Shows::Own => None,
+            })
+            .collect()
+    }
+
+    fn shown(&mut self, display: &mut D) {
+        let open: Vec<PlaceId> = self
+            .places
+            .places()
+            .iter()
+            .map(|place| place.id)
+            .filter(|place| !self.dark.contains(place))
+            .collect();
+        self.lit.retain(|(place, _)| open.contains(place));
+        self.looks.retain(|(place, ..)| open.contains(place));
+        let mut fresh: Vec<(PlaceId, String, Look, Size)> = Vec::new();
+        for lit in self.model.published() {
+            let seat = self
+                .seats
+                .iter()
+                .find(|(connector, _)| *connector == lit.connector);
+            let Some((_, place)) = seat else {
+                continue;
+            };
+            let pixels = Size {
+                width: lit.mode.width,
+                height: lit.mode.height,
+            };
+            let called = self
+                .called
+                .iter()
+                .find(|(connector, _)| *connector == lit.connector)
+                .map(|(_, called)| called);
+            let look = shape(&self.wishes, called, pixels);
+            let name = called.map(|called| called.name.clone()).unwrap_or_default();
+            let size = on_the_desktop(pixels, look.scale, look.turn);
+            if mirror_wished(&self.wishes, &name).is_none() {
+                put(&mut self.lit, (*place, size));
+            }
+            fresh.push((*place, name, look, size));
+        }
+        let copies = self.copies(&fresh);
+        self.lit
+            .retain(|(place, _)| !copies.iter().any(|(mirror, _)| mirror == place));
+        for (place, name, mut look, size) in fresh {
+            match copies.iter().find(|(mirror, _)| *mirror == place) {
+                Some((_, copied)) => look.shows = Shows::Copy(*copied),
+                None => put(&mut self.lit, (place, size)),
+            }
+            let given = self.given_to(place).map(str::to_string);
+            let known = self.looks.iter_mut().find(|(known, ..)| *known == place);
+            let news = match known {
+                Some((_, known_name, known_look, known_given)) => {
+                    let news =
+                        (&*known_name, &*known_look, &*known_given) != (&name, &look, &given);
+                    *known_name = name.clone();
+                    *known_look = look;
+                    known_given.clone_from(&given);
+                    news
+                }
+                None => {
+                    self.looks.push((place, name.clone(), look, given.clone()));
+                    true
+                }
+            };
+            if news {
+                display.tell(&said(place, &name, given.as_deref(), look));
+                self.write_down("look", &written_down(place, look));
+            }
+        }
+        let mirrored: Vec<(ConnectorId, Copied)> = self
+            .seats
+            .iter()
+            .filter_map(|(connector, place)| {
+                let (_, copied) = copies.iter().find(|(mirror, _)| mirror == place)?;
+                let (_, picture) = self.lit.iter().find(|(known, _)| known == copied)?;
+                let copied = Copied {
+                    place: *copied,
+                    picture: *picture,
+                };
+                Some((*connector, copied))
+            })
+            .collect();
+        if mirrored != self.mirrored {
+            display.mirrored(&mirrored);
+            self.mirrored = mirrored;
+        }
+    }
+
+    fn informed(&self) -> bool {
+        !self.requested && !self.model.scanning()
+    }
+
+    fn arrange(&mut self, display: &mut D, now: Time) {
+        let desk = self.desk_now();
+        let held = desk.iter().any(|screen| {
+            self.places
+                .places()
+                .iter()
+                .any(|place| place.id == screen.place && place.standing != Standing::Attached)
+        });
+        if desk != self.desk || (self.around && !held) {
+            self.desk = desk;
+            let arranged = if held {
+                self.layouts.arrange_around(&self.desk)
+            } else {
+                self.layouts.arrange(&self.desk)
+            };
+            self.around = held;
+            let unsound = self.layouts.unsound();
+            if unsound != self.unsound {
+                self.unsound = unsound;
+                if let Some(unsound) = unsound {
+                    display.tell(&self.positions_not_obeyed(unsound));
+                }
+                self.write_down("positions", &positions_written_down(unsound));
+            }
+            if arranged.moved {
+                display.arranged(self.layouts.shown());
+            }
+            let grace = self.grace.millis();
+            self.settles = (!self.desk.is_empty()).then(|| now.after(grace));
+        }
+    }
+
+    fn remember(&mut self, display: &mut D, now: Time) {
+        if self.settles.is_none_or(|at| now < at) {
+            return;
+        }
+        if !self.informed() {
+            return;
+        }
+        let here_to_stay = self.desk.iter().all(|screen| {
+            self.places
+                .places()
+                .iter()
+                .find(|place| place.id == screen.place)
+                .is_some_and(|place| place.standing == Standing::Attached && !place.temporary(now))
+        });
+        if !here_to_stay {
+            return;
+        }
+        self.settles = None;
+        if self.layouts.remember() {
+            display.remember(self.layouts.known());
+        }
+        self.tell_the_login(display);
+    }
+
+    fn positions_not_obeyed(&self, unsound: Unsound) -> String {
+        let monitor = |place: PlaceId| {
+            format!(
+                "\"{}\" (place {})",
+                self.name(place).unwrap_or_default(),
+                place.0
+            )
+        };
+        let why = match unsound {
+            Unsound::Overlap(a, b) => format!(
+                "the positions the settings give the monitors {} and {} overlap",
+                monitor(a),
+                monitor(b)
+            ),
+            Unsound::Apart(place) => format!(
+                "the position the settings give the monitor {} leaves it apart from the others",
+                monitor(place)
+            ),
+        };
+        format!("{why}; Bach obeys no position and arranges the screens itself")
+    }
+
+    pub fn doubt(&mut self, display: &mut D, now: Instant, failure: String) {
+        let owned = display.owned();
+        self.doubt_as(display, now, failure, owned);
+    }
+
+    pub fn doubt_as(&mut self, display: &mut D, now: Instant, failure: String, owned: bool) {
+        if let Some(unexplained) = self.doubts.hold(now, failure, !owned) {
+            display.note(&unexplained);
+        }
+    }
+
+    pub fn tick(&mut self, display: &mut D, now: Instant) {
+        for failure in self.doubts.unexplained(now) {
+            display.note(&failure);
+        }
+        self.watch(display, now);
+        let time = self.time(now);
+        self.watch_trial(time);
+        self.tell_run_out(display);
+        if !self.places.expire(time).is_empty() {
+            self.requested = true;
+            let before: Vec<String> = self.names.iter().map(|(_, name)| name.clone()).collect();
+            let open: Vec<PlaceId> = self.places.places().iter().map(|place| place.id).collect();
+            self.layouts.closed(&open);
+            self.numbers
+                .retain(|numbered| open.contains(&numbered.place));
+            self.names.retain(|(place, _)| open.contains(place));
+            self.aliases = given_names(&self.named, &self.names, &self.aliases);
+            self.modes.retain(|(place, _)| open.contains(place));
+            self.forget_gone(display, before, time);
+            let another = self.follow_the_monitors(display);
+            if another
+                || self.lid == Some(true)
+                || self.wishes.iter().any(|wish| wish.off == Some(true))
+            {
+                self.handle(Event::Hotplug, time);
+            }
+            self.shown(display);
+        }
+        self.remember(display, time);
+        if let Some(journal) = &self.journal {
+            self.repeats.lost(journal.dropped());
+            if let Some(looks) = self.repeats.due(time) {
+                self.write_looks(&looks);
+            }
+            if self.repeats.checkpoint(&self.model, time) {
+                self.write_down("model", &format!("{:?}", self.model));
+            }
+        }
+    }
+
+    pub fn watch(&mut self, display: &mut D, now: Instant) -> Clocks {
+        let clocks = self.naps.read(display.asleep_total());
+        self.jumped |= clocks == Clocks::Jumped;
+        match (clocks, self.asleep) {
+            (Clocks::Unread, _) | (Clocks::Steady, false) => {}
+            (Clocks::Jumped, false) => {
+                display.remark("the machine slept without a notice from logind");
+                self.found = true;
+                self.start_afresh(now);
+                self.unannounced = true;
+            }
+            (Clocks::Jumped, true) => self.slept_at = Some(now),
+            (Clocks::Steady, true) => {
+                let overdue = self
+                    .slept_at
+                    .is_some_and(|at| now.saturating_duration_since(at) >= WAKE_UP_OVERDUE);
+                if overdue {
+                    display.remark("the machine woke up and logind did not say so");
+                    self.start_afresh(now);
+                    self.unannounced = true;
+                }
+            }
+        }
+        clocks
+    }
+
+    pub fn finish(&mut self, display: &mut D) {
+        let now = self.time(display.now());
+        self.arrange(display, now);
+        for failure in self.doubts.rest() {
+            display.note(&failure);
+        }
+    }
+
+    pub fn stop(&mut self) {
+        self.stopped = true;
+        self.offer = None;
+        self.write_untold();
+    }
+
+    fn troubled(&mut self, instance: InstanceId, mode: Mode, lit: &Result<(), Unlit>) {
+        let outputs = self.model.outputs();
+        self.troubles.retain(|known, _| outputs.contains_key(known));
+        self.gave_way.retain(|known, _| outputs.contains_key(known));
+        let Some(output) = outputs.get(&instance) else {
+            return;
+        };
+        let best = output.rungs.first().or(output.modes.first()).copied();
+        match lit {
+            Ok(()) if best.is_none_or(|best| best == mode) => {
+                self.troubles.remove(&instance);
+                self.gave_way.remove(&instance);
+            }
+            Ok(()) => {}
+            Err(Unlit::Failed(why) | Unlit::Refused(why)) => {
+                let why: String = why.chars().take(control::WHY_CAP + 1).collect();
+                self.troubles.insert(instance, why);
+            }
+        }
+    }
+
+    fn cause(&self, instance: InstanceId) -> String {
+        if let Some(why) = self.troubles.get(&instance) {
+            return why.clone();
+        }
+        match self.model.outputs().get(&instance) {
+            Some(output) if output.link == Link::Bad => LINK_BROKEN.to_owned(),
+            Some(output)
+                if output.stalls >= output.failures.max(output.link_failures)
+                    && output.stalls > 0 =>
+            {
+                STALLED.to_owned()
+            }
+            _ => String::new(),
+        }
+    }
+
+    pub fn monitors(&self) -> Vec<control::MonitorStatus> {
+        let busy = self.model.in_flight().map(|flight| flight.instance);
+        let mut held: Vec<CrtcId> = self
+            .model
+            .outputs()
+            .values()
+            .filter_map(|output| output.hold.crtc())
+            .collect();
+        held.extend(self.model.in_flight().map(|flight| flight.action.crtc()));
+        let free_pipe = |connector: ConnectorId| {
+            self.model.observed().is_none_or(|snapshot| {
+                snapshot
+                    .connectors
+                    .iter()
+                    .find(|report| report.id == connector)
+                    .is_some_and(|report| {
+                        report
+                            .crtcs
+                            .iter()
+                            .any(|crtc| snapshot.crtcs.contains(crtc) && !held.contains(crtc))
+                    })
+            })
+        };
+        let away = self.away || self.asleep;
+        let others_lit = |instance: InstanceId| {
+            self.model.outputs().iter().any(|(other, output)| {
+                *other != instance && matches!(output.hold, Hold::Lit { .. })
+            })
+        };
+        let lit_now = |wanting: &InstanceId| {
+            self.model
+                .outputs()
+                .get(wanting)
+                .filter(|output| output.wanted() && matches!(output.hold, Hold::Lit { .. }))
+                .map(|output| output.connector)
+        };
+        self.model
+            .outputs()
+            .iter()
+            .filter(|(_, output)| output.wanted())
+            .map(|(instance, output)| {
+                let mut why = self.troubles.get(instance).cloned();
+                let showing = match (output.phase, output.hold) {
+                    (Phase::Suspended, _) if away => control::Showing::Away,
+                    (Phase::Suspended, _) => control::Showing::Unsure,
+                    (_, Hold::Nothing) if self.model.needs_reset() && self.model.standby() => {
+                        control::Showing::Unsure
+                    }
+                    (_, Hold::Nothing) if self.model.standby() => control::Showing::Off,
+                    _ if self.model.quarantined(*instance) => control::Showing::PutAside,
+                    (Phase::Recovering, _) | (_, Hold::Unknown { .. }) => control::Showing::Unsure,
+                    _ if busy == Some(*instance) => control::Showing::SettingUp,
+                    (Phase::Initializing, _) => control::Showing::SettingUp,
+                    (_, Hold::Lit { mode, .. }) => control::Showing::Lit(mode_seen(mode)),
+                    _ if output.sought && others_lit(*instance) => control::Showing::NoRoom,
+                    _ if output.failures > 0 || why.is_some() => control::Showing::Dark,
+                    _ if output.modes.is_empty() => control::Showing::NoModes,
+                    _ if free_pipe(output.connector) => control::Showing::SettingUp,
+                    _ => control::Showing::NoPipe,
+                };
+                let aside = showing == control::Showing::PutAside;
+                if aside {
+                    why = Some(self.cause(*instance)).filter(|why| !why.is_empty());
+                }
+                if matches!(showing, control::Showing::Lit(_))
+                    && let Some(new) = self.gave_way.get(instance).and_then(lit_now)
+                {
+                    why = Some(format!(
+                        "it stepped down so that connector {} fits beside it",
+                        new.0
+                    ));
+                }
+                control::MonitorStatus {
+                    connector: output.connector.0,
+                    showing,
+                    best: output
+                        .rungs
+                        .first()
+                        .or(output.modes.first())
+                        .copied()
+                        .map(mode_seen),
+                    failures: if aside {
+                        output.tries()
+                    } else {
+                        output.failures
+                    },
+                    why,
+                }
+            })
+            .collect()
+    }
+
+    pub fn session(&self) -> &'static str {
+        if self.stopped {
+            "stopping"
+        } else if self.asleep {
+            "asleep"
+        } else if self.away {
+            "switched away"
+        } else {
+            "active"
+        }
+    }
+
+    pub fn draws(&self) -> bool {
+        self.current
+    }
+
+    pub fn certain(&self) -> bool {
+        self.current && !self.model.needs_reset()
+    }
+
+    pub fn due(&self, now: Instant) -> bool {
+        !self.stopped && (self.requested || self.deadline.is_some_and(|at| at <= self.time(now)))
+    }
+
+    pub fn wake(&self) -> Option<Instant> {
+        self.deadline
+            .and_then(|at| self.started.checked_add(since_start(at)))
+    }
+
+    pub fn turn(&mut self, display: &mut D) -> Option<Instant> {
+        if self.stopped {
+            return None;
+        }
+        let now = display.now();
+        self.watch(display, now);
+        self.requested = false;
+        if !self.reread_raised && !self.rereads.due(self.time(now)).is_empty() {
+            self.reread_raised = true;
+            self.handle(Event::Hotplug, self.time(now));
+        }
+        let mut answered = false;
+        let asked = self.time(display.now());
+        let commands = self.model.reconcile(asked);
+        let mut whole = self.sound(asked);
+        answered |= self.told_fault(display);
+        for command in commands {
+            if !whole {
+                break;
+            }
+            if self.journal.is_some() {
+                self.write_down("command", &format!("{command:?}"));
+            }
+            answered |= self.carry_out(display, command);
+            whole = !self.untold_fault && !self.stopped;
+        }
+        answered |= self.told_fault(display);
+        if self.stopped {
+            return None;
+        }
+        let now = display.now();
+        self.deadline = match (
+            self.model.wake_at(self.time(now)),
+            self.rereads.wake_at(self.time(now), self.reread_raised),
+        ) {
+            (Some(model), Some(reread)) => Some(model.min(reread)),
+            (model, reread) => model.or(reread),
+        };
+        self.put_aside();
+        if answered {
+            self.requested = true;
+            return Some(now);
+        }
+        let now = self.time(now);
+        self.arrange(display, now);
+        self.remember(display, now);
+        self.save_the_spots(display, now);
+        self.tell_the_login(display);
+        self.wake()
+    }
+
+    fn told_fault(&mut self, display: &mut D) -> bool {
+        let untold = self.untold_fault;
+        if untold {
+            self.untold_fault = false;
+            display.remark(STARTS_OVER);
+        }
+        untold
+    }
+
+    fn put_aside(&mut self) {
+        let now: BTreeSet<InstanceId> = self
+            .model
+            .outputs()
+            .keys()
+            .copied()
+            .filter(|instance| self.model.quarantined(*instance))
+            .collect();
+        if now == self.aside {
+            return;
+        }
+        for instance in now.difference(&self.aside) {
+            if let Some(output) = self.model.outputs().get(instance) {
+                let why = self.cause(*instance);
+                self.write_down(
+                    "quarantine",
+                    &format!(
+                        "connector {} is put aside after {} failed tries; it is tried again at the slow pace; last: {why}",
+                        output.connector.0,
+                        output.tries()
+                    ),
+                );
+            }
+        }
+        for instance in self.aside.difference(&now) {
+            self.write_down(
+                "quarantine",
+                &format!("{instance:?} is no longer put aside"),
+            );
+        }
+        self.aside = now;
+    }
+
+    fn carry_out(&mut self, display: &mut D, command: Command) -> bool {
+        match command {
+            Command::Scan { scan } => {
+                let now = self.time(display.now());
+                let probe = self.rereads.due(now);
+                let request = Request {
+                    scan,
+                    asked: self.probing.asked(),
+                    probe_all: self.probing.owed(),
+                    probe: probe.clone(),
+                };
+                self.reread_raised = false;
+                if display.look(request) {
+                    self.rereads.sent(&probe, now);
+                } else {
+                    display.note("an earlier look for monitors is still running");
+                }
+                false
+            }
+            Command::Reset { command } => {
+                let done = display.reset().and_then(|()| self.settle(display));
+                self.current = done.is_ok();
+                let (outcome, time) = self.outcome(display, done);
+                self.handle(Event::Reset { command, outcome }, time);
+                true
+            }
+            Command::Enable {
+                command,
+                instance,
+                connector,
+                crtc,
+                mode,
+            } => {
+                let lit = self.light(display, connector, crtc, mode);
+                self.troubled(instance, mode, &lit);
+                let gives = self.gives.take();
+                if let (Ok(()), Some((giver, lower, wanting, new))) = (&lit, gives)
+                    && giver == connector
+                    && lower == mode
+                {
+                    display.remark(&format!(
+                        "{connector:?} now runs {}: it stepped down so that {new:?} fits beside it",
+                        mode_as_written(mode)
+                    ));
+                    self.gave_way.insert(instance, wanting);
+                }
+                let (outcome, time) = match lit {
+                    Ok(()) => self.outcome(display, Ok(())),
+                    Err(Unlit::Failed(why)) => self.outcome(display, Err(why)),
+                    Err(Unlit::Refused(why)) => {
+                        display.remark(&format!(
+                            "the display refuses {} by {} at {} Hz for {connector:?}, so a lower mode is next: {why}",
+                            mode.width,
+                            mode.height,
+                            mode.refresh_mhz.saturating_add(500) / 1000,
+                        ));
+                        (Outcome::Refused, self.time(display.now()))
+                    }
+                };
+                if outcome == Outcome::Failed && display.blocked().contains(&crtc.0) {
+                    self.handle(Event::Hotplug, time);
+                }
+                let event = Event::Completed {
+                    command,
+                    instance,
+                    outcome,
+                };
+                self.handle(event, time);
+                self.shown(display);
+                true
+            }
+            Command::Disable {
+                command,
+                instance,
+                crtc,
+                ..
+            } => {
+                let done = display.switch_off(crtc).and_then(|()| self.settle(display));
+                if let Err(why) = &done {
+                    let why: String = why.chars().take(control::WHY_CAP + 1).collect();
+                    self.troubles.insert(instance, why);
+                }
+                let (outcome, time) = self.outcome(display, done);
+                let event = Event::Completed {
+                    command,
+                    instance,
+                    outcome,
+                };
+                self.handle(event, time);
+                true
+            }
+            Command::Test {
+                command,
+                instance,
+                new,
+                lowered,
+            } => {
+                let outcome = match self.fits_beside(display, new, lowered) {
+                    Ok(()) => {
+                        self.gives =
+                            Some((lowered.connector, lowered.mode, instance, new.connector));
+                        self.untested = None;
+                        Outcome::Done
+                    }
+                    Err(Unlit::Refused(_)) => {
+                        self.untested = None;
+                        Outcome::Refused
+                    }
+                    Err(Unlit::Failed(why)) => {
+                        if self.untested.as_ref() != Some(&why) {
+                            display.remark(&format!(
+                                "cannot tell whether {:?} would fit if {:?} ran a lower mode: {why}",
+                                new.connector, lowered.connector
+                            ));
+                            self.untested = Some(why);
+                        }
+                        Outcome::Failed
+                    }
+                };
+                let event = Event::Completed {
+                    command,
+                    instance,
+                    outcome,
+                };
+                self.handle(event, self.time(display.now()));
+                true
+            }
+        }
+    }
+
+    fn light(
+        &mut self,
+        display: &mut D,
+        connector: ConnectorId,
+        crtc: CrtcId,
+        mode: Mode,
+    ) -> Result<(), Unlit> {
+        if self.undrained {
+            self.settle(display)?;
+        }
+        let native = self
+            .directory
+            .mode(connector, mode, D::describe)
+            .ok_or_else(|| format!("{connector:?} no longer offers {mode:?}"))?;
+        display.light(connector, crtc, &native)
+    }
+
+    fn fits_beside(&mut self, display: &mut D, new: Drive, lowered: Drive) -> Result<(), Unlit> {
+        let native = |drive: Drive| {
+            self.directory
+                .mode(drive.connector, drive.mode, D::describe)
+                .ok_or_else(|| format!("{:?} no longer offers {:?}", drive.connector, drive.mode))
+        };
+        let wanted = native(new)?;
+        let lower = native(lowered)?;
+        display.fits_beside(
+            (new.connector, new.crtc, &wanted),
+            (lowered.connector, lowered.crtc, &lower),
+        )
+    }
+
+    fn settle(&mut self, display: &mut D) -> Result<(), String> {
+        self.undrained = !display.drain();
+        if self.undrained {
+            Err("cannot tell which old frames are still pending".to_string())
+        } else {
+            Ok(())
+        }
+    }
+
+    fn outcome(&mut self, display: &mut D, done: Result<(), String>) -> (Outcome, Time) {
+        let now = display.now();
+        let outcome = match done {
+            Ok(()) => Outcome::Done,
+            Err(error) => {
+                self.doubt(display, now, error);
+                Outcome::Failed
+            }
+        };
+        (outcome, self.time(now))
+    }
+}
+
+pub const TRIAL_KEPT: &str = "the changes made with bachctl are kept";
+pub const TRIAL_REVERTED: &str = "the changes made with bachctl are put back";
+pub const TRIAL_RAN_OUT: &str =
+    "the changes made with bachctl were not kept in time; they are put back";
+pub const TRIAL_ENDED_BY_A_SAVE: &str =
+    "the settings file was saved; the changes made with bachctl that were not kept are put back";
+pub const TRIAL_ENDED_BY_A_PROFILE: &str =
+    "another screen profile is in use now; the changes that were not kept are put back";
+pub const NOTHING_ON_TRIAL: &str = "this is what was kept, so nothing is on trial";
+const BACHCTL: &str = "bachctl";
+const MIRRORS_ITSELF: &str = "a monitor cannot mirror itself";
+const OTHER_TRIAL: &str = "what is on trial is not what you saw; ask for the state and try again";
+pub const NO_TRIAL: &str = "no change made with bachctl waits to be kept";
+const MODES_LISTED: usize = 32;
+const KINDS_SHOWN: [Kind; 7] = [
+    Kind::Mode,
+    Kind::Scale,
+    Kind::Turn,
+    Kind::Flip,
+    Kind::Position,
+    Kind::Screen,
+    Kind::Mirror,
+];
+pub const KEPT_ORIGIN: &str = "kept with bachctl";
+pub const TRIAL_ORIGIN: &str = "on trial";
+pub const PROFILE_ORIGIN: &str = "from the screen profile";
+pub const FILE_ORIGIN: &str = "from the settings";
+pub const GUESS_ORIGIN: &str = "Bach's guess";
+pub const NOTHING_SET: &str = "nothing set; Bach chooses";
+
+const UNPLUGGED: &str = "unplugged";
+const SWITCHED_OFF: &str = "switched off";
+const LID_STANDING: &str = "lid closed";
+const LID_CLOSED: &str = "the lid is closed";
+const LID_OPEN: &str = "the lid is open";
+const SETTING_UP: &str = "setting up";
+pub const LIT: &str = "lit";
+pub const UNSURE: &str = "unsure";
+
+fn origin_said(origin: Origin) -> &'static str {
+    match origin {
+        Origin::Guess => GUESS_ORIGIN,
+        Origin::File => FILE_ORIGIN,
+        Origin::Kept => KEPT_ORIGIN,
+        Origin::Profile => PROFILE_ORIGIN,
+        Origin::Trial => TRIAL_ORIGIN,
+    }
+}
+
+fn standing_told(showing: control::Showing) -> &'static str {
+    match showing {
+        control::Showing::Lit(_) => LIT,
+        control::Showing::SettingUp => SETTING_UP,
+        control::Showing::Dark => "dark",
+        control::Showing::Away => "away",
+        control::Showing::Unsure => UNSURE,
+        control::Showing::NoPipe => "no pipe",
+        control::Showing::NoModes => "no modes",
+        control::Showing::NoRoom => "no room",
+        control::Showing::PutAside => "put aside",
+        control::Showing::Off => "screens off",
+    }
+}
+
+#[cfg(test)]
+pub fn standings() -> Vec<&'static str> {
+    use control::Showing;
+    let lit = control::ModeSeen {
+        width: 1,
+        height: 1,
+        refresh_mhz: 1,
+    };
+    [
+        Showing::Lit(lit),
+        Showing::SettingUp,
+        Showing::Dark,
+        Showing::Away,
+        Showing::Unsure,
+        Showing::NoPipe,
+        Showing::NoModes,
+        Showing::NoRoom,
+        Showing::PutAside,
+        Showing::Off,
+    ]
+    .map(standing_told)
+    .into_iter()
+    .chain([UNPLUGGED, SWITCHED_OFF, LID_STANDING])
+    .collect()
+}
+
+fn mode_seen(mode: Mode) -> control::ModeSeen {
+    control::ModeSeen {
+        width: mode.width,
+        height: mode.height,
+        refresh_mhz: mode.refresh_mhz,
+    }
+}
+
+fn refused(why: &str) -> String {
+    control::answered(&format!("refused: {why}; nothing changes"))
+}
+
+fn who_written(who: &control::Who) -> String {
+    match who {
+        control::Who::Place(place) => format!("place {place}"),
+        control::Who::Named(name) => name.clone(),
+    }
+}
+
+fn visible(line: &str) -> String {
+    line.chars()
+        .map(|letter| match letter.is_control() {
+            true => letter.escape_default().to_string(),
+            false => letter.to_string(),
+        })
+        .collect()
+}
+
+pub fn setting_as_written(setting: &Setting) -> String {
+    match setting {
+        Setting::Mode(wanted) => match wanted.refresh_mhz {
+            Some(rate) => format!("mode {}x{}@{}", wanted.width, wanted.height, hertz(rate)),
+            None => format!("mode {}x{}", wanted.width, wanted.height),
+        },
+        Setting::Scale(scale) => format!("scale {}", scale_written(*scale)),
+        Setting::Turn(turn) => format!("turned {}", turn_as_written(*turn).unwrap_or("upright")),
+        Setting::Position(at) => format!("position x={} y={}", at.x, at.y),
+        Setting::Off(true) => "screen off".to_string(),
+        Setting::Off(false) => "screen on".to_string(),
+        Setting::Mirror(Some(copied)) => format!("mirror {copied}"),
+        Setting::Mirror(None) => "mirror none".to_string(),
+        Setting::Flip(true) => "flipped yes".to_string(),
+        Setting::Flip(false) => "flipped no".to_string(),
+        Setting::Main => "main yes".to_string(),
+    }
+}
+
+fn no(code: Code, line: Option<usize>, text: String) -> No {
+    No { code, line, text }
+}
+
+fn no_room() -> String {
+    format!(
+        "Bach keeps the changes of at most {COMMANDED} monitors; `bachctl revert` or a save of the settings file makes room"
+    )
+}
+
+fn lacks(place: PlaceId, wanted: Wanted, modes: &[Mode]) -> String {
+    let mut listed: Vec<String> = Vec::new();
+    for mode in modes {
+        let written = format!("{}x{}@{}", mode.width, mode.height, hertz(mode.refresh_mhz));
+        if !listed.contains(&written) {
+            listed.push(written);
+        }
+    }
+    let more = listed.len().saturating_sub(MODES_LISTED);
+    listed.truncate(MODES_LISTED);
+    let mut all = listed.join(", ");
+    if more > 0 {
+        all.push_str(&format!(" and {more} more"));
+    }
+    format!(
+        "the monitor of place {} has no {}; it has {all}",
+        place.0,
+        setting_as_written(&Setting::Mode(wanted))
+    )
+}
+
+fn scale_written(scale: Scale) -> String {
+    let whole = scale.in_120ths() / Scale::ONE.in_120ths();
+    let rest = scale.in_120ths() % Scale::ONE.in_120ths() * 100 / Scale::ONE.in_120ths();
+    match rest {
+        0 => format!("{whole}"),
+        rest if rest % 10 == 0 => format!("{whole}.{}", rest / 10),
+        rest => format!("{whole}.{rest:02}"),
+    }
+}
+
+pub fn scale_as_written(look: Look) -> String {
+    scale_written(look.scale)
+}
+
+pub fn turn_as_written(turn: Turn) -> Option<&'static str> {
+    match turn {
+        Turn::Upright => None,
+        Turn::Right => Some("right"),
+        Turn::Left => Some("left"),
+        Turn::UpsideDown => Some("upside-down"),
+    }
+}
+
+fn mode_as_written(mode: Mode) -> String {
+    format!(
+        "{}x{} at {} Hz",
+        mode.width,
+        mode.height,
+        hertz(mode.refresh_mhz)
+    )
+}
+
+fn hopeless<M>(picture: &Picture<M>) -> Vec<ConnectorId> {
+    picture
+        .ports
+        .iter()
+        .filter(|port| {
+            port.modes.as_ref().is_some_and(|modes| {
+                modes.is_empty() || !port.crtcs.iter().any(|crtc| picture.crtcs.contains(crtc))
+            })
+        })
+        .map(|port| ConnectorId(port.id))
+        .collect()
+}
+
+fn other_mode(place: PlaceId, name: &str, wanted: Wanted, chosen: Chosen) -> String {
+    let size = format!("{}x{}", wanted.width, wanted.height);
+    let lacks = match (chosen.fit, wanted.refresh_mhz) {
+        (Fit::OtherRate, Some(rate)) => format!("no mode {size} at {} Hz", hertz(rate)),
+        _ => format!("no mode of {size}"),
+    };
+    let gets = match chosen.fit {
+        Fit::OtherRate => "the nearest rate at that size",
+        _ => "its own best mode",
+    };
+    format!(
+        "the monitor \"{name}\" (place {}) has {lacks}; it gets {}, {gets}",
+        place.0,
+        mode_as_written(chosen.mode)
+    )
+}
+
+fn other_mode_written_down(place: PlaceId, wanted: Wanted, chosen: Chosen) -> String {
+    format!(
+        "place {} wanted {}x{} mhz {:?} gets {}x{} mhz {} {:?}",
+        place.0,
+        wanted.width,
+        wanted.height,
+        wanted.refresh_mhz,
+        chosen.mode.width,
+        chosen.mode.height,
+        chosen.mode.refresh_mhz,
+        chosen.fit
+    )
+}
+
+fn positions_written_down(unsound: Option<Unsound>) -> String {
+    match unsound {
+        Some(Unsound::Overlap(a, b)) => format!("not obeyed: places {} and {} overlap", a.0, b.0),
+        Some(Unsound::Apart(place)) => format!("not obeyed: place {} stands apart", place.0),
+        None => "obeyed, or none given".to_string(),
+    }
+}
+
+fn said(place: PlaceId, name: &str, given: Option<&str>, look: Look) -> String {
+    let turn = match turn_as_written(look.turn) {
+        Some(turn) => format!("turned {turn}"),
+        None => "not turned".to_string(),
+    };
+    let shown = match look.shows {
+        Shows::Copy(copied) => format!("mirrors place {}", copied.0),
+        Shows::Own => {
+            let whose = if look.guessed {
+                "Bach's guess"
+            } else {
+                "from the settings"
+            };
+            format!("scale {} ({whose})", scale_as_written(look))
+        }
+    };
+    let flip = if look.flipped { ", flipped" } else { "" };
+    format!(
+        "place {} is the monitor {}: {shown}, {turn}{flip}",
+        place.0,
+        called_as(name, given)
+    )
+}
+
+fn called_as(name: &str, given: Option<&str>) -> String {
+    match given {
+        Some(given) => format!("\"{given}\" (\"{name}\")"),
+        None => format!("\"{name}\""),
+    }
+}
+
+fn written_down(place: PlaceId, look: Look) -> String {
+    let flip = if look.flipped { " flipped" } else { "" };
+    match look.shows {
+        Shows::Copy(copied) => format!(
+            "place {} mirrors {} turn {:?}{flip}",
+            place.0, copied.0, look.turn
+        ),
+        Shows::Own => format!(
+            "place {} scale_120 {} turn {:?}{flip} guessed {}",
+            place.0,
+            look.scale.in_120ths(),
+            look.turn,
+            look.guessed
+        ),
+    }
+}
+
+fn put(sizes: &mut Vec<(PlaceId, Size)>, lit: (PlaceId, Size)) {
+    match sizes.iter_mut().find(|(place, _)| *place == lit.0) {
+        Some(known) => *known = lit,
+        None => sizes.push(lit),
+    }
+}
+
+#[cfg(test)]
+mod tests;

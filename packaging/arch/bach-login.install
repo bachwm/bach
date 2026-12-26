@@ -1,0 +1,3 @@
+post_install() {
+  echo 'To see it when the computer starts: sudo bachctl login setup gui'
+}

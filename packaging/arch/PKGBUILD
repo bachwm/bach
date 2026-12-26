@@ -1,0 +1,171 @@
+pkgbase=bach
+pkgname=(bach bach-login bach-desktop)
+pkgver=0.1.0
+pkgrel=1
+arch=(x86_64)
+url='https://github.com/bachwm/bach'
+license=(GPL-3.0-or-later MIT MPL-2.0 OFL-1.1)
+makedepends=(
+  clang
+  git
+  greetd
+  libEGL.so=1-64
+  libinput.so
+  libpam.so
+  libpixman-1.so
+  libseat.so
+  libudev.so
+  libwayland-client.so=0-64
+  libxcb
+  libxkbcommon.so
+  mesa
+  rustup
+  xcb-util-cursor
+)
+source=("$pkgbase-$pkgver.tar.gz")
+sha256sums=(SKIP)
+
+_crates=(bach-core bach-crab bach-guard bach-lock bach-logout bach-map bach-power bach-screenshot bach-settings bach-theme bach-wm bachctl)
+
+_settings() {
+  export CARGO_HOME="$srcdir/cargo"
+  export CARGO_PROFILE_RELEASE_DEBUG=line-tables-only
+  export CARGO_PROFILE_RELEASE_STRIP=none
+  export RUSTFLAGS="$RUSTFLAGS -C debuginfo=line-tables-only --remap-path-prefix=$srcdir=/usr/src/debug/$pkgbase"
+  BACH_COMMIT=$(<"$srcdir/$pkgbase-$pkgver/commit")
+  export BACH_COMMIT
+}
+
+prepare() {
+  _settings
+  cd "$pkgbase-$pkgver"
+  rustup toolchain install
+  cargo fetch --locked --target "$CARCH-unknown-linux-gnu"
+}
+
+build() {
+  _settings
+  cd "$pkgbase-$pkgver"
+  cargo build --release --frozen "${_crates[@]/#/--package=}"
+  cd xwayland-satellite
+  cargo build --release --locked --config 'patch.crates-io.wayland-backend.path="../vendor/wayland-backend"'
+}
+
+package_bach() {
+  pkgdesc='A Wayland compositor and window manager that keeps your windows whatever happens to your monitors'
+  depends=(
+    glibc
+    libEGL.so=1-64
+    libgcc
+    libinput.so
+    libpam.so
+    libpixman-1.so
+    libseat.so
+    libudev.so
+    libwayland-client.so=0-64
+    libxcb
+    libxkbcommon.so
+    mesa
+    sh
+    xcb-util-cursor
+  )
+  optdepends=(
+    'bach-desktop: a bar, a launcher, notifications and the other parts of a desktop'
+    'bach-login: the drawn login screen'
+    'brightnessctl: the keys for the brightness of the screen'
+    'greetd: Bach as the login, drawn or as text'
+    'kitty: the terminal that Super+Return opens; foot and alacritty do as well'
+    'playerctl: the keys for music and films'
+    'slurp: to click the screen or the window to share'
+    'waybar: a bar, for which Bach brings a picture of the workspaces'
+    'wireplumber: the keys for the volume'
+    'xdg-desktop-portal-gtk: file dialogs of sandboxed apps'
+    'xdg-desktop-portal-wlr: to share screens and windows'
+    'xorg-xwayland: X11 apps'
+  )
+  backup=(
+    etc/pam.d/bach-login
+    etc/xdg/xdg-desktop-portal-wlr/Bach
+  )
+  install=bach.install
+
+  cd "$pkgbase-$pkgver"
+  local program
+  for program in bach bach-crab bach-guard bach-lock bach-logout bach-power bach-screenshot bach-settings bach-theme bach-wm bach-wm-autoname bachctl; do
+    install -Dm755 "target/release/$program" "$pkgdir/usr/bin/$program"
+  done
+  install -Dm755 xwayland-satellite/target/release/xwayland-satellite "$pkgdir/usr/bin/bach-xwayland-satellite"
+  install -Dm755 share/login/bach-login-start -t "$pkgdir/usr/bin"
+  install -Dm755 target/release/libbach_map.so -t "$pkgdir/usr/lib/bach"
+
+  install -Dm644 share/bach/icons/* -t "$pkgdir/usr/share/bach/icons"
+  install -Dm644 share/bach/templates/* -t "$pkgdir/usr/share/bach/templates"
+  install -Dm644 share/bach/themes/* -t "$pkgdir/usr/share/bach/themes"
+  install -Dm644 share/bach/waybar/widget.jsonc -t "$pkgdir/usr/share/bach/waybar"
+  install -Dm644 share/applications/bach-settings.desktop -t "$pkgdir/usr/share/applications"
+  install -Dm644 share/wayland-sessions/bach.desktop -t "$pkgdir/usr/share/wayland-sessions"
+  install -Dm644 share/xdg-desktop-portal/bach-portals.conf -t "$pkgdir/usr/share/xdg-desktop-portal"
+  install -Dm644 share/xdg-desktop-portal-wlr/Bach -t "$pkgdir/etc/xdg/xdg-desktop-portal-wlr"
+  install -Dm644 share/pam.d/bach-lock -t "$pkgdir/usr/lib/pam.d"
+  install -Dm644 share/pam.d/arch/bach-login -t "$pkgdir/etc/pam.d"
+
+  install -Dm644 packaging/arch/bach.hook -t "$pkgdir/usr/share/libalpm/hooks"
+
+  install -Dm644 LICENSE LICENSE-MIT licences/* -t "$pkgdir/usr/share/licenses/$pkgname"
+  install -Dm644 share/bach/icons/README.md "$pkgdir/usr/share/licenses/$pkgname/ICONS.md"
+}
+
+package_bach-login() {
+  pkgdesc='The login screen of Bach, for greetd'
+  depends=("bach=$pkgver-$pkgrel" glibc greetd libgcc libwayland-client.so=0-64 libxkbcommon.so)
+  install=bach-login.install
+
+  cd "$pkgbase-$pkgver"
+  install -Dm755 target/release/bach-login -t "$pkgdir/usr/bin"
+  install -Dm644 LICENSE LICENSE-MIT licences/* -t "$pkgdir/usr/share/licenses/$pkgname"
+}
+
+package_bach-desktop() {
+  pkgdesc='A complete desktop with Bach: a bar, a launcher, notifications, a wallpaper and the keys'
+  arch=(any)
+  license=(GPL-3.0-or-later OFL-1.1)
+  depends=(
+    "bach=$pkgver-$pkgrel"
+    "bach-login=$pkgver-$pkgrel"
+    adw-gtk-theme
+    adwaita-icon-theme
+    brightnessctl
+    dconf
+    fuzzel
+    gsettings-desktop-schemas
+    jq
+    kitty
+    mako
+    mate-polkit
+    pipewire
+    pipewire-pulse
+    playerctl
+    slurp
+    swaybg
+    ttf-dejavu
+    ttf-nerd-fonts-symbols
+    waybar
+    wireplumber
+    wl-clipboard
+    xdg-desktop-portal
+    xdg-desktop-portal-gtk
+    xdg-desktop-portal-wlr
+    xorg-xwayland
+  )
+  backup=(etc/xdg/bach/wm.kdl)
+
+  cd "$pkgbase-$pkgver"
+  install -Dm644 share/bach/desktop/wm.kdl -t "$pkgdir/etc/xdg/bach"
+  install -Dm644 share/bach/desktop/{bar.css,bar.jsonc,fuzzel.ini,kitty.conf,mako.conf,wallpaper.jpg} \
+    -t "$pkgdir/usr/share/bach/desktop"
+  install -Dm755 share/bach/desktop/{keys,own-kitty-conf,themed} -t "$pkgdir/usr/share/bach/desktop"
+  install -Dm644 share/glib-2.0/schemas/50_bach-desktop.gschema.override -t "$pkgdir/usr/share/glib-2.0/schemas"
+  install -Dm644 crates/bach-look/font/Manrope-*.ttf -t "$pkgdir/usr/share/fonts/bach"
+  install -Dm644 LICENSE -t "$pkgdir/usr/share/licenses/$pkgname"
+  install -Dm644 crates/bach-look/font/OFL.txt "$pkgdir/usr/share/licenses/$pkgname/MANROPE.txt"
+}

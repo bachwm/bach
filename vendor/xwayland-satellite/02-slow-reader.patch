@@ -1,0 +1,645 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Tue, 22 Dec 2026 09:07:08 +0000
+Subject: [PATCH] Wait for a compositor that reads slowly instead of stopping
+
+---
+ Cargo.lock              |   2 -
+ src/lib.rs              |  57 ++++++++---
+ src/server/dispatch.rs  |   2 +-
+ src/server/mod.rs       |  47 ++-------
+ src/server/selection.rs |  87 ++++++++++++++--
+ src/server/tests.rs     | 217 +++++++++++++++++++++++++++++++++++++++-
+ src/xstate/mod.rs       |   4 +-
+ tests/integration.rs    |  32 ++++++
+ 8 files changed, 384 insertions(+), 64 deletions(-)
+
+diff --git a/Cargo.lock b/Cargo.lock
+index b83a48b..6abf8f9 100644
+--- a/Cargo.lock
++++ b/Cargo.lock
+@@ -1103,8 +1103,6 @@ checksum = "0b928f33d975fc6ad9f86c8f283853ad26bdd5b10b7f1542aa2fa15e2289105a"
+ [[package]]
+ name = "wayland-backend"
+ version = "0.3.17"
+-source = "registry+https://github.com/rust-lang/crates.io-index"
+-checksum = "38a91b4eaddff87b1cd1074985e3713da4af2c49742d1b356b2c01670a67a078"
+ dependencies = [
+  "cc",
+  "downcast-rs",
+diff --git a/src/lib.rs b/src/lib.rs
+index 597f9df..b08f664 100644
+--- a/src/lib.rs
++++ b/src/lib.rs
+@@ -62,6 +62,26 @@ pub const fn timespec_from_millis(millis: u64) -> Timespec {
+     }
+ }
+ 
++fn watched<'a>(
++    compositor: BorrowedFd<'a>,
++    quit: BorrowedFd<'a>,
++    ready: BorrowedFd<'a>,
++    x11: [BorrowedFd<'a>; 2],
++) -> [PollFd<'a>; 6] {
++    [
++        PollFd::from_borrowed_fd(compositor, PollFlags::IN | PollFlags::OUT),
++        PollFd::from_borrowed_fd(quit, PollFlags::IN),
++        PollFd::from_borrowed_fd(ready, PollFlags::IN),
++        PollFd::from_borrowed_fd(compositor, PollFlags::IN),
++        PollFd::from_borrowed_fd(x11[0], PollFlags::IN),
++        PollFd::from_borrowed_fd(x11[1], PollFlags::IN),
++    ]
++}
++
++fn worth_waiting_for<'a, 'b>(fds: &'b mut [PollFd<'a>; 6], sent: bool) -> &'b mut [PollFd<'a>] {
++    if sent { &mut fds[1..] } else { &mut fds[..3] }
++}
++
+ pub fn version() -> &'static str {
+     let mut version = env!("VERGEN_GIT_DESCRIBE");
+     if version == "VERGEN_IDEMPOTENT_OUTPUT" {
+@@ -168,34 +188,37 @@ pub fn main(mut data: impl RunData) -> Option<()> {
+     // the UnixStream of choice when not running the integration tests.
+     let mut quit_rx = data.quit_rx().unwrap_or(finish_rx);
+ 
+-    let mut fds = [
+-        PollFd::from_borrowed_fd(server_fd, PollFlags::IN),
+-        PollFd::new(&xsock_wl, PollFlags::IN),
+-        PollFd::from_borrowed_fd(display_fd, PollFlags::IN),
+-        PollFd::new(&quit_rx, PollFlags::IN),
+-        PollFd::new(&ready_rx, PollFlags::IN),
+-    ];
++    let mut fds = watched(
++        server_fd,
++        quit_rx.as_fd(),
++        ready_rx.as_fd(),
++        [xsock_wl.as_fd(), display_fd],
++    );
++    let mut sent = server_state.sends_all();
+ 
+     loop {
+-        match poll(&mut fds, None) {
++        match poll(worth_waiting_for(&mut fds, sent), None) {
+             Ok(_) => {
+-                if !fds[3].revents().is_empty() {
++                if !fds[1].revents().is_empty() {
+                     let status = xwayland_exit_code(&mut quit_rx);
+                     if status != ExitStatus::default() {
+                         error!("Xwayland exited early with {status}");
+                     }
+                     return None;
+                 }
+-                if !fds[4].revents().is_empty() {
++                if !fds[2].revents().is_empty() {
+                     break;
+                 }
+             }
+             Err(other) => panic!("Poll failed: {other:?}"),
+         }
+ 
+-        display.dispatch_clients(&mut *server_state).unwrap();
++        if sent {
++            display.dispatch_clients(&mut *server_state).unwrap();
++        }
+         server_state.run();
+         display.flush_clients().unwrap();
++        sent = server_state.sends_all();
+     }
+ 
+     let mut xstate = XState::new(xsock_wl.as_fd());
+@@ -228,7 +251,9 @@ pub fn main(mut data: impl RunData) -> Option<()> {
+     loop {
+         xstate.handle_events(&mut server_state);
+ 
+-        display.dispatch_clients(&mut *server_state).unwrap();
++        if server_state.sends_all() {
++            display.dispatch_clients(&mut *server_state).unwrap();
++        }
+         server_state.run();
+         display.flush_clients().unwrap();
+ 
+@@ -244,14 +269,16 @@ pub fn main(mut data: impl RunData) -> Option<()> {
+             xstate.update_global_scale(scale);
+         }
+ 
++        let sent = server_state.sends_all();
++
+         // Synchronous X11 replies can buffer events without leaving the socket readable.
+-        if xstate.handle_events(&mut server_state) {
++        if sent && xstate.handle_events(&mut server_state) {
+             continue;
+         }
+ 
+-        match poll(&mut fds, None) {
++        match poll(worth_waiting_for(&mut fds, sent), None) {
+             Ok(_) => {
+-                if !fds[3].revents().is_empty() {
++                if !fds[1].revents().is_empty() {
+                     let status = xwayland_exit_code(&mut quit_rx);
+                     if status != ExitStatus::default() {
+                         error!("Xwayland exited early with {status}");
+diff --git a/src/server/dispatch.rs b/src/server/dispatch.rs
+index 3815022..87b1cf8 100644
+--- a/src/server/dispatch.rs
++++ b/src/server/dispatch.rs
+@@ -310,7 +310,7 @@ impl<S: X11Selection> Dispatch<WlShmPool, client::wl_shm_pool::WlShmPool> for In
+             }
+             Request::<WlShmPool>::Destroy => {
+                 c_pool.destroy();
+-                state.queue.flush().unwrap();
++                state.sends_all();
+             }
+             other => warn!("unhandled shmpool request: {other:?}"),
+         }
+diff --git a/src/server/mod.rs b/src/server/mod.rs
+index 556c4ad..a0dfc27 100644
+--- a/src/server/mod.rs
++++ b/src/server/mod.rs
+@@ -15,18 +15,17 @@ use crate::{X11Selection, XConnection, timespec_from_millis};
+ use clientside::MyWorld;
+ use decoration::{DecorationsData, DecorationsDataSatellite};
+ use hecs::Entity;
+-use log::{debug, error, warn};
++use log::{debug, warn};
+ use rustix::event::{PollFd, PollFlags, poll};
+-use rustix::fs::Timespec;
+ use smithay_client_toolkit::activation::ActivationState;
+ use std::collections::{HashMap, HashSet};
+ use std::ops::{Deref, DerefMut};
+ use std::os::fd::{AsFd, BorrowedFd};
+ use std::os::unix::net::UnixStream;
+-use std::time::Duration;
+ use wayland_client::protocol::wl_subcompositor::WlSubcompositor;
+ use wayland_client::{
+     Connection, EventQueue, Proxy, QueueHandle,
++    backend::WaylandError,
+     globals::{Global, registry_queue_init},
+     protocol as client,
+ };
+@@ -840,39 +839,7 @@ impl<C: XConnection> ServerState<C> {
+ 
+         self.handle_selection_events();
+         self.handle_activations();
+-        if let Err(e) = self.queue.flush() {
+-            match e {
+-                wayland_client::backend::WaylandError::Io(error)
+-                    if error.kind() == std::io::ErrorKind::WouldBlock =>
+-                {
+-                    let fd = PollFd::new(&self.queue, PollFlags::OUT);
+-                    match poll(
+-                        &mut [fd],
+-                        Some(&Timespec {
+-                            tv_sec: 0,
+-                            tv_nsec: Duration::from_millis(50).as_nanos() as _,
+-                        }),
+-                    ) {
+-                        Ok(0) => {
+-                            error!(
+-                                "Failed to flush clientside events (timeout)! Will try again later."
+-                            );
+-                        }
+-                        Ok(_) => {
+-                            self.queue.flush().unwrap();
+-                        }
+-                        Err(e) => {
+-                            error!(
+-                                "Failed to flush clientside events ({e})! Will try again later."
+-                            );
+-                        }
+-                    }
+-                }
+-                other => {
+-                    panic!("Failed flushing clientside events: {other:#?}");
+-                }
+-            }
+-        }
++        self.sends_all();
+     }
+ 
+     fn close_x_window(&mut self, window: x::Window) {
+@@ -888,6 +855,14 @@ impl<C: XConnection> ServerState<C> {
+ }
+ 
+ impl<S: X11Selection + 'static> InnerServerState<S> {
++    pub(crate) fn sends_all(&self) -> bool {
++        match self.queue.flush() {
++            Ok(()) => true,
++            Err(WaylandError::Io(error)) if error.kind() == std::io::ErrorKind::WouldBlock => false,
++            Err(other) => panic!("Failed flushing clientside events: {other:#?}"),
++        }
++    }
++
+     pub fn clientside_fd(&self) -> BorrowedFd<'_> {
+         self.queue.as_fd()
+     }
+diff --git a/src/server/selection.rs b/src/server/selection.rs
+index c8fc3fc..58f2015 100644
+--- a/src/server/selection.rs
++++ b/src/server/selection.rs
+@@ -1,7 +1,8 @@
+ use super::clientside::SelectionEvents;
+ use super::{InnerServerState, MyWorld, ServerState};
+-use crate::{X11Selection, XConnection};
++use crate::{X11Selection, XConnection, timespec_from_millis};
+ use log::{info, warn};
++use rustix::event::{PollFd, PollFlags, poll};
+ use smithay_client_toolkit::data_device_manager::ReadPipe;
+ use wayland_client::globals::GlobalList;
+ use wayland_client::protocol::wl_seat::WlSeat;
+@@ -15,8 +16,10 @@ use smithay_client_toolkit::primary_selection::PrimarySelectionManagerState;
+ use smithay_client_toolkit::primary_selection::device::PrimarySelectionDevice;
+ use smithay_client_toolkit::primary_selection::offer::PrimarySelectionOffer;
+ use smithay_client_toolkit::primary_selection::selection::PrimarySelectionSource;
+-use std::io::Read;
++use std::io::{ErrorKind, Read};
++use std::os::fd::AsFd;
+ use std::rc::{Rc, Weak};
++use std::time::{Duration, Instant};
+ 
+ pub(super) struct SelectionStates<S: X11Selection> {
+     clipboard: Option<SelectionState<S, Clipboard>>,
+@@ -158,11 +161,83 @@ impl<T: SelectionType> ForeignSelection<T> {
+         mime_type: String,
+         state: &ServerState<impl XConnection>,
+     ) -> Vec<u8> {
+-        let mut pipe = T::receive_offer(&self.inner, mime_type).unwrap();
+-        state.queue.flush().unwrap();
++        let pipe = T::receive_offer(&self.inner, mime_type).unwrap();
++        state.handed_over(pipe)
++    }
++}
++
++impl<S: X11Selection + 'static> InnerServerState<S> {
++    pub(super) fn handed_over(&self, pipe: ReadPipe) -> Vec<u8> {
++        self.takes(pipe, Transfer::new(TRANSFER))
++            .unwrap_or_else(|| {
++                warn!("The other side did not hand over the data in time, so it is empty");
++                Vec::new()
++            })
++    }
++
++    pub(super) fn takes(&self, pipe: ReadPipe, transfer: Transfer) -> Option<Vec<u8>> {
++        while !self.sends_all() {
++            transfer.waits_for(&self.queue, PollFlags::OUT)?;
++        }
++        transfer.read(pipe)
++    }
++}
++
++#[derive(Clone, Copy)]
++pub(super) struct Limits {
++    pub silence: Duration,
++    pub time: Duration,
++    pub size: usize,
++}
++
++const TRANSFER: Limits = Limits {
++    silence: Duration::from_secs(2),
++    time: Duration::from_secs(10),
++    size: 256 << 20,
++};
++
++pub(super) struct Transfer {
++    limits: Limits,
++    heard: Instant,
++    end: Instant,
++}
++
++impl Transfer {
++    pub(super) fn new(limits: Limits) -> Self {
++        let heard = Instant::now();
++        let end = heard + limits.time;
++        Self { limits, heard, end }
++    }
++
++    fn waits_for(&self, file: impl AsFd, what: PollFlags) -> Option<()> {
++        let until = self.end.min(self.heard + self.limits.silence);
++        loop {
++            let left = until.checked_duration_since(Instant::now())?;
++            let left = timespec_from_millis(left.as_millis() as u64 + 1);
++            match poll(&mut [PollFd::new(&file, what)], Some(&left)) {
++                Ok(0) | Err(rustix::io::Errno::INTR) => {}
++                Ok(_) => return Some(()),
++                Err(_) => return None,
++            }
++        }
++    }
++
++    pub(super) fn read(mut self, mut pipe: ReadPipe) -> Option<Vec<u8>> {
+         let mut data = Vec::new();
+-        pipe.read_to_end(&mut data).unwrap();
+-        data
++        let mut part = vec![0; 65536];
++        loop {
++            self.waits_for(&pipe, PollFlags::IN)?;
++            match pipe.read(&mut part) {
++                Ok(0) => return Some(data),
++                Ok(count) if count > self.limits.size - data.len() => return None,
++                Ok(count) => {
++                    data.extend_from_slice(&part[..count]);
++                    self.heard = Instant::now();
++                }
++                Err(e) if matches!(e.kind(), ErrorKind::Interrupted | ErrorKind::WouldBlock) => {}
++                Err(_) => return None,
++            }
++        }
+     }
+ }
+ 
+diff --git a/src/server/tests.rs b/src/server/tests.rs
+index cb611a3..cf19a55 100644
+--- a/src/server/tests.rs
++++ b/src/server/tests.rs
+@@ -1,13 +1,15 @@
+ use super::{InnerServerState, NoConnection, ServerState, WindowDims, selection::Clipboard};
+-use crate::server::selection::{Primary, SelectionType};
++use crate::server::selection::{Limits, Primary, SelectionType, Transfer};
+ use crate::xstate::{SetState, WinSize, WmName};
+-use crate::{XConnection, timespec_from_millis};
++use crate::{XConnection, timespec_from_millis, watched, worth_waiting_for};
+ use rustix::event::{PollFd, PollFlags, poll};
+ use std::collections::HashMap;
+ use std::io::Write;
+-use std::os::fd::{AsRawFd, BorrowedFd};
++use std::os::fd::{AsFd, AsRawFd, BorrowedFd};
+ use std::os::unix::net::UnixStream;
++use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+ use std::sync::{Arc, Mutex};
++use std::time::{Duration, Instant};
+ use testwl::{SendDataForMimeFn, SurfaceRole};
+ use wayland_client::{
+     Connection, Proxy, WEnum,
+@@ -2537,6 +2539,215 @@ fn fractional_scale_popup() {
+     );
+ }
+ 
++const PATIENT: Limits = Limits {
++    silence: Duration::from_millis(200),
++    time: Duration::from_millis(5000),
++    size: 1 << 20,
++};
++
++#[test]
++fn a_transfer_ends_when_its_source_is_silent_or_never_done() {
++    let millis = Duration::from_millis;
++    let reads = |limits: Limits, gives: fn(std::fs::File)| {
++        let (reader, writer) = rustix::pipe::pipe().unwrap();
++        let gives = std::thread::spawn(move || gives(writer.into()));
++        let started = Instant::now();
++        let read = Transfer::new(limits).read(reader.into());
++        let took = started.elapsed();
++        gives.join().unwrap();
++        (read, took)
++    };
++    let (read, took) = reads(PATIENT, |mut writer| {
++        writer.write_all(b"half").unwrap();
++        std::thread::sleep(Duration::from_millis(1000));
++    });
++    assert_eq!(read, None);
++    assert!(took >= millis(200) && took < millis(900), "{took:?}");
++
++    let time = millis(500);
++    let (read, took) = reads(Limits { time, ..PATIENT }, |mut writer| {
++        for _ in 0..100 {
++            if writer.write_all(b"more").is_err() {
++                break;
++            }
++            std::thread::sleep(Duration::from_millis(20));
++        }
++    });
++    assert_eq!(read, None);
++    assert!(took >= time && took < millis(1500), "{took:?}");
++
++    let (read, _) = reads(PATIENT, |mut writer| {
++        writer.write_all(b"one ").unwrap();
++        std::thread::sleep(Duration::from_millis(100));
++        writer.write_all(b"two").unwrap();
++    });
++    assert_eq!(read.as_deref(), Some(&b"one two"[..]));
++}
++
++#[test]
++fn a_transfer_may_be_as_big_as_its_limit_and_no_bigger() {
++    let reads = |size: usize| {
++        let (reader, writer) = rustix::pipe::pipe().unwrap();
++        std::fs::File::from(writer).write_all(&[7; 5000]).unwrap();
++        Transfer::new(Limits { size, ..PATIENT }).read(reader.into())
++    };
++    assert_eq!(reads(5000), Some(vec![7; 5000]));
++    assert_eq!(reads(4999), None);
++}
++
++#[test]
++fn a_paste_that_the_compositor_never_passes_on_comes_out_empty() {
++    let (mut f, comp) = TestFixture::new_with_compositor();
++    TestObject::<WlKeyboard>::from_request(&comp.seat.obj, wl_seat::Request::GetKeyboard {});
++    f.create_toplevel(&comp, Window::new(1));
++    let mime_type = "text".to_string();
++    let data = b"abc".to_vec();
++    Clipboard::create_offer(&mut f.testwl, vec![testwl::PasteData { mime_type, data }]);
++    f.run();
++    let selection = f.satellite.new_selection::<Clipboard>().unwrap();
++
++    let started = Instant::now();
++    assert!(selection.receive("text".into(), &f.satellite).is_empty());
++    assert!(started.elapsed() < Duration::from_secs(5));
++}
++
++#[test]
++fn a_compositor_that_reads_nothing_for_a_while_is_waited_for() {
++    let (mut f, comp) = TestFixture::new_with_compositor();
++    let nothing = std::fs::File::open("/dev/null").unwrap();
++    let asks = |f: &mut TestFixture<FakeXConnection>, times: usize| {
++        for _ in 0..times {
++            TestObject::<WlSurface>::from_request(
++                &comp.compositor.obj,
++                Req::<WlCompositor>::CreateSurface {},
++            );
++            let pool = TestObject::<WlShmPool>::from_request(
++                &comp.shm.obj,
++                Req::<WlShm>::CreatePool {
++                    fd: nothing.as_fd(),
++                    size: 1024,
++                },
++            );
++            pool.send_request(Req::<WlShmPool>::Destroy).unwrap();
++        }
++        f.xwls_connection.flush().unwrap();
++        f.xwls_display.dispatch_clients(&mut *f.satellite).unwrap();
++    };
++    let full = (0..10_000).any(|_| {
++        asks(&mut f, 1);
++        !f.satellite.sends_all()
++    });
++    assert!(full, "the test never filled the socket");
++
++    let started = Instant::now();
++    asks(&mut f, 100);
++    f.satellite.run();
++    assert!(started.elapsed() < Duration::from_secs(1));
++    assert!(!f.satellite.sends_all());
++
++    let compositor = f.satellite.clientside_fd().try_clone_to_owned().unwrap();
++    let (quiet, _other) = UnixStream::pair().unwrap();
++    let (talks, mut x11) = UnixStream::pair().unwrap();
++    x11.write_all(&[1]).unwrap();
++    let mut fds = watched(
++        compositor.as_fd(),
++        quiet.as_fd(),
++        quiet.as_fd(),
++        [talks.as_fd(), talks.as_fd()],
++    );
++    let mut wakes = |sent: bool, millis: u64| {
++        let longest = timespec_from_millis(millis);
++        poll(worth_waiting_for(&mut fds, sent), Some(&longest)).unwrap() > 0
++    };
++    assert!(!wakes(false, 50));
++    assert!(wakes(true, 1000));
++
++    let limits = Limits {
++        silence: Duration::from_millis(600),
++        ..PATIENT
++    };
++    let (reader, mut writer) = rustix::pipe::pipe()
++        .map(|(reader, writer)| (reader, std::fs::File::from(writer)))
++        .unwrap();
++    let started = Instant::now();
++    let took = std::thread::scope(|threads| {
++        threads.spawn(|| {
++            std::thread::sleep(Duration::from_millis(400));
++            while poll(
++                &mut [PollFd::from_borrowed_fd(f.testwl.poll_fd(), PollFlags::IN)],
++                Some(&timespec_from_millis(50)),
++            )
++            .unwrap()
++                > 0
++            {
++                f.testwl.dispatch();
++            }
++        });
++        let read = f.satellite.takes(reader.into(), Transfer::new(limits));
++        assert_eq!(read, None);
++        started.elapsed()
++    });
++    assert!(took >= limits.silence, "{took:?}");
++    assert!(took < Duration::from_millis(900), "{took:?}");
++    assert!(writer.write_all(b"late").is_err());
++    assert!(f.satellite.sends_all());
++    assert!(wakes(false, 1000));
++    assert!(fds[0].revents().contains(PollFlags::OUT));
++}
++
++#[test]
++fn a_client_that_never_stops_is_heard_only_as_fast_as_the_compositor_reads() {
++    const MOST: usize = 200_000;
++    const LONGEST: Duration = Duration::from_secs(20);
++    let (mut f, comp) = TestFixture::new_with_compositor();
++    let (_, surface) = comp.create_surface();
++    f.run();
++    let (connection, surface) = (f.xwls_connection.clone(), surface.obj.clone());
++    let (asked, going) = (AtomicUsize::new(0), AtomicBool::new(true));
++    let started = Instant::now();
++    let in_time = || started.elapsed() < LONGEST;
++    let goes_on = || going.load(Ordering::Relaxed) && in_time();
++    let settled = || {
++        loop {
++            let before = asked.load(Ordering::Relaxed);
++            std::thread::sleep(Duration::from_millis(100));
++            if asked.load(Ordering::Relaxed) == before {
++                return before;
++            }
++        }
++    };
++    std::thread::scope(|threads| {
++        threads.spawn(|| {
++            while goes_on() && asked.load(Ordering::Relaxed) < MOST {
++                for x in 0..1000 {
++                    surface.damage_buffer(x, 0, 1, 1);
++                }
++                asked.fetch_add(1000, Ordering::Relaxed);
++                while goes_on() && connection.flush().is_err() {
++                    let backend = connection.backend();
++                    let room = PollFd::from_borrowed_fd(backend.poll_fd(), PollFlags::OUT);
++                    poll(&mut [room], Some(&timespec_from_millis(10))).unwrap();
++                }
++            }
++        });
++        while f.satellite.sends_all() {
++            assert!(in_time(), "the test never filled the socket");
++            f.xwls_display.dispatch_clients(&mut *f.satellite).unwrap();
++        }
++        let stopped = settled();
++        assert!(stopped < MOST / 2, "{stopped} requests were taken");
++
++        while asked.load(Ordering::Relaxed) < stopped + 50_000 {
++            assert!(in_time(), "the client was not heard again");
++            f.testwl.dispatch();
++            if f.satellite.sends_all() {
++                f.xwls_display.dispatch_clients(&mut *f.satellite).unwrap();
++            }
++        }
++        going.store(false, Ordering::Relaxed);
++    });
++}
++
+ #[test]
+ fn fractional_scale_popup_stays_where_the_app_put_it() {
+     for preferred in [150, 180, 210, 330] {
+diff --git a/src/xstate/mod.rs b/src/xstate/mod.rs
+index 3eeec4f..11f6216 100644
+--- a/src/xstate/mod.rs
++++ b/src/xstate/mod.rs
+@@ -343,7 +343,9 @@ impl XState {
+ 
+         let mut handled = false;
+         let mut ignored_windows = Vec::new();
+-        while let Some(event) = self.connection.poll_for_event().unwrap() {
++        while server_state.sends_all()
++            && let Some(event) = self.connection.poll_for_event().unwrap()
++        {
+             handled = true;
+             trace!("x11 event: {event:?}");
+ 
+diff --git a/tests/integration.rs b/tests/integration.rs
+index d0f411c..3bfa210 100644
+--- a/tests/integration.rs
++++ b/tests/integration.rs
+@@ -1946,6 +1946,38 @@ fn popup_done() {
+     assert_eq!(reply.map_state(), x::MapState::Unmapped);
+ }
+ 
++#[test]
++fn a_compositor_that_reads_nothing_stops_what_comes_from_x11() {
++    let mut f = Fixture::new();
++    let mut conn = Connection::new(&f.display);
++    let toplevel = conn.new_window(conn.root, 0, 0, 20, 20, false);
++    f.map_as_toplevel(&mut conn, toplevel);
++    let popup = conn.new_window(conn.root, 0, 0, 20, 20, true);
++    f.map_as_popup(&mut conn, popup);
++
++    for step in 0..5_000 {
++        conn.send_request(&x::ConfigureWindow {
++            window: popup,
++            value_list: &[x::ConfigWindow::X(step % 100)],
++        });
++    }
++    let later = conn.new_window(conn.root, 0, 0, 20, 20, false);
++    conn.send_and_check_request(&x::MapWindow { window: later })
++        .unwrap();
++    let shown = |conn: &Connection| {
++        let state = conn.get_reply(&x::GetWindowAttributes { window: later });
++        state.map_state() != x::MapState::Unmapped
++    };
++    std::thread::sleep(Duration::from_secs(3));
++    assert!(!shown(&conn));
++
++    let started = Instant::now();
++    while !shown(&conn) {
++        assert!(started.elapsed() < Duration::from_secs(30));
++        f.wait_and_dispatch();
++    }
++}
++
+ #[test]
+ fn negative_output_coordinates() {
+     let mut f = Fixture::new();

@@ -1,0 +1,1920 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<protocol name="bach_wm_v1">
+  <copyright>
+    Derived from river-window-management-v1 of the river compositor, and
+    changed for Bach: renamed, cut down, and with stricter rounds.
+
+    SPDX-FileCopyrightText: © 2024 Isaac Freund
+    SPDX-FileCopyrightText: © 2026 Konstantin Rybakov
+    SPDX-License-Identifier: MIT
+
+    Permission is hereby granted, free of charge, to any person obtaining a copy
+    of this software and associated documentation files (the "Software"), to
+    deal in the Software without restriction, including without limitation the
+    rights to use, copy, modify, merge, publish, distribute, sublicense, and/or
+    sell copies of the Software, and to permit persons to whom the Software is
+    furnished to do so, subject to the following conditions:
+
+    The above copyright notice and this permission notice shall be included in
+    all copies or substantial portions of the Software.
+
+    THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+    IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+    FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+    AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+    LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING
+    FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS
+    IN THE SOFTWARE.
+  </copyright>
+
+  <description summary="Bach's window manager protocol">
+    One window manager program decides where Bach's windows stand. Bach offers
+    this protocol only on a private connection it made for its window manager,
+    handed over in WAYLAND_SOCKET: either to the program the settings name,
+    which Bach starts itself, or to `bachctl wm take`, which runs a program by
+    hand on it. Once the window manager stops or destroys its bach_wm_v1
+    object, Bach ends the program it started and closes its connection, and
+    offers a connection handed to bachctl the protocol no more.
+
+    The work goes in rounds. A manage round decides what the apps are told:
+    window sizes, fullscreen and which window has the keyboard. A render round
+    decides only what is drawn: where each window stands, which are hidden and
+    in which order they are stacked. Each manage round is followed by a render
+    round, once the apps whose size changed have drawn at their new size or 200
+    milliseconds have passed.
+
+    Bach starts a manage round by sending everything that changed since the
+    last one, then manage_start. The window manager answers with its wishes and
+    manage_finish. Bach then sends the sizes the windows took, then
+    render_start, and the window manager answers with its wishes and
+    render_finish.
+
+    Each round must be finished within one second of its start. When a piece
+    of Bach's own work keeps it from listening for 100 milliseconds or longer,
+    that time does not count, up to 10 seconds in one round. A wish of the
+    wrong kind, a wish outside a round, a finish that does not match the open
+    round, or a round not finished in time is a protocol error: Bach lets the
+    window manager go, applies nothing of the round it was in, and keeps the
+    windows where the last finished round put them.
+
+    Moves, clicks, keys and buttons come in the order they were done. The
+    events of key and mouse button bindings, ate_unbound_key and
+    modifiers_let_go are sent at once, also while a round is open. When one
+    is sent while pointer_enter, pointer_leave, pointer_moved,
+    pointer_output, window_interaction, op_position, op_delta or op_release
+    wait for the next manage round, these are sent right before it; the last
+    three only while the window manager knows the screens as they are. The
+    events of a swipe that wait are sent right before it too, so that the
+    window manager knows whether a swipe or a key came first. Otherwise they
+    wait for their manage round, as every other event about the pointer does.
+  </description>
+
+  <interface name="bach_wm_v1" version="4">
+    <description summary="the window manager's global">
+      Only one window manager is in control at a time. A window manager that
+      binds this global while another is in control gets the unavailable
+      event.
+    </description>
+
+    <enum name="error">
+      <entry name="sequence" value="0"
+        summary="a wish or finish outside its round, or of the wrong kind"/>
+      <entry name="late" value="1"
+        summary="a round was not finished within one second"/>
+      <entry name="invalid_dimensions" value="2"
+        summary="a proposed width or height was not greater than zero"/>
+      <entry name="unknown_window" value="3"
+        summary="a window the window manager was never told about"/>
+      <entry name="invalid_edges" value="4"
+        summary="set_tiled named an edge that does not exist"/>
+      <entry name="invalid_modifiers" value="5"
+        summary="a binding named a modifier that does not exist"/>
+      <entry name="too_many_bindings" value="6"
+        summary="the window manager made more than 1024 bindings"/>
+      <entry name="too_many_workspaces" value="7"
+        summary="the window manager made more than 256 workspaces"/>
+      <entry name="invalid_workspace" value="8"
+        summary="a workspace name over 64 bytes, a state that does not exist, or a card with no width, corners over 64 or a frame over 32"/>
+      <entry name="invalid_swipe" value="9"
+        summary="a swipe binding for other than 3 or 4 fingers, or a second for as many"/>
+      <entry name="invalid_border" value="10"
+        summary="a border wider than 32, or a gradient of 360 degrees or more"/>
+      <entry name="note_too_long" value="11"
+        summary="the parts written with write_note since the last keep_note pass 64 KiB"/>
+      <entry name="invalid_corners" value="12"
+        summary="set_corners asked for a radius over 64"/>
+      <entry name="invalid_halo" value="13"
+        summary="a shadow or glow bigger than 100, or moved by more than 100"/>
+      <entry name="invalid_opacity" value="14"
+        summary="an opacity or a dimming over 100"/>
+      <entry name="invalid_blur" value="15"
+        summary="a blur over 64, or a backdrop dimmed by over 100"/>
+      <entry name="invalid_animation" value="16"
+        summary="an animation or a style that does not exist, or a pace or a share out of its bounds"/>
+      <entry name="invalid_label" value="17"
+        summary="a label of a surface that has another purpose, or more than 256 labels"/>
+    </enum>
+
+    <enum name="animation">
+      <description summary="what Bach can animate">
+        Each starts without an animation.
+      </description>
+      <entry name="move" value="0"
+        summary="a window that stays shown gets another place or size"/>
+      <entry name="open" value="1"
+        summary="a new window is shown for the first time"/>
+      <entry name="fade" value="2"
+        summary="a window's opacity, dimming or glow changes"/>
+      <entry name="border_color" value="3"
+        summary="a window's border changes its colour"/>
+      <entry name="close" value="4"
+        summary="a window that is shown closes"/>
+      <entry name="workspace" value="5"
+        summary="a screen gets another active workspace"/>
+    </enum>
+
+    <enum name="style">
+      <description summary="how a window comes or goes"/>
+      <entry name="fade" value="0"
+        summary="it stands at its place and only turns solid or clear"/>
+      <entry name="pop" value="1"
+        summary="it also grows from its middle or shrinks to it"/>
+    </enum>
+
+    <enum name="workspace_style">
+      <description summary="how one workspace makes room for another"/>
+      <entry name="slide" value="0"
+        summary="the workspaces pass by one above the other"/>
+      <entry name="fade" value="1"
+        summary="one turns clear while the other turns solid"/>
+    </enum>
+
+    <event name="unavailable">
+      <description summary="another window manager is in control">
+        Sent as the first and only event when another window manager is in
+        control. The object is inert and should be destroyed.
+      </description>
+    </event>
+
+    <request name="stop">
+      <description summary="give up control">
+        The window manager gives up control. Bach answers with finished and
+        keeps the windows where the last finished round put them.
+      </description>
+    </request>
+
+    <event name="finished">
+      <description summary="Bach sends nothing more">
+        Bach sends no further events on this object or the objects made
+        through it. The window manager should destroy them.
+      </description>
+    </event>
+
+    <request name="destroy" type="destructor">
+      <description summary="destroy the object">
+        Destroying the object while in control gives up control like stop.
+      </description>
+    </request>
+
+    <event name="manage_start">
+      <description summary="a manage round starts">
+        Bach has sent everything that changed since the last manage round.
+        The window manager may now make manage wishes and must then send
+        manage_finish.
+      </description>
+    </event>
+
+    <request name="manage_finish">
+      <description summary="end the manage round">
+        The wishes of the manage round are applied together.
+      </description>
+    </request>
+
+    <request name="manage_dirty">
+      <description summary="ask for a manage round">
+        Bach starts a manage round as soon as it can, also when nothing
+        changed. During a round, the next round follows it.
+      </description>
+    </request>
+
+    <event name="render_start">
+      <description summary="a render round starts">
+        Bach has sent the dimensions of every window whose size changed. The
+        window manager may now make render wishes and must then send
+        render_finish.
+      </description>
+    </event>
+
+    <request name="render_finish">
+      <description summary="end the render round">
+        The wishes of the render round are applied together.
+      </description>
+    </request>
+
+    <request name="get_workspace">
+      <description summary="make a workspace">
+        A render wish. The workspace is shown to bars, with all it was given
+        in this round, once the round is shown. At most 256 workspaces live
+        at once.
+      </description>
+      <arg name="id" type="new_id" interface="bach_wm_workspace_v1"/>
+    </request>
+
+    <request name="offer_new_workspaces">
+      <description summary="whether bars may ask for a new workspace">
+        A render wish. 1 lets bars ask for a new workspace on a screen, which
+        that screen's output is told as workspace_requested; 0, the start,
+        does not. Any other value is invalid_workspace.
+      </description>
+      <arg name="offered" type="uint"/>
+    </request>
+
+    <request name="write_note">
+      <description summary="write a part of the next note">
+        Not a wish: allowed at any time while in control. Bach adds the part
+        to a draft of the next note. The draft may hold at most 64 KiB, or
+        the window manager is let go with note_too_long. Write parts of at
+        most 4000 bytes, so that each request fits a Wayland message. A draft that is not
+        kept when the window manager goes is thrown away.
+      </description>
+      <arg name="part" type="array"/>
+    </request>
+
+    <request name="keep_note">
+      <description summary="the draft becomes the note">
+        Not a wish: allowed at any time while in control. The draft becomes
+        the note, in place of the one before, and a new draft starts empty.
+        Keeping an empty draft leaves no note. Bach keeps the note for the
+        next window manager while Bach runs, never on disk, and never reads
+        it.
+      </description>
+    </request>
+
+    <request name="set_apps_blur">
+      <description summary="blur the wallpaper where apps ask for it">
+        A render wish. Apps can ask with ext-background-effect-v1 for a
+        blurred background behind a part of a window, bar, launcher or menu.
+        Once the round is shown, such a part shows the wallpaper of its
+        screen, blurred by this size as with set_wallpaper_blur, and apps are
+        told that they can ask. The size is in units and at most 64. With 0,
+        the start, they get none and are told so. A window that has a size
+        from set_wallpaper_blur keeps that one for all of it. It ends with
+        the window manager.
+      </description>
+      <arg name="size" type="uint"/>
+    </request>
+
+    <request name="set_apps_real_blur">
+      <description summary="blur everything behind the parts of apps">
+        A render wish. Does for the blur of set_apps_blur what set_real_blur
+        does for the blur of a window: 0, the start, for the wallpaper, any
+        other value for everything. It ends with the window manager.
+      </description>
+      <arg name="real" type="uint"/>
+    </request>
+
+    <request name="animate_with_spring">
+      <description summary="let a kind of change move like a spring">
+        A render wish. From the round it is made in, Bach draws changes of
+        this kind as a motion instead of a jump, on its own frames and without
+        telling the window manager. Only the picture takes its time: once the
+        round is shown, the window stands at its new place for everything
+        else, such as the pointer and the outputs it is on. A change that
+        comes during a motion starts from what is seen, with the speed it has.
+
+        The duration, 1 to 2000 milliseconds, is one swing of the spring,
+        which is about when the window arrives. The bounce, 0 to 50 percent,
+        is how much of the damping is missing that would just keep the spring
+        from going too far. With 0, a motion that starts from rest never goes
+        too far; one that is sent elsewhere on its way still can.
+
+        Bach jumps instead for a window that covers a whole screen before or
+        after the change, when the screens changed, during an operation with
+        the pointer, while the session is locked, for an app that resizes its
+        window unasked, while the CPU draws a screen, after a frame that failed, and
+        while the graphics card cannot keep up. All motion ends with the
+        window manager.
+      </description>
+      <arg name="animation" type="uint" enum="animation"/>
+      <arg name="duration" type="uint"/>
+      <arg name="bounce" type="uint"/>
+    </request>
+
+    <request name="animate_with_curve">
+      <description summary="let a kind of change follow a curve">
+        A render wish like animate_with_spring, which it replaces for this
+        kind of change. The motion takes exactly the duration, 1 to 2000
+        milliseconds, and follows a cubic Bezier curve from 0,0 to 1,1 with
+        two points between, given in thousandths: x1 and x2 from 0 to 1000,
+        y1 and y2 from -1000 to 2000. A change that comes during a motion
+        starts the curve anew from what is seen.
+      </description>
+      <arg name="animation" type="uint" enum="animation"/>
+      <arg name="duration" type="uint"/>
+      <arg name="x1" type="int"/>
+      <arg name="y1" type="int"/>
+      <arg name="x2" type="int"/>
+      <arg name="y2" type="int"/>
+    </request>
+
+    <request name="do_not_animate">
+      <description summary="let a kind of change jump">
+        A render wish that ends what animate_with_spring or animate_with_curve
+        asked for this kind of change.
+      </description>
+      <arg name="animation" type="uint" enum="animation"/>
+    </request>
+
+    <request name="set_open_style">
+      <description summary="how a new window comes">
+        A render wish. Says how a window comes when open is animated: with
+        fade, the start, it only turns from clear to solid; with pop it
+        also grows from its middle, starting at this percentage of its size,
+        0 to 100. Its border, shadow, glow and blur come along. With fade the
+        percentage says nothing and must still be at most 100. A window that
+        was there before the window manager took over, or that was hidden and
+        is shown again, does not open. One that covers a whole screen is there
+        at once, and so is one that comes while Bach jumps as told at
+        animate_with_spring.
+      </description>
+      <arg name="style" type="uint" enum="style"/>
+      <arg name="from" type="uint"/>
+    </request>
+
+    <request name="set_close_style">
+      <description summary="how a window goes">
+        A render wish. Says how a window goes when close is animated: with
+        fade, the start, its last picture only turns from solid to clear; with
+        pop it also shrinks to its middle, to this percentage of its size, 0
+        to 100. Its border, shadow, glow and blur go along, its menus do not.
+        With fade the percentage says nothing and must still be at most 100.
+        The window itself is gone at once: closed is sent as without an
+        animation, and the picture hears no input and takes no room. It is
+        drawn over the windows the closed one was over. A hidden window and
+        one that covers a whole screen leave no picture, nor does one that
+        goes while Bach jumps as told at animate_with_spring.
+      </description>
+      <arg name="style" type="uint" enum="style"/>
+      <arg name="to" type="uint"/>
+    </request>
+
+    <request name="set_workspace_style">
+      <description summary="how a screen passes to another workspace">
+        A render wish. Says how a screen passes to another workspace when
+        workspace is animated. Bach sees by itself that it does: in a round
+        that is shown, another workspace on the same output has the state
+        active than before. With slide, the start, the windows of both pass
+        by one above the other, one screen height apart: those of a workspace
+        with a higher number come from below, those of a lower one from above.
+        With fade the ones turn clear while the others turn solid.
+
+        The windows of a workspace are those set_workspace put on it. The ones
+        that left are those the round hid. They are seen where they last
+        stood, only on their own output, without their menus. A window that is
+        shown before and after the round, or that is on no workspace, stands
+        still, and so do bars, launchers and the wallpaper. A window that
+        closes on the output meanwhile leaves no picture. As with every motion
+        the windows stand at their places at once for everything else.
+
+        A switch that comes during another starts from what is seen. The new
+        workspace is there at once when a window of one of the two covers the
+        whole screen, when the old one went to another output, and when Bach
+        jumps as told at animate_with_spring.
+      </description>
+      <arg name="style" type="uint" enum="workspace_style"/>
+    </request>
+
+    <request name="set_backdrop">
+      <description summary="what lies behind the cards of an overview">
+        A render wish. The wallpaper of a screen that shows its overview is
+        blurred by this size, 0 to 64 as in set_wallpaper_blur, and darkened
+        by this percentage, 0 to 100. Both are 0 at the start and stay until
+        set again. Without the graphics card, or while it cannot keep up,
+        nothing is blurred. More of either is invalid_blur.
+      </description>
+      <arg name="blur" type="uint"/>
+      <arg name="dimming" type="uint"/>
+    </request>
+
+    <request name="get_label">
+      <description summary="make a label for an overview">
+        May come at any time. The label shows what the surface shows, as the
+        size the surface has. The surface gets this one purpose for good; one
+        with another purpose, or more than 256 labels at a time, is
+        invalid_label. A label is seen once a round gave it to a workspace or
+        a window, and one label can be given to several of them. What the
+        surface shows can be changed at any time, without a round.
+      </description>
+      <arg name="id" type="new_id" interface="bach_wm_label_v1"/>
+      <arg name="surface" type="object" interface="wl_surface"/>
+    </request>
+
+    <request name="set_tinted_backdrop" since="4">
+      <description summary="what lies behind the cards, in any colour">
+        A render wish that replaces the last set_backdrop or
+        set_tinted_backdrop, as set_backdrop replaces it. It asks for the
+        same, but the blurred wallpaper is covered with the given colour
+        instead of darkened: by this percentage, 0 to 100, where 100 leaves
+        nothing of the wallpaper. The colour is 0xRRGGBB, its highest byte is
+        ignored, and black does what set_backdrop does. More blur than 64 or
+        a higher percentage is invalid_blur.
+      </description>
+      <arg name="blur" type="uint"/>
+      <arg name="share" type="uint"/>
+      <arg name="color" type="uint"/>
+    </request>
+
+    <event name="window">
+      <description summary="a new window">
+        An app opened a window and committed it for the first time. Its app_id,
+        title, parent and dimensions_hint events follow, before manage_start.
+        The app_id and the title are those the app had said at that commit,
+        and so are the requests that come with them, such as
+        fullscreen_requested; when an earlier round was still open and the app
+        said or asked something else meanwhile, that follows in the next
+        manage round. Only pointer_move_requested and pointer_resize_requested
+        come with the window also then. The parent and the sizes are those of
+        the moment. A window that goes before its first commit is never told.
+        A window manager that takes over is told every window as it is then.
+      </description>
+      <arg name="id" type="new_id" interface="bach_wm_window_v1"/>
+    </event>
+
+    <event name="output">
+      <description summary="a new output">
+        A screen joined the desktop.
+      </description>
+      <arg name="id" type="new_id" interface="bach_wm_output_v1"/>
+    </event>
+
+    <event name="seat">
+      <description summary="the seat">
+        Sent once, after the window manager takes control.
+      </description>
+      <arg name="id" type="new_id" interface="bach_wm_seat_v1"/>
+    </event>
+
+    <event name="note">
+      <description summary="a part of the note">
+        Sent after the seat event, before the first manage_start, to the
+        window manager that takes control: the kept note in parts of at most
+        4000 bytes, in order, then note_end.
+      </description>
+      <arg name="part" type="array"/>
+    </event>
+
+    <event name="note_end">
+      <description summary="the whole note was told">
+        Sent once after the last part of the note, also when there is no
+        note.
+      </description>
+    </event>
+
+    <event name="label_room" since="2">
+      <description summary="how many labels fit">
+        Sent once, after note_end and before the first manage_start, to the
+        window manager that takes control. Bach lets a program go that holds
+        too many surfaces or pictures, and takes fewer when it may open only
+        few files. With at most this many labels, each with a second picture
+        while the first is replaced, a window manager stays below that and
+        has 8 surfaces and 8 pictures left for other uses.
+      </description>
+      <arg name="labels" type="uint"/>
+    </event>
+
+    <event name="main_output" since="3">
+      <description summary="the main screen">
+        Tells the main screen: the one for things that have no better place,
+        such as the workspaces of a screen that was removed, or the focus
+        when the session begins. The person can name it, otherwise Bach
+        takes the screen that has been there longest. While any screen is
+        lit it is one of the lit ones.
+
+        Sent before the first manage_start, and before that of a manage
+        round when it is another one than was told last, after the output
+        event of a new screen that it names. The output is null when there
+        is no screen. A new main screen alone is no reason to move anything.
+      </description>
+      <arg name="output" type="object" interface="bach_wm_output_v1"
+        allow-null="true"/>
+    </event>
+  </interface>
+
+  <interface name="bach_wm_window_v1" version="3">
+    <description summary="a window">
+      A window of an app.
+    </description>
+
+    <enum name="error">
+      <entry name="node_exists" value="0"
+        summary="get_node was made twice for one window"/>
+    </enum>
+
+    <request name="destroy" type="destructor">
+      <description summary="destroy the object">
+        Should be made after closed or finished.
+      </description>
+    </request>
+
+    <event name="closed">
+      <description summary="the window closed">
+        The window closed. Bach sends nothing more on this object and ignores
+        every request on it but destroy. A manage_start follows.
+      </description>
+    </event>
+
+    <request name="close">
+      <description summary="ask the app to close the window">
+        Bach asks the app to close the window. The app may ask the user first,
+        or not close it at all. This request may be made at any time.
+      </description>
+    </request>
+
+    <request name="get_node">
+      <description summary="the window's place in the stack">
+        It is a protocol error to make this request twice for one window.
+      </description>
+      <arg name="id" type="new_id" interface="bach_wm_node_v1"/>
+    </request>
+
+    <event name="dimensions_hint">
+      <description summary="the sizes the app prefers">
+        The smallest and largest size the app asks for. A value of 0 means no
+        preference.
+      </description>
+      <arg name="min_width" type="int"/>
+      <arg name="min_height" type="int"/>
+      <arg name="max_width" type="int"/>
+      <arg name="max_height" type="int"/>
+    </event>
+
+    <event name="dimensions">
+      <description summary="the size the window took">
+        Sent in a render round, before render_start, whenever the size of the
+        window's picture changed.
+      </description>
+      <arg name="width" type="int"/>
+      <arg name="height" type="int"/>
+    </event>
+
+    <request name="propose_dimensions">
+      <description summary="tell the app a size">
+        A manage wish. Width and height must be greater than zero. The app
+        may take another size; the size it takes comes in a dimensions event.
+      </description>
+      <arg name="width" type="int"/>
+      <arg name="height" type="int"/>
+    </request>
+
+    <request name="hide">
+      <description summary="hide the window">
+        A render wish.
+      </description>
+    </request>
+
+    <request name="show">
+      <description summary="show the window">
+        A render wish. Windows are shown unless hidden.
+      </description>
+    </request>
+
+    <request name="fullscreen">
+      <description summary="tell the app it is fullscreen">
+        A manage wish. The window manager also gives the window the size and
+        the spot of the screen it covers.
+      </description>
+    </request>
+
+    <request name="exit_fullscreen">
+      <description summary="tell the app it is no longer fullscreen">
+        A manage wish.
+      </description>
+    </request>
+
+    <request name="inform_maximized">
+      <description summary="tell the app it is maximized">
+        A manage wish. The app may draw its decorations to suit. The window
+        manager still gives the window its size and its spot.
+      </description>
+    </request>
+
+    <request name="inform_unmaximized">
+      <description summary="tell the app it is no longer maximized">
+        A manage wish. Windows are not maximized unless told so.
+      </description>
+    </request>
+
+    <request name="inform_resize_start">
+      <description summary="tell the app the user is resizing it">
+        A manage wish, for a window the user resizes by hand. The window
+        manager still gives the window its sizes.
+      </description>
+    </request>
+
+    <request name="inform_resize_end">
+      <description summary="tell the app the user stopped resizing it">
+        A manage wish.
+      </description>
+    </request>
+
+    <request name="set_tiled">
+      <description summary="tell the app which of its edges touch others">
+        A manage wish. Edges is the sum of the edges the window touches
+        other windows of a tiled layout on: top 1, bottom 2, left 4, right 8.
+        The app may then draw no shadow outside those edges. Zero means the
+        window is not tiled, which it is unless told otherwise. A value
+        greater than 15 is a protocol error, invalid_edges on bach_wm_v1.
+      </description>
+      <arg name="edges" type="uint"/>
+    </request>
+
+    <event name="app_id">
+      <description summary="the app's id">
+        Null when the app set none.
+      </description>
+      <arg name="app_id" type="string" allow-null="true"/>
+    </event>
+
+    <event name="title">
+      <description summary="the window's title">
+        Null when the app set none.
+      </description>
+      <arg name="title" type="string" allow-null="true"/>
+    </event>
+
+    <event name="parent">
+      <description summary="the window's parent">
+        The window this one belongs to, such as the main window of a dialog,
+        or null. There are no loops.
+      </description>
+      <arg name="parent" type="object" interface="bach_wm_window_v1"
+        allow-null="true"/>
+    </event>
+
+    <event name="maximize_requested">
+      <description summary="the app asks to be maximized"/>
+    </event>
+
+    <event name="unmaximize_requested">
+      <description summary="the app asks to be no longer maximized"/>
+    </event>
+
+    <event name="fullscreen_requested">
+      <description summary="the app asks to be fullscreen"/>
+    </event>
+
+    <event name="exit_fullscreen_requested">
+      <description summary="the app asks to be no longer fullscreen"/>
+    </event>
+
+    <event name="pointer_move_requested">
+      <description summary="the app asks to be moved with the pointer">
+        The app asks to be dragged, for example by its own title bar, right
+        after a press it heard. Told in the next manage round, which can be
+        the one that tells the window. A request made before the window's
+        first commit is ignored, and a lock ends one not told yet. The window
+        manager may start a drag with op_start_pointer or ignore it.
+      </description>
+      <arg name="seat" type="object" interface="bach_wm_seat_v1"/>
+    </event>
+
+    <event name="pointer_resize_requested">
+      <description summary="the app asks to be resized with the pointer">
+        Like pointer_move_requested, for a resize from the given edges: the
+        sum of top 1, bottom 2, left 4 and right 8, never none and never two
+        facing edges.
+      </description>
+      <arg name="seat" type="object" interface="bach_wm_seat_v1"/>
+      <arg name="edges" type="uint"/>
+    </event>
+
+    <enum name="activation">
+      <description summary="whether the user asked for an activation">
+        An activation is trusted when its token was made by the app that had
+        the keyboard, with the serial of the latest press or click that app
+        heard, at most 10 seconds after that press, and is used at most 10
+        seconds after it was made, with the session not locked at either
+        moment. A lock forgets every trusted token and every press heard
+        before it, so nothing made or pressed before a lock is trusted after
+        it. An activation of a window that had no first commit yet waits for
+        that commit, and is untrusted when it waited for more than 10 seconds
+        or the session was locked meanwhile. Every other activation is
+        untrusted.
+      </description>
+      <entry name="untrusted" value="0"
+        summary="nothing shows that the user asked for it"/>
+      <entry name="trusted" value="1"
+        summary="it follows the user's latest press in the app with the keyboard"/>
+    </enum>
+
+    <event name="activation_requested">
+      <description summary="an app asks for this window to be brought up">
+        An app used an xdg-activation token for this window, for example
+        when a link clicked in one app opens in a window of another. Told in
+        the next manage round, once however often it was asked, trusted when
+        any of those asks was. Bach brings nothing up while a window manager
+        is in control: it may focus the window, show it, put it on top, mark
+        it as wanting attention, or ignore it.
+      </description>
+      <arg name="activation" type="uint" enum="activation"/>
+    </event>
+
+    <request name="hide_from_capture">
+      <description summary="keep the window out of every capture">
+        A render wish. Once the round is shown, every capture of a screen
+        shows the window, its popups and its subsurfaces as solid black, and
+        a capture of the window itself gives black. The mark stays on the
+        window when the window manager goes: safe mode keeps it, and the next
+        window manager is told it with hidden_from_capture. Bach captures
+        nothing yet, so until it does the mark is only kept.
+      </description>
+    </request>
+
+    <request name="show_in_capture">
+      <description summary="let captures show the window">
+        A render wish. Windows are shown in captures unless hidden from them.
+      </description>
+    </request>
+
+
+    <event name="hidden_from_capture">
+      <description summary="the window is kept out of every capture">
+        Told once, in the manage round that tells the window, when an earlier
+        window manager hid it from capture and no one showed it again.
+      </description>
+    </event>
+
+    <request name="set_workspace">
+      <description summary="put the window on a workspace, or on none">
+        A render wish. A window is on at most one workspace; null puts it on
+        none. A window on a workspace that goes is then on none. Bach keeps
+        which windows make up each workspace so that one workspace can be
+        shared; bars do not see it. It ends with the window manager's
+        workspaces.
+      </description>
+      <arg name="workspace" type="object" interface="bach_wm_workspace_v1"
+        allow-null="true"/>
+    </request>
+
+    <request name="set_border">
+      <description summary="draw a border around the window">
+        A render wish. Once the round is shown, Bach draws a border of the
+        given width, at most 32, around the window's geometry, outside it,
+        under the window and its popups: in the focused colour while the
+        window has the keyboard, in the other colour otherwise. Colours are
+        0xAARRGGBB, not premultiplied. A width of 0 draws no border, which is
+        how a window starts. Bach decides which colour shows, from where the
+        keyboard is, so the border changes with focus without a round. The
+        border ends with the window manager: safe mode draws none.
+      </description>
+      <arg name="width" type="uint"/>
+      <arg name="focused" type="uint"/>
+      <arg name="other" type="uint"/>
+    </request>
+
+    <request name="set_corners">
+      <description summary="round the window's corners">
+        A render wish. Once the round is shown, Bach cuts the window's
+        corners to a quarter circle of the given radius, at most 64, and
+        draws its border around them. The cut is made along the window's
+        geometry: everything the window draws outside its geometry is cut off
+        too, and its popups are not cut. A radius over half the shorter side
+        counts as half of it. A radius of 0 cuts nothing, which is how a
+        window starts. Bach draws a window with square corners while it covers
+        its whole screen, and on a screen the CPU draws. The pointer still
+        hears the whole window. The corners end with the window manager: safe
+        mode draws none.
+      </description>
+      <arg name="radius" type="uint"/>
+    </request>
+
+    <request name="set_gradient_border">
+      <description summary="draw a border that fades between two colours">
+        A render wish that replaces the last set_border or
+        set_gradient_border, as set_border replaces it. It asks for the same
+        border, with colours that fade in a straight line over the whole
+        border, corner to corner: from focused to focused_end while the
+        window has the keyboard, from other to other_end otherwise. Two equal
+        colours are one plain colour. The angle, 0 to 359, is the way the
+        colours fade in degrees, clockwise as the user sees the screen: 0
+        from left to right, 90 from top to bottom. A screen the CPU draws
+        shows the first colour alone.
+      </description>
+      <arg name="width" type="uint"/>
+      <arg name="focused" type="uint"/>
+      <arg name="focused_end" type="uint"/>
+      <arg name="other" type="uint"/>
+      <arg name="other_end" type="uint"/>
+      <arg name="angle" type="uint"/>
+    </request>
+
+    <request name="set_shadow">
+      <description summary="draw a shadow around the window">
+        A render wish. Once the round is shown, Bach draws a soft shadow of
+        the window with its border, under both and only outside them, so a
+        see-through window does not get darker. The shadow has the outer shape
+        of the border, moved by x to the right and y down, each from -100 to
+        100. From its edge it fades to nothing over size units, at most 100.
+        The colour is 0xAARRGGBB, not premultiplied. A size of 0 draws no
+        shadow, which is how a window starts. Bach draws none for a window
+        that covers its whole screen, and none on a screen the CPU draws.
+        The shadow falls on every window lower in the stack, and the pointer
+        does not hear it. It ends with the window manager.
+      </description>
+      <arg name="size" type="uint"/>
+      <arg name="color" type="uint"/>
+      <arg name="x" type="int"/>
+      <arg name="y" type="int"/>
+    </request>
+
+    <request name="set_glow">
+      <description summary="draw a glow around the window with the keyboard">
+        A render wish like set_shadow, for a soft light that is not moved.
+        Bach draws it over the shadow and only while the window has the
+        keyboard, so it follows the focus without a round.
+      </description>
+      <arg name="size" type="uint"/>
+      <arg name="color" type="uint"/>
+    </request>
+
+    <request name="set_opacity">
+      <description summary="let what lies behind the window show through">
+        A render wish. Both numbers are percentages from 0, which cannot be
+        seen, to 100, which is how a window starts. Once the round is shown,
+        Bach draws the window with the first while it has the keyboard and
+        with the second otherwise, so it follows the focus without a round.
+        The window's border, shadow, glow and popups stay as they are, and
+        so does what it hears. Bach draws a window that covers its whole
+        screen, and every window on a screen the CPU draws, as with 100. It
+        ends with the window manager.
+      </description>
+      <arg name="focused" type="uint"/>
+      <arg name="other" type="uint"/>
+    </request>
+
+    <request name="set_dimming">
+      <description summary="darken the window while it lacks the keyboard">
+        A render wish like set_opacity. The number is how much of the
+        window's light is taken away while it does not have the keyboard, a
+        percentage from 0, which is how a window starts, to 100, which is
+        black. A see-through window lets as much through as before.
+      </description>
+      <arg name="other" type="uint"/>
+    </request>
+
+    <request name="set_wallpaper_blur">
+      <description summary="show the blurred wallpaper through the window">
+        A render wish. Once the round is shown, what is see-through in the
+        window shows the wallpaper of its screen, blurred, instead of what
+        lies behind the window. The wallpaper is what apps put on the
+        background layer. The size, in units, is how far a colour spreads,
+        at most 64. A size of 0 draws no blur, which is how a window starts.
+        Bach draws none while the screen has no wallpaper, for a window that
+        covers its whole screen, on a screen the CPU draws and while the
+        graphics card is too busy. It ends with the window manager.
+      </description>
+      <arg name="size" type="uint"/>
+    </request>
+
+    <request name="set_real_blur">
+      <description summary="blur everything behind the window">
+        A render wish. With 0, which is how a window starts, the blur of
+        set_wallpaper_blur shows the wallpaper. With any other value it shows
+        all that lies behind the window: other windows with their borders,
+        shadows and glows, bars and the wallpaper. Where the window lies over
+        nothing but the wallpaper, and while the graphics card is too busy or
+        has no room for this blur, the wallpaper's blur is drawn in its
+        place, and then none while the screen has no wallpaper. Without a
+        size from set_wallpaper_blur nothing is blurred. That request's other
+        limits hold here too, but for the wallpaper: this blur is also drawn
+        on a screen without one, where what nothing covers counts as black.
+        It ends with the window manager.
+      </description>
+      <arg name="real" type="uint"/>
+    </request>
+
+    <request name="keep_on_output">
+      <description summary="show the window on one output only">
+        A render wish. Once the round is shown, the window is only on that
+        output, wherever set_position puts it: what lies past the output's
+        edge is not drawn, not even on an output beside it, is not told about
+        that other output and hears no pointer there. Its border, shadow,
+        glow, blur and popups follow it. So a row of windows can be longer
+        than the output it stands on. While that output shows nothing, the
+        window is not shown anywhere. Moved in or out over the edge, the
+        window glides with the animation move, also from a place where it
+        could not be seen. No output, which is how a window starts, lets it
+        be on every output it reaches. An output that was removed is ignored.
+        It ends with the window manager.
+      </description>
+      <arg name="output" type="object" interface="bach_wm_output_v1" allow-null="true"/>
+    </request>
+
+    <event name="identifier">
+      <description summary="the window's number">
+        Told right after the window event. The number is Bach's own for the
+        window and is never given to another window while Bach runs, so a
+        window manager that takes over can find the windows its note names.
+        The number is hi * 2^32 + lo.
+      </description>
+      <arg name="hi" type="uint"/>
+      <arg name="lo" type="uint"/>
+    </event>
+
+    <event name="x11">
+      <description summary="the window belongs to an X11 app">
+        Told in the round that tells the window, and only for a window that
+        an X11 app opened through the program that Bach runs for such apps.
+        A window never changes in this.
+      </description>
+    </event>
+
+    <event name="process">
+      <description summary="the process that opened the window">
+        Told in the round that tells the window, with the number of the
+        process that connected to Bach, as the kernel names it. It is not
+        told for a window of an X11 app, whose process Bach does not know,
+        and not when the kernel gives no number. The process can be gone by
+        the time this is read, and its number can then be another's. A window
+        never changes in this.
+      </description>
+      <arg name="process" type="uint"/>
+    </event>
+
+    <request name="kill">
+      <description summary="end the app of the window">
+        Bach ends the app that opened the window, whether it answers or not,
+        and all its other windows go with it. It first tells the app's process
+        to end. When the window is still there 3 seconds later, or this
+        request is made again for it before that, Bach ends the process by
+        force. What the app had not saved can be lost. Of the X11 apps only the
+        one with this window is ended. When Bach cannot do that, it asks the
+        app to close the window. This request may be made at any time.
+      </description>
+    </request>
+
+    <request name="set_label">
+      <description summary="what is seen on the window in an overview">
+        A render wish. The label is seen on the picture of the window in the
+        overview of its workspace's output, in its own size, however small
+        the picture is: its top left corner lies x and y logical units from
+        the bottom left corner of the window as it is seen, so that a
+        negative y lies above that. It is cut where the window is, comes and
+        goes as the overview opens and closes, and hears no input. Null, the
+        start, means none.
+      </description>
+      <arg name="label" type="object" interface="bach_wm_label_v1" allow-null="true"/>
+      <arg name="x" type="int"/>
+      <arg name="y" type="int"/>
+    </request>
+
+    <request name="set_mark">
+      <description summary="where the window would go if it were let go">
+        A render wish. A box is seen right behind the window, over all that
+        lies there, in the overview of its workspace's output: framed in this
+        colour and half filled with it. Its place is in logical units from the
+        top left corner of the output, as if the workspace were in view in
+        its full size, so that it lies on the card where a window with that
+        position and size would. The colour is 0xAARRGGBB, not premultiplied.
+        The box comes and goes as the overview opens and closes, and hears no
+        input. A width or height of 0, the start, means none.
+      </description>
+      <arg name="x" type="int"/>
+      <arg name="y" type="int"/>
+      <arg name="width" type="uint"/>
+      <arg name="height" type="uint"/>
+      <arg name="color" type="uint"/>
+    </request>
+  </interface>
+
+  <interface name="bach_wm_node_v1" version="3">
+    <description summary="a window's place in the stack">
+      The stack decides which window is drawn over which. The last window is
+      on top. A new window starts on top.
+    </description>
+
+    <request name="destroy" type="destructor">
+      <description summary="destroy the object"/>
+    </request>
+
+    <request name="set_position">
+      <description summary="where the window stands">
+        A render wish: the spot of the window's top left corner on the
+        desktop.
+      </description>
+      <arg name="x" type="int"/>
+      <arg name="y" type="int"/>
+    </request>
+
+    <request name="place_top">
+      <description summary="put the window on top">
+        A render wish.
+      </description>
+    </request>
+
+    <request name="place_bottom">
+      <description summary="put the window at the bottom">
+        A render wish.
+      </description>
+    </request>
+
+    <request name="place_above">
+      <description summary="put the window directly above another">
+        A render wish. Placing a window above itself changes nothing.
+      </description>
+      <arg name="other" type="object" interface="bach_wm_node_v1"/>
+    </request>
+
+    <request name="place_below">
+      <description summary="put the window directly below another">
+        A render wish. Placing a window below itself changes nothing.
+      </description>
+      <arg name="other" type="object" interface="bach_wm_node_v1"/>
+    </request>
+  </interface>
+
+  <interface name="bach_wm_output_v1" version="3">
+    <description summary="a screen on the desktop"/>
+
+    <request name="destroy" type="destructor">
+      <description summary="destroy the object">
+        Should be made after removed or finished.
+      </description>
+    </request>
+
+    <event name="removed">
+      <description summary="the screen left the desktop">
+        Bach sends nothing more on this object. A manage_start follows.
+      </description>
+    </event>
+
+    <event name="position">
+      <description summary="where the screen sits on the desktop"/>
+      <arg name="x" type="int"/>
+      <arg name="y" type="int"/>
+    </event>
+
+    <event name="dimensions">
+      <description summary="the screen's size on the desktop"/>
+      <arg name="width" type="int"/>
+      <arg name="height" type="int"/>
+    </event>
+
+    <event name="identity">
+      <description summary="which monitor this screen is">
+        The monitor's own name, as config.kdl writes it: its maker, model
+        and serial from its EDID, or the port it is plugged into when it has
+        none. Sent before the first position when Bach knows the monitor; a
+        screen of Bach's nested window has none. Sent again, at the start of
+        a manage round, when Bach learns the monitor's own name later, such
+        as an EDID read after the screen lit. A monitor that leaves and
+        comes back after its grace period gets a new object with the same
+        identity.
+      </description>
+      <arg name="name" type="string"/>
+    </event>
+
+    <event name="given_name">
+      <description summary="the name config.kdl gives the monitor">
+        Empty when config.kdl gives it none. Two monitors that config.kdl
+        gives one name are both told that name, without a number. Sent
+        after each identity, and again at the start of a manage round when a
+        saved config.kdl changes it.
+      </description>
+      <arg name="name" type="string"/>
+    </event>
+
+    <event name="held">
+      <description summary="the monitor went away and its place is held">
+        Bach holds the place of a monitor that leaves for its grace period,
+        6 seconds unless config.kdl says otherwise. Nothing is drawn on a
+        held screen; its position and dimensions stand, and the other
+        screens keep theirs. If the monitor comes back in time, lit follows
+        on this object; otherwise removed. Told at the start of a manage
+        round, like every change of the screens.
+      </description>
+    </event>
+
+    <event name="lit">
+      <description summary="the held monitor is back">
+        Position and dimensions follow when they changed.
+      </description>
+    </event>
+
+    <event name="workspace_requested">
+      <description summary="a bar asks for a new workspace on this screen">
+        Only while new workspaces are offered. Told at the start of the next
+        manage round, in the order the bars asked, with the other asks of
+        bars. The name is at most 64 bytes, and may be empty.
+      </description>
+      <arg name="name" type="string"/>
+    </event>
+
+    <event name="free_area">
+      <description summary="the part of the screen that bars leave free">
+        A bar may take room at an edge of the screen. This is what is left
+        for windows, measured from the screen's upper left corner, and the
+        whole screen while no bar takes room. It is at least half as wide
+        and half as high as the screen. A window may stand outside it, and
+        one that fills the screen covers the bar. Sent after each
+        dimensions, and by itself at the start of a manage round when bars
+        came, went or changed. A held screen keeps the one it had.
+      </description>
+      <arg name="x" type="int"/>
+      <arg name="y" type="int"/>
+      <arg name="width" type="int"/>
+      <arg name="height" type="int"/>
+    </event>
+
+    <request name="set_default">
+      <description summary="open launchers and notifications on this screen">
+        A bar, launcher, notification or wallpaper whose app names no screen
+        opens on this one from the end of this manage round on, until another
+        is made the default. Without a default, or while it is not lit, Bach
+        takes the screen of the window with the keyboard, or the pointer's.
+        A manage wish.
+      </description>
+    </request>
+
+    <request name="hold_view">
+      <description summary="hold the workspaces of this screen beside each other">
+        A render wish, for a swipe. The active workspace of this output and
+        the one beside it stand one above the other, as in set_workspace_style,
+        and the picture stays moved by this many logical units until the next
+        hold_view or let_go_of_view. A positive number moves towards the
+        workspace with the higher number, so the windows go up. More than the
+        height of the screen counts as the height. With the style fade
+        the one workspace is as clear as the hand has gone.
+
+        Only the picture moves: the active workspace, the keyboard, the
+        pointer and the places of the windows stay as they are, and the
+        workspace beside stays hidden. Its windows are seen where
+        set_position last put them. Its side follows from its number. A
+        workspace that is not on this output or is the active one counts as
+        none, and then nothing is seen beside. When the output is on its way
+        to another workspace, the way starts from what is seen. A window on
+        no workspace stands still.
+
+        It needs no animation of the kind workspace. Nothing moves while a
+        window of one of the two covers the whole screen and while Bach
+        jumps as told at animate_with_spring.
+      </description>
+      <arg name="beside" type="object" interface="bach_wm_workspace_v1" allow-null="true"/>
+      <arg name="by" type="int"/>
+    </request>
+
+    <request name="let_go_of_view">
+      <description summary="let the held view run to where it belongs">
+        A render wish that ends hold_view. When the round makes another
+        workspace active, the view runs on to it, otherwise back. It moves
+        like the spring of animate_with_spring with this duration and bounce,
+        whatever the pace of the kind workspace. The speed, in logical units
+        per second with the sign as in hold_view, is what the hand had; Bach
+        takes less of it where the view would run too far because of it, and
+        none against the way. Without a held view it does nothing. A bad
+        duration or bounce is invalid_animation.
+      </description>
+      <arg name="speed" type="int"/>
+      <arg name="duration" type="uint"/>
+      <arg name="bounce" type="uint"/>
+    </request>
+
+    <request name="hold_row">
+      <description summary="the windows kept on this screen follow the hand">
+        A render wish, for a swipe, that counts for this round only. A window
+        kept on this output (keep_on_output) that this round puts at another
+        position, at the size it had, is seen there at once, also when the
+        kind move is animated. One that is still on its way to its last
+        position goes as far as this round moves it, and ends that way.
+      </description>
+    </request>
+
+    <request name="let_go_of_row">
+      <description summary="the windows kept on this screen run on from the hand">
+        A render wish that counts for this round only, in place of hold_row. A
+        window kept on this output that this round puts at another position, at
+        the size it had, runs there like the spring of animate_with_spring with
+        this duration and bounce, whatever the pace of the kind move. The
+        speed, in logical units per second, is what the hand had. A positive
+        one takes the windows to the left. Bach takes less of it where they
+        would run too far because of it, and none against the way. It jumps as
+        told at animate_with_spring. A bad duration or bounce is
+        invalid_animation.
+      </description>
+      <arg name="speed" type="int"/>
+      <arg name="duration" type="uint"/>
+      <arg name="bounce" type="uint"/>
+    </request>
+
+    <request name="hold_overview">
+      <description summary="hold the overview of this screen partly open">
+        A render wish, for a swipe. An overview shows the workspaces of this
+        output that have a card (bach_wm_workspace_v1.set_card) side by side
+        and smaller, each with the wallpaper and with its windows as they are
+        and where set_position last put them, also the hidden ones. Closed,
+        the card of the active workspace fills the screen, which looks as it
+        always does. Open, every card is at its place. On the way between, all
+        of them grow or shrink together.
+
+        The picture stays this many thousandths of that way from where it was
+        seen when the hand took hold, never past either end, until the next
+        hold_overview or let_go_of_overview. A positive number opens.
+
+        As with every motion the windows stand at their places for everything
+        else. While the overview is held or open, no window hears the keyboard,
+        and none hears the pointer over this output; bars and launchers do, and
+        they are not drawn smaller. A window on no workspace is seen on the
+        card of the active one. One kept on an output (keep_on_output) is seen
+        only there and not cut at the edge of its card; when its workspace is
+        on another output, it goes with the card of the active one. Menus stay with their windows. A
+        window that closes leaves no picture, and a change to another
+        workspace shows none of set_workspace_style. Every window of any
+        screen is seen only on its own output meanwhile.
+
+        There is no overview while the active workspace has no card, and it is
+        gone at once when the window manager goes.
+      </description>
+      <arg name="by" type="int"/>
+    </request>
+
+    <request name="let_go_of_overview">
+      <description summary="let the overview of this screen open or close">
+        A render wish. Opens the overview for any other value than 0, until
+        it is held or closed, or closes it. It needs no hold_overview before
+        it. It moves like the spring of animate_with_spring with this duration
+        and bounce, or jumps as told there. The speed, in thousandths of the
+        way per second with the sign as in hold_overview, is what the hand
+        had; Bach takes less of it where the overview would run too far
+        because of it, and none against the way. A bad duration or bounce is
+        invalid_animation.
+      </description>
+      <arg name="open" type="uint"/>
+      <arg name="speed" type="int"/>
+      <arg name="duration" type="uint"/>
+      <arg name="bounce" type="uint"/>
+    </request>
+
+    <request name="let_go_of_cards">
+      <description summary="the cards of this screen run to their new places">
+        A render wish that counts for this round only. A card on this output
+        that this round puts at another place runs there like the spring of
+        animate_with_spring with this duration and bounce, or jumps as told
+        there. The speed, in logical units per second, is what the hand had; a
+        positive one takes the cards up. Bach takes less of it where they
+        would run too far because of it, and none against the way. Without
+        this wish a card is seen at its new place at once, and one that is
+        still on its way goes as far as this round moves it, and ends that
+        way. A bad duration or bounce is invalid_animation.
+      </description>
+      <arg name="speed" type="int"/>
+      <arg name="duration" type="uint"/>
+      <arg name="bounce" type="uint"/>
+    </request>
+  </interface>
+
+  <interface name="bach_wm_seat_v1" version="3">
+    <description summary="the seat">
+      The keyboard and the pointer.
+    </description>
+
+    <request name="destroy" type="destructor">
+      <description summary="destroy the object"/>
+    </request>
+
+    <request name="focus_window">
+      <description summary="give the window the keyboard">
+        A manage wish.
+      </description>
+      <arg name="window" type="object" interface="bach_wm_window_v1"/>
+    </request>
+
+    <request name="clear_focus">
+      <description summary="give no window the keyboard">
+        A manage wish.
+      </description>
+    </request>
+
+    <enum name="modifiers">
+      <description summary="keyboard modifiers">
+        A sum of these values names the modifiers held with a binding's key.
+        Caps Lock and Num Lock never take part in a binding and have no value
+        here. Any other bit is a protocol error, invalid_modifiers.
+      </description>
+      <entry name="none" value="0"/>
+      <entry name="shift" value="1"/>
+      <entry name="ctrl" value="4"/>
+      <entry name="alt" value="8"/>
+      <entry name="mod3" value="32"/>
+      <entry name="logo" value="64" summary="commonly called super"/>
+      <entry name="mod5" value="128"/>
+    </enum>
+
+    <request name="get_key_binding">
+      <description summary="bind a key">
+        Make a binding for a key with the given modifiers held. The keysym is
+        the key's first level, the symbol it gives with no modifier held: bind
+        Super+Shift+1 as the keysym 1 with logo and shift. A Latin capital
+        letter binds the same key as its small letter. The binding is
+        disabled until enabled in a manage round.
+
+        The modifiers are a sum of the values of the modifiers enum, passed
+        as a plain uint. More than 1024 bindings is a protocol error,
+        too_many_bindings.
+      </description>
+      <arg name="id" type="new_id" interface="bach_wm_key_binding_v1"/>
+      <arg name="keysym" type="uint" summary="an xkbcommon keysym"/>
+      <arg name="modifiers" type="uint" summary="a sum of the modifiers enum"/>
+    </request>
+
+    <request name="eat_next_key">
+      <description summary="keep the next key from the app">
+        The next key pressed that is not a modifier does not reach the app.
+        If a binding matches it, the binding hears it as usual; otherwise
+        Bach sends ate_unbound_key. A manage wish.
+      </description>
+    </request>
+
+    <request name="cancel_eat_next_key">
+      <description summary="take back eat_next_key">
+        Undoes eat_next_key if no key was eaten yet. A manage wish.
+      </description>
+    </request>
+
+    <event name="ate_unbound_key">
+      <description summary="a key no binding matched was eaten">
+        A key pressed after eat_next_key matched no binding and did not reach
+        the app. Like the events of a binding, it is followed by a manage
+        round, and Bach handles no further input until that round is
+        finished.
+      </description>
+    </event>
+
+    <request name="get_pointer_binding">
+      <description summary="bind a mouse button">
+        Make a binding for a mouse button, by its Linux input code such as
+        BTN_LEFT, with the given modifiers held. It shares the limit of 1024
+        with the key bindings, and is disabled until enabled in a manage
+        round. One without modifiers is not heard over a bar, a launcher or a
+        notification, which hear the button instead, nor while a menu is open,
+        which it closes.
+      </description>
+      <arg name="id" type="new_id" interface="bach_wm_pointer_binding_v1"/>
+      <arg name="button" type="uint" summary="a Linux input event code"/>
+      <arg name="modifiers" type="uint" summary="a sum of the modifiers enum"/>
+    </request>
+
+    <request name="op_start_pointer">
+      <description summary="start a drag">
+        A manage wish: once the manage round ends, no app hears the pointer,
+        a button an app held is let go for it, and Bach tells op_delta and
+        op_release. Ignored while the session is locked, and while a drag
+        runs that no op_end before it in the same round ends.
+      </description>
+    </request>
+
+    <request name="op_end">
+      <description summary="end the drag">
+        A manage wish: once the manage round ends, the apps hear the pointer
+        again, unless an op_start_pointer after it starts a new drag.
+        Ignored when no drag runs.
+      </description>
+    </request>
+
+    <event name="pointer_enter">
+      <description summary="the pointer is over a window">
+        Told in a manage round, or before a binding that is heard earlier:
+        the pointer is over this window or one of its
+        popups. A pointer_leave for the window before always comes first.
+        The change starts a manage round, but input does not wait for it.
+      </description>
+      <arg name="window" type="object" interface="bach_wm_window_v1"/>
+    </event>
+
+    <event name="pointer_leave">
+      <description summary="the pointer left the window it entered"/>
+    </event>
+
+    <event name="window_interaction">
+      <description summary="a window was clicked">
+        Told in a manage round, or before a binding that is heard earlier,
+        once for each window that a press reached
+        since the last one. Input does not wait for it.
+      </description>
+      <arg name="window" type="object" interface="bach_wm_window_v1"/>
+    </event>
+
+    <event name="op_delta">
+      <description summary="how far the pointer went during the drag">
+        How far the hand moved the pointer since the drag started, in
+        desktop units, told when it changed, in a manage round or before a
+        binding that is heard earlier. Where the pointer goes because a
+        screen comes, goes, moves or changes its size is only in op_position,
+        not in here. So op_position less op_delta stays the same whatever
+        the hand does, back to where it started too. What the pointer does
+        after the last button went up, or after a lock, does not count.
+      </description>
+      <arg name="dx" type="int"/>
+      <arg name="dy" type="int"/>
+    </event>
+
+    <event name="op_release">
+      <description summary="every button was let go during the drag">
+        Told once in a drag, in a manage round or before a binding that is
+        heard earlier, at once if no button was held when it started. The
+        drag goes on until op_end. Told too when a lock of the session ends
+        the drag, or when op_start_pointer is ignored because the session is
+        locked; the drag is then over.
+      </description>
+    </event>
+
+    <event name="pointer_moved">
+      <description summary="the pointer moved over the window it entered">
+        Told in a manage round, or before a binding that is heard earlier,
+        after a pointer_enter: the person
+        moved the pointer onto the window, or moved it there after the
+        window had come under a pointer that stood still, as it does when
+        the layout changes. It comes in the round of the pointer_enter or in
+        a later one. The change starts a manage round, but input does not
+        wait for it.
+
+        It comes again without another pointer_enter when the person moved
+        the pointer to something else and back before a round could say so.
+        While a button that an app heard is held, or something is carried
+        from one app to another, a move waits until it is let go.
+      </description>
+    </event>
+
+    <request name="get_swipe_binding">
+      <description summary="bind a touchpad swipe">
+        A swipe of 3 or 4 fingers, as the touchpad's driver recognises it;
+        two fingers are scrolling, not a swipe. At most one binding for each
+        number of fingers; another is invalid_swipe. Disabled until enabled.
+      </description>
+      <arg name="id" type="new_id" interface="bach_wm_swipe_binding_v1"/>
+      <arg name="fingers" type="uint"/>
+    </request>
+
+    <request name="watch_modifiers">
+      <description summary="hear when modifiers are let go">
+        A manage wish, for a switch between windows that ends when the
+        person lets go of Alt. Once the manage round ends, Bach waits until
+        none of the given modifiers is held and then sends modifiers_let_go,
+        once. If none is held already, or none was held at some moment since
+        this request, such as during a lock, it sends it at once. A later
+        request takes the place of an earlier one, and none, the value 0, ends
+        the watch without a word.
+
+        The modifiers are a sum of the values of the modifiers enum, passed
+        as a plain uint. Any other bit is invalid_modifiers.
+      </description>
+      <arg name="modifiers" type="uint" summary="a sum of the modifiers enum"/>
+    </request>
+
+    <event name="modifiers_let_go">
+      <description summary="the watched modifiers were let go">
+        None of the modifiers given to watch_modifiers is held any more on
+        any keyboard. The apps hear the modifiers as always. A lock of the
+        session and a console switch let go of them too. Like the events of a
+        binding, it is followed by a manage round, and Bach handles no
+        further input until that round is finished.
+      </description>
+    </event>
+
+    <event name="pointer_output">
+      <description summary="the pointer moved onto a free part of a screen">
+        Told in a manage round, or before a binding that is heard earlier:
+        the person moved the pointer onto a part of this screen where no
+        window is, such as the wallpaper, a gap between windows or a bar. It
+        comes again only after the pointer was on a window or on another
+        screen, and not when the pointer lies still and a window or a screen
+        goes away. The change starts a manage round, but input does not wait
+        for it.
+
+        While a button that an app heard is held, a menu is open, or
+        something is carried from one app to another, such a move waits until
+        that ends. A move during a drag of the window manager or while the
+        session is locked does not count, but the first one after it does
+        when the pointer is then on another screen or came off a window.
+      </description>
+      <arg name="output" type="object" interface="bach_wm_output_v1"/>
+    </event>
+
+    <event name="op_position">
+      <description summary="where the pointer is during the drag">
+        The pointer's place on the desktop, in desktop units, told once the
+        drag started and each time it changed, in a manage round or before a
+        binding that is heard earlier, before the op_delta told with it. The
+        last one told is where the last button went up, or where the pointer
+        was when a lock ended the drag. When the screen of that place gets
+        another place or size before op_release was told, the place goes
+        along with it as the pointer does.
+
+        In a manage round the news of a drag, op_position, op_delta and
+        op_release, comes after the news of the screens and before that of
+        the windows, so an app's request to fill the screen comes after the
+        drop that was made before it.
+      </description>
+      <arg name="x" type="int"/>
+      <arg name="y" type="int"/>
+    </event>
+
+    <request name="pointer_to_window">
+      <description summary="bring the pointer onto a window">
+        A render wish, for a window that a key gave the keyboard: once the
+        render round is shown, the pointer goes to the middle of the window,
+        or to the middle of the biggest part of it that nothing covers. It
+        stays where it is when it is on the window or one of its popups
+        already, and when nothing of the window can be reached.
+
+        Ignored while a button is held, a menu is open, an app holds the
+        pointer, something is carried or dragged, and while the session is
+        locked. The person did not move the pointer: pointer_enter follows,
+        pointer_moved only once they do. The last pointer_to_window or
+        pointer_to_output of a round counts.
+      </description>
+      <arg name="window" type="object" interface="bach_wm_window_v1"/>
+    </request>
+
+    <request name="pointer_to_output">
+      <description summary="bring the pointer onto a screen">
+        A render wish like pointer_to_window, for a screen with no window to
+        give the keyboard to: the pointer goes to the middle of the screen,
+        unless it is on that screen already. Ignored too when the screen is
+        not lit.
+      </description>
+      <arg name="output" type="object" interface="bach_wm_output_v1"/>
+    </request>
+  </interface>
+
+  <interface name="bach_wm_key_binding_v1" version="3">
+    <description summary="a key binding">
+      While enabled, the binding's key with exactly its modifiers held reaches
+      the window manager and not the app. It matches the key's symbol in the
+      active layout, or in the layout it is pinned to. An unpinned binding of
+      a Latin keysym also matches a key whose symbol in the active layout is
+      not Latin when the key gives that Latin symbol in another layout, so
+      Super+Q works while typing Russian. A match in the active or pinned
+      layout always beats a Latin match from another layout; those other
+      layouts are tried in their order. Among the bindings of one search the
+      one made first wins. Modifier keys never match. While the session is
+      locked only a binding that works then matches, see work_while_locked.
+
+      Every change below is a manage wish and takes effect when the manage
+      round ends, all of a round's changes together.
+
+      After pressed, released, repeated or the seat's ate_unbound_key Bach
+      starts a manage round, and handles no further input until that round
+      is finished: keys and pointer events wait, at most 256 of them, in
+      order. One more makes Bach let the window manager go as late.
+    </description>
+
+    <request name="destroy" type="destructor">
+      <description summary="destroy the binding">
+        If its key is held, its release reaches nobody.
+      </description>
+    </request>
+
+    <request name="enable">
+      <description summary="let the binding match">
+        A manage wish.
+      </description>
+    </request>
+
+    <request name="disable">
+      <description summary="stop the binding matching">
+        A key already held still sends released. A manage wish.
+      </description>
+    </request>
+
+    <request name="pin_layout">
+      <description summary="match only in one layout">
+        The binding matches the key's symbol in this layout of the keyboard,
+        counted from 0, whatever layout is active, and never on a keyboard
+        with no such layout. A manage wish.
+      </description>
+      <arg name="layout" type="uint" summary="xkb layout, counted from 0"/>
+    </request>
+
+    <request name="unpin_layout">
+      <description summary="match in the active layout again">
+        A manage wish.
+      </description>
+    </request>
+
+    <request name="repeat">
+      <description summary="repeat while held">
+        While the key is held, Bach sends repeated with the delay and rate of
+        the keyboard's repeat. Another key that is not a modifier stops it.
+        A manage wish.
+      </description>
+    </request>
+
+    <request name="no_repeat">
+      <description summary="do not repeat">
+        A manage wish.
+      </description>
+    </request>
+
+    <request name="work_while_locked">
+      <description summary="match also while the session is locked">
+        The binding also matches while the session is locked, and also on
+        dark screens, so that a person can change the volume there. The lock
+        program does not hear its key. All other input goes to the lock
+        program at once, whether or not a round is open.
+
+        Only the keys for volume, sound, media and brightness can do this:
+        the XKB keysyms XF86AudioLowerVolume, XF86AudioRaiseVolume,
+        XF86AudioMute, XF86AudioMicMute, XF86AudioPlay, XF86AudioPause,
+        XF86AudioStop, XF86AudioPrev, XF86AudioNext, XF86MonBrightnessUp,
+        XF86MonBrightnessDown, XF86KbdBrightnessUp and XF86KbdBrightnessDown.
+        For a binding of any other key the request has no effect. While the
+        session is locked the key counts as what it types at that moment, in
+        the active layout and with the modifiers that are held; the other
+        ways to match, above, do not count then. Bach's own keys that work
+        while locked come first. A repeat ends when the session is locked and
+        when it opens. Whoever stands before a locked screen can press such a
+        key, so it should do nothing that they may not do. A manage wish.
+      </description>
+    </request>
+
+    <request name="rest_while_locked">
+      <description summary="match only while the session is open">
+        What a new binding does. A manage wish.
+      </description>
+    </request>
+
+    <event name="pressed">
+      <description summary="the binding's key was pressed"/>
+    </event>
+
+    <event name="released">
+      <description summary="the binding's key was released">
+        Sent for the key whose press this binding heard, whatever the
+        modifiers or the binding became since.
+      </description>
+    </event>
+
+    <event name="repeated">
+      <description summary="the held key repeats"/>
+    </event>
+  </interface>
+
+  <interface name="bach_wm_pointer_binding_v1" version="3">
+    <description summary="a mouse button binding">
+      While enabled, the binding's button with exactly its modifiers held
+      reaches the window manager and not the app: the press is no click on a
+      window and closes no menu. When several bindings match, the one made
+      first wins. No binding matches while the session is locked. After
+      pressed or released Bach starts a manage round, and input waits for it
+      as after a key binding.
+    </description>
+
+    <request name="destroy" type="destructor">
+      <description summary="drop the binding">
+        A held button then is released to nobody.
+      </description>
+    </request>
+
+    <request name="enable">
+      <description summary="let the binding match">
+        A manage wish.
+      </description>
+    </request>
+
+    <request name="disable">
+      <description summary="stop the binding matching">
+        A manage wish.
+      </description>
+    </request>
+
+    <event name="pressed">
+      <description summary="the binding's button was pressed"/>
+    </event>
+
+    <event name="released">
+      <description summary="the binding's button was released">
+        Sent for the button whose press this binding heard, whatever the
+        modifiers or the binding became since.
+      </description>
+    </event>
+  </interface>
+
+  <interface name="bach_wm_swipe_binding_v1" version="3">
+    <description summary="a touchpad swipe binding">
+      While enabled, a swipe of the binding's fingers reaches the window
+      manager and no app: began, then the whole distance since the start,
+      then ended. Each is told at the start of a manage round, or right before
+      the event of a key or button binding, never otherwise during an open
+      round. Bach starts a manage round when there is news. Input does not
+      wait for it. One swipe runs at a time, and only the touchpad
+      that began it moves or ends it. A new swipe may begin while the end of
+      the last one waits to be told; the ended swipes come first, in order.
+      What the pointer did before a swipe began or ended is told before that,
+      and what it did after is told after.
+      While four ended swipes wait, a new swipe is ignored. No swipe starts
+      while the session is locked or a drag runs.
+    </description>
+
+    <request name="destroy" type="destructor">
+      <description summary="drop the binding">
+        A swipe it heard ends with nothing more told.
+      </description>
+    </request>
+
+    <request name="enable">
+      <description summary="let the binding match">
+        A manage wish.
+      </description>
+    </request>
+
+    <request name="disable">
+      <description summary="stop the binding matching">
+        A manage wish. A swipe already running goes on to its end.
+      </description>
+    </request>
+
+    <event name="began">
+      <description summary="a swipe of the binding's fingers started"/>
+    </event>
+
+    <event name="moved">
+      <description summary="how far the fingers went">
+        The whole distance since the swipe started, in the units the pointer
+        moves in, told when it changed.
+      </description>
+      <arg name="dx" type="fixed"/>
+      <arg name="dy" type="fixed"/>
+    </event>
+
+    <event name="ended">
+      <description summary="the swipe ended">
+        Cancelled is 0 when the swipe completed: the fingers left the
+        touchpad together. It is 1 when the touchpad's driver or Bach
+        cancelled it: a finger was lifted early or added, the session
+        locked, the console was switched, or the touchpad was unplugged.
+      </description>
+      <arg name="cancelled" type="uint"/>
+    </event>
+
+    <event name="passed">
+      <description summary="where the fingers were on the way">
+        The whole distance the fingers had gone this many milliseconds after
+        the swipe started. The steps since the last manage round are told in
+        order, before moved and ended, so that the way and the speed of the
+        fingers do not depend on how long the round had to wait. When more
+        than 64 wait, some from the middle are left out. A swipe that the
+        touchpad's driver ends, cancelled or not, is told a last step with
+        the time of its end; one that Bach cancels is not.
+      </description>
+      <arg name="msec" type="uint"/>
+      <arg name="dx" type="fixed"/>
+      <arg name="dy" type="fixed"/>
+    </event>
+  </interface>
+
+  <interface name="bach_wm_workspace_v1" version="3">
+    <description summary="a workspace, as bars see it">
+      The window manager decides what a workspace is and which windows it
+      holds; Bach only shows bars, such as waybar, each workspace's name,
+      number, screen and state through ext-workspace-v1. Every change is a
+      render wish and reaches the bars together with the windows once the
+      round is shown. When the window manager goes, its workspaces go.
+    </description>
+
+    <request name="destroy" type="destructor">
+      <description summary="remove the workspace">
+        May come at any time. Bars see the workspace go once the next render
+        round is shown.
+      </description>
+    </request>
+
+    <request name="set_name">
+      <description summary="the name bars show">
+        At most 64 bytes. Empty until set.
+      </description>
+      <arg name="name" type="string"/>
+    </request>
+
+    <request name="set_number">
+      <description summary="the place of the workspace among its screen's">
+        Bars order a screen's workspaces by it. 0 means none. Every
+        workspace of a lit screen is shown to bars with a number of its own:
+        of two with the same number the one made earlier keeps it, and each
+        one left without, in the order they were made, gets the lowest number
+        no other workspace of that screen holds.
+      </description>
+      <arg name="number" type="uint"/>
+    </request>
+
+    <request name="set_output">
+      <description summary="the screen the workspace belongs to">
+        Null, the start, means none: bars then list it with no screen. A
+        workspace whose screen is held or removed is listed with no screen
+        until it is lit again or moved.
+      </description>
+      <arg name="output" type="object" interface="bach_wm_output_v1"
+        allow-null="true"/>
+    </request>
+
+    <request name="set_state">
+      <description summary="active, urgent and hidden">
+        A sum of 1 (active: the workspace is shown), 2 (urgent: it wants
+        attention) and 4 (hidden: bars should not list it). Any other bit
+        is invalid_workspace.
+      </description>
+      <arg name="state" type="uint" summary="a sum of 1, 2 and 4"/>
+    </request>
+
+    <request name="set_abilities">
+      <description summary="what bars may ask of the workspace">
+        A sum of 1 (activate), 2 (deactivate), 4 (remove) and 8 (assign to
+        another screen); none at the start. Bars are told them with the
+        round, and an ask a workspace does not offer is ignored. Any other
+        bit is invalid_workspace.
+      </description>
+      <arg name="abilities" type="uint" summary="a sum of 1, 2, 4 and 8"/>
+    </request>
+
+    <request name="set_card">
+      <description summary="where the workspace is seen in an overview">
+        The place of the workspace in the overview of its output, in logical
+        units from the top left corner of that output, and how wide it is
+        there. Its height follows from the shape of the screen. It may lie
+        partly or wholly beside the screen. It stays until set again or
+        removed, and is seen only while the output shows its overview
+        (bach_wm_output_v1.hold_overview). A width of 0 is invalid_workspace.
+      </description>
+      <arg name="x" type="int"/>
+      <arg name="y" type="int"/>
+      <arg name="width" type="uint"/>
+    </request>
+
+    <request name="remove_card">
+      <description summary="leave the workspace out of overviews"/>
+    </request>
+
+    <request name="set_card_look">
+      <description summary="the corners and the frame of the card">
+        The card has corners with this radius, at most 64, and a frame of this
+        width, at most 32, around it, both in logical units of the screen,
+        however small the card is. The colour is 0xAARRGGBB, not
+        premultiplied. The frame lies over the windows, also over those of a
+        row that reaches past the card, and comes and goes as the overview
+        opens and closes. All are 0 at the start, for square corners and no
+        frame. More of either is invalid_workspace. Without the graphics card,
+        and on a screen without a wallpaper, the card stays square.
+      </description>
+      <arg name="corners" type="uint"/>
+      <arg name="frame" type="uint"/>
+      <arg name="color" type="uint"/>
+    </request>
+
+    <request name="set_label">
+      <description summary="what is seen beside the card">
+        The label is seen in the overview of the workspace's output, in its
+        own size: its top left corner lies x and y logical units from the top
+        left corner of the card, so that a negative y lies above the card. It
+        comes and goes as the overview opens and closes, and hears no input.
+        Null, the start, means none.
+      </description>
+      <arg name="label" type="object" interface="bach_wm_label_v1" allow-null="true"/>
+      <arg name="x" type="int"/>
+      <arg name="y" type="int"/>
+    </request>
+
+    <event name="activate_requested">
+      <description summary="a bar asks for the workspace to be shown">
+        Told at the start of the next manage round, in the order the bars
+        asked, with the other asks of bars. The window manager decides.
+      </description>
+    </event>
+
+    <event name="deactivate_requested">
+      <description summary="a bar asks for the workspace to be put away"/>
+    </event>
+
+    <event name="remove_requested">
+      <description summary="a bar asks for the workspace to be removed"/>
+    </event>
+
+    <event name="assign_requested">
+      <description summary="a bar asks for the workspace to move to a screen"/>
+      <arg name="output" type="object" interface="bach_wm_output_v1"/>
+    </event>
+  </interface>
+
+  <interface name="bach_wm_label_v1" version="3">
+    <description summary="a small picture of the window manager's own">
+      Made with bach_wm_v1.get_label, for a number, a name or an icon that is
+      seen in an overview, with a workspace or on a window. It goes with the
+      window manager.
+    </description>
+
+    <request name="destroy" type="destructor">
+      <description summary="take the label away">
+        May come at any time. The label is no longer seen anywhere. The
+        surface can be destroyed or given to a new label.
+      </description>
+    </request>
+  </interface>
+</protocol>

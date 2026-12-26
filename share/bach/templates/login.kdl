@@ -1,0 +1,174 @@
+// Bach's login screen: who may be seen on it, and how the screens and the
+// keyboard are set up there.
+//
+// Copy this file to /etc/bach/login.kdl and change what you like. It belongs to
+// the computer and not to a person, so only root can write there. It counts
+// only while Bach shows the login, and it is read each time that begins.
+// Nobody has logged in yet at that moment, so Bach cannot look into the
+// config.kdl of any person: what the login needs has to stand here.
+//
+// A line with two slashes in front is only text. A setting with /- in front is
+// switched off: take the /- away to switch it on. It shows what Bach does
+// anyway. Only where the text above it says "Example" does it show something
+// that Bach does not do by itself.
+//
+// A mistake in this file never keeps you from logging in. Bach leaves out the
+// part with the mistake: the whole block, or everything about the monitors.
+// The rest counts. Only when the file is not even written in the right form,
+// for example when a bracket or a quote is missing, can Bach not read it at
+// all. Then none of it counts, not even the keyboard layout, and nobody's name
+// is shown.
+
+
+// The version of these settings. It has to be the first line, and it is 1.
+
+version 1
+
+
+// ===========================================================================
+//  LOGIN
+// ===========================================================================
+
+/-login {
+    // yes: the name of whoever logged in last stands there already, and their
+    // session is chosen.
+    // no: everybody types their name, and Bach does not keep who was here
+    // last. It is also no after a mistake in this block.
+    show-last-name yes
+
+    // Another login screen in place of Bach's own, with its arguments, each in
+    // quotes of its own. When it keeps failing, Bach's own comes. Example:
+    /-program "another-login"
+
+    // How Bach works with that program. There is only this one way so far.
+    contract "login 1"
+}
+
+
+// ===========================================================================
+//  KEYBOARD, TOUCHPAD, MOUSE
+// ===========================================================================
+
+// All of this works as in config.kdl. The template for that file says more
+// about each line.
+
+/-keyboard {
+    // The layouts, at most 4, with commas between them. A password is typed
+    // in the first one at the start, so yours should come first.
+    layout "us"
+
+    // A variant for each layout, in the same order. Example:
+    /-variant "altgr-intl"
+
+    // Extras, such as the keys that go to the next layout. Example:
+    /-options "grp:alt_shift_toggle"
+
+    // The model of the keyboard. Hardly anybody needs it. Example:
+    /-model "pc105"
+
+    // How long a key is held before it repeats, in milliseconds, 100 to 5000,
+    // and how often it then repeats in a second, 0 to 100. 0 is never.
+    repeat-delay-ms 600
+    repeat-rate 25
+}
+
+/-touchpad {
+    // A tap is a click.
+    tap yes
+
+    // yes: a list follows your fingers, as on a phone.
+    natural-scroll no
+
+    // How it scrolls: two-finger, edge (along the right edge) or off.
+    scroll two-finger
+
+    // The touchpad rests while you type.
+    off-while-typing yes
+
+    // How fast it moves the pointer, from -100 to 100. Example:
+    /-speed 20
+}
+
+// For mice, trackballs and the little stick between a ThinkPad's keys. What
+// you leave out stays as it is usual for the device. Example:
+
+/-mouse {
+    // How fast it moves the pointer, from -100 to 100.
+    speed 20
+
+    // no: the pointer always goes as far as the hand.
+    acceleration yes
+
+    // Swaps the left and the right button.
+    left-handed no
+
+    // yes: the wheel scrolls the other way round.
+    natural-scroll no
+}
+
+
+// ===========================================================================
+//  MONITORS
+// ===========================================================================
+
+// Without any of this every monitor is lit in its best mode, at a scale that
+// suits its size. `bachctl status` says what each monitor is called, for
+// example DEL-U2720Q-7XYZ. The names below are made up.
+
+// A name of your own for up to 8 monitors. Example:
+
+/-name "big" "DEL-U2720Q-7XYZ" "GSM-LG-ULTRAGEAR-1234"
+
+// One block for each monitor you want to say something about. Each line in it
+// may be left out. Example:
+
+/-output "big" {
+    // Its size in pixels and, if you like, how often it draws in a second.
+    mode "3840x2160@60"
+
+    // How much bigger everything is drawn: 1, 1.25, 1.5, 1.75, 2, 2.25, 2.5,
+    // 2.75 or 3.
+    scale 1.5
+
+    // Where its top left corner stands on the desktop, counted in the size
+    // that is left after the scale.
+    position x=0 y=0
+
+    // For a monitor that stands on its side or its head: right, left or
+    // upside-down. Example:
+    /-turned right
+
+    // yes: the picture is flipped like in a mirror, for some projectors.
+    flipped no
+
+    // off: Bach leaves this monitor dark. It never switches off the last one.
+    screen on
+}
+
+// The login begins on the main screen: the mouse starts there, and the field
+// for the name and the password stands on the screen with the mouse. You can
+// name up to 8, by their own names or the ones you gave them above; the first
+// one that is there counts. Without this line it is the screen that has been
+// there longest. Example:
+
+/-main-screen "big" "BOE-0A1B"
+
+// A monitor that shows the same picture as another one. Example:
+
+/-output "EPS-PROJECTOR-0042" {
+    mirror "big"
+}
+
+// What a closed lid does to the laptop's own screen.
+//
+//   off              it goes dark
+//   lit-when-alone   it goes dark only while there is another monitor that can
+//                    show the login. For a laptop whose lid counts as closed
+//                    although it is open.
+
+/-lid-closed-panel off
+
+// The screens go dark after so many minutes in which nobody used the
+// computer, up to 1440. 0 is never.
+
+/-screens-off-after-minutes 10

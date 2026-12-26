@@ -1,0 +1,1527 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Tue, 22 Dec 2026 09:17:06 +0000
+Subject: [PATCH] Join a window with its surface in whichever order the two are
+ told
+
+---
+ src/server/clientside.rs |  14 +-
+ src/server/dispatch.rs   | 222 ++++++++++------
+ src/server/event.rs      |  27 +-
+ src/server/mod.rs        | 134 +++++++++-
+ src/server/tests.rs      | 528 ++++++++++++++++++++++++++++++++++++++-
+ testwl/src/lib.rs        | 114 ++++++++-
+ 6 files changed, 921 insertions(+), 118 deletions(-)
+
+diff --git a/src/server/clientside.rs b/src/server/clientside.rs
+index 664c909..d00e214 100644
+--- a/src/server/clientside.rs
++++ b/src/server/clientside.rs
+@@ -1,6 +1,6 @@
+ use super::decoration::DecorationMarker;
+ 
+-use super::{GlobalName, ObjectEvent};
++use super::{GlobalName, ObjectEvent, frame_time};
+ use hecs::{Entity, World};
+ use smithay_client_toolkit::{
+     activation::{ActivationHandler, RequestData, RequestDataExt},
+@@ -16,6 +16,7 @@ use smithay_client_toolkit::{
+         selection::PrimarySelectionSourceHandler,
+     },
+ };
++use std::collections::VecDeque;
+ use std::sync::{Mutex, OnceLock, mpsc};
+ use wayland_client::protocol::{
+     wl_buffer::WlBuffer, wl_callback::WlCallback, wl_compositor::WlCompositor,
+@@ -241,17 +242,20 @@ impl Dispatch<XdgWmBase, ()> for MyWorld {
+     }
+ }
+ 
+-impl Dispatch<WlCallback, server::wl_callback::WlCallback> for MyWorld {
++impl Dispatch<WlCallback, VecDeque<server::wl_callback::WlCallback>> for MyWorld {
+     fn event(
+         _: &mut Self,
+         _: &WlCallback,
+         event: <WlCallback as Proxy>::Event,
+-        s_callback: &server::wl_callback::WlCallback,
++        waiting: &VecDeque<server::wl_callback::WlCallback>,
+         _: &Connection,
+         _: &QueueHandle<Self>,
+     ) {
+-        if let Event::<WlCallback>::Done { callback_data } = event {
+-            s_callback.done(callback_data);
++        if let Event::<WlCallback>::Done { .. } = event {
++            let time = frame_time();
++            for callback in waiting {
++                callback.done(time);
++            }
+         }
+     }
+ }
+diff --git a/src/server/dispatch.rs b/src/server/dispatch.rs
+index 87b1cf8..7a361e3 100644
+--- a/src/server/dispatch.rs
++++ b/src/server/dispatch.rs
+@@ -1,8 +1,8 @@
+ use super::*;
+-use hecs::{CommandBuffer, DynamicBundle};
++use hecs::CommandBuffer;
+ use log::{debug, error, trace, warn};
+-use macros::simple_event_shunt;
+-use std::sync::{Arc, OnceLock};
++use std::ffi::CStr;
++use std::sync::{Arc, Mutex, OnceLock};
+ use wayland_client::globals::Global;
+ use wayland_protocols::{
+     wp::{
+@@ -80,20 +80,51 @@ impl<S: X11Selection> Dispatch<WlCallback, ()> for InnerServerState<S> {
+     }
+ }
+ 
++const NO_MEMORY: u32 = 2;
++
++fn lets_go(client: &wayland_server::Client, display: &DisplayHandle, why: &CStr) {
++    let backend = display.backend_handle();
++    let mut own = None;
++    let _ = backend.with_all_objects_for(client.id(), |object| {
++        if object.protocol_id() == 1 {
++            own = Some(object);
++        }
++    });
++    if let Some(own) = own {
++        backend.post_error(own, NO_MEMORY, why.into());
++    }
++}
++
++impl<S: X11Selection> InnerServerState<S> {
++    fn region(&self, region: Option<&WlRegion>) -> Option<Region> {
++        let areas = region?.data::<Areas>().unwrap();
++        Some(areas.region(&self.compositor, &self.qh))
++    }
++
++    fn release(&self, buffer: &Buffer) {
++        let entity = buffer.0.data::<Entity>().copied().unwrap();
++        if let Ok(buffer) = self.world.get::<&WlBuffer>(entity) {
++            buffer.release();
++        }
++    }
++}
++
+ impl<S: X11Selection> Dispatch<WlSurface, Entity> for InnerServerState<S> {
+     fn request(
+         state: &mut Self,
+-        _: &wayland_server::Client,
++        x11_server: &wayland_server::Client,
+         _: &WlSurface,
+         request: <WlSurface as Resource>::Request,
+         entity: &Entity,
+-        _: &DisplayHandle,
++        display: &DisplayHandle,
+         data_init: &mut wayland_server::DataInit<'_, Self>,
+     ) {
+         let data = state.world.entity(*entity).unwrap();
++        let mut pictures = data.get::<&mut Pictures>().unwrap();
+         let mut role = data.get::<&mut SurfaceRole>();
+         let xdg = role.as_ref().and_then(|role| role.xdg());
+-        let configured = xdg.is_none_or(|xdg| xdg.configured);
++        let waits_for_window = data.has::<SurfaceSerial>() && !data.has::<x::Window>();
++        let configured = !waits_for_window && xdg.is_none_or(|xdg| xdg.configured);
+         let client = data.get::<&client::wl_surface::WlSurface>().unwrap();
+ 
+         let mut cmd = CommandBuffer::new();
+@@ -105,40 +136,33 @@ impl<S: X11Selection> Dispatch<WlSurface, Entity> for InnerServerState<S> {
+                 }
+                 let buffer = buffer.as_ref().map(|b| {
+                     let entity: Entity = b.data().copied().unwrap();
+-                    state
+-                        .world
+-                        .get::<&client::wl_buffer::WlBuffer>(entity)
+-                        .unwrap()
++                    let buffer = state.world.get::<&Arc<Buffer>>(entity);
++                    buffer.as_deref().unwrap().clone()
+                 });
+-
+-                if configured {
+-                    client.attach(buffer.as_deref(), x, y);
+-                } else {
+-                    let buffer = buffer.as_deref().cloned();
+-                    cmd.insert(*entity, (SurfaceAttach { buffer, x, y },));
+-                }
++                pictures.asked.attach = Some(SurfaceAttach { buffer, x, y });
+             }
+             Request::<WlSurface>::DamageBuffer {
+                 x,
+                 y,
+                 width,
+                 height,
+-            } => {
+-                if configured {
+-                    client.damage_buffer(x, y, width, height);
+-                }
+-            }
++            } => pictures.asked.damaged([x, y, width, height]),
+             Request::<WlSurface>::Frame { callback } => {
+-                let cb = data_init.init(callback, ());
+-                if configured {
+-                    client.frame(&state.qh, cb);
+-                } else {
+-                    cmd.insert(*entity, (cb,));
++                if !pictures.waits(data_init.init(callback, ())) {
++                    lets_go(
++                        x11_server,
++                        display,
++                        c"too many frame requests in one commit",
++                    );
+                 }
+             }
+             Request::<WlSurface>::Commit => {
++                let asked = std::mem::take(&mut pictures.asked);
++                if let Some(unused) = pictures.committed.followed_by(asked) {
++                    state.release(&unused);
++                }
+                 if configured {
+-                    client.commit();
++                    std::mem::take(&mut pictures.committed).commit(&client, &state.qh);
+                 }
+             }
+             Request::<WlSurface>::Destroy => {
+@@ -160,6 +184,15 @@ impl<S: X11Selection> Dispatch<WlSurface, Entity> for InnerServerState<S> {
+                 let (viewport, fractional) = query.get().unwrap();
+                 viewport.destroy();
+ 
++                let Pictures { asked, committed } = std::mem::take(&mut *pictures);
++                for callback in asked.frames.into_iter().chain(committed.frames) {
++                    let display = display.backend_handle();
++                    let _ = display.destroy_object::<Self>(&callback.id());
++                }
++                if let Some(unused) = committed.attach.and_then(|attach| attach.buffer) {
++                    state.release(&unused);
++                }
++
+                 cmd.remove::<event::SurfaceBundle>(*entity);
+                 if let Some(f) = fractional {
+                     f.destroy();
+@@ -167,38 +200,76 @@ impl<S: X11Selection> Dispatch<WlSurface, Entity> for InnerServerState<S> {
+                 }
+             }
+             Request::<WlSurface>::SetBufferScale { scale } => {
+-                client.set_buffer_scale(scale);
++                pictures.asked.scale = Some(scale);
+             }
+             Request::<WlSurface>::SetInputRegion { region } => {
+-                let region = region.as_ref().map(|r| r.data().unwrap());
+-                client.set_input_region(region);
++                pictures.asked.region = Some(state.region(region.as_ref()));
+             }
+             other => warn!("unhandled surface request: {other:?}"),
+         }
+ 
+         drop(client);
+         drop(role);
++        drop(pictures);
+ 
+         cmd.run_on(&mut state.world);
+     }
+ }
+ 
+-impl<S: X11Selection> Dispatch<WlRegion, client::wl_region::WlRegion> for InnerServerState<S> {
++const MOST_AREAS: usize = 64;
++
++#[derive(Default)]
++struct Areas(Mutex<Vec<(bool, [i32; 4])>>);
++
++impl Areas {
++    fn push(&self, added: bool, area: [i32; 4]) {
++        let mut areas = self.0.lock().unwrap();
++        if areas.len() <= MOST_AREAS {
++            areas.push((added, area));
++        }
++    }
++
++    fn region(
++        &self,
++        compositor: &client::wl_compositor::WlCompositor,
++        qh: &QueueHandle<MyWorld>,
++    ) -> Region {
++        let region = compositor.create_region(qh, ());
++        for &(added, [x, y, width, height]) in &*self.0.lock().unwrap() {
++            if added {
++                region.add(x, y, width, height);
++            } else {
++                region.subtract(x, y, width, height);
++            }
++        }
++        Region(region)
++    }
++}
++
++impl<S: X11Selection> Dispatch<WlRegion, Areas> for InnerServerState<S> {
+     fn request(
+         _: &mut Self,
+         _: &wayland_server::Client,
+         _: &WlRegion,
+         request: <WlRegion as Resource>::Request,
+-        client: &client::wl_region::WlRegion,
++        areas: &Areas,
+         _: &DisplayHandle,
+         _: &mut wayland_server::DataInit<'_, Self>,
+     ) {
+-        macros::simple_event_shunt! {
+-            client, request: wl_region::Request => [
+-                Add { x, y, width, height },
+-                Subtract { x, y, width, height },
+-                Destroy
+-            ]
++        match request {
++            wl_region::Request::Add {
++                x,
++                y,
++                width,
++                height,
++            } => areas.push(true, [x, y, width, height]),
++            wl_region::Request::Subtract {
++                x,
++                y,
++                width,
++                height,
++            } => areas.push(false, [x, y, width, height]),
++            _ => {}
+         }
+     }
+ }
+@@ -235,6 +306,7 @@ impl<S: X11Selection>
+                         server,
+                         viewport,
+                         scale: SurfaceScaleFactor(state.current_scale),
++                        pictures: Pictures::default(),
+                     },
+                 );
+                 if let Some(f) = fractional {
+@@ -242,8 +314,7 @@ impl<S: X11Selection>
+                 }
+             }
+             Request::<WlCompositor>::CreateRegion { id } => {
+-                let c_region = client.create_region(&state.qh, ());
+-                data_init.init(id, c_region);
++                data_init.init(id, Areas::default());
+             }
+             other => {
+                 warn!("unhandled wlcompositor request: {other:?}");
+@@ -264,11 +335,6 @@ impl<S: X11Selection> Dispatch<WlBuffer, Entity> for InnerServerState<S> {
+     ) {
+         assert!(matches!(request, Request::<WlBuffer>::Destroy));
+ 
+-        state
+-            .world
+-            .get::<&client::wl_buffer::WlBuffer>(*entity)
+-            .unwrap()
+-            .destroy();
+         state.world.despawn(*entity).unwrap();
+     }
+ }
+@@ -303,7 +369,9 @@ impl<S: X11Selection> Dispatch<WlShmPool, client::wl_shm_pool::WlShmPool> for In
+                     entity,
+                 );
+                 let server = data_init.init(id, entity);
+-                state.world.spawn_at(entity, (client, server));
++                state
++                    .world
++                    .spawn_at(entity, (Arc::new(Buffer(client)), server));
+             }
+             Request::<WlShmPool>::Resize { size } => {
+                 c_pool.resize(size);
+@@ -634,7 +702,9 @@ impl<S: X11Selection>
+                     entity,
+                 );
+                 let server = data_init.init(buffer_id, entity);
+-                state.world.spawn_at(entity, (client, server));
++                state
++                    .world
++                    .spawn_at(entity, (Arc::new(Buffer(client)), server));
+             }
+             Add {
+                 fd,
+@@ -821,7 +891,9 @@ impl<S: X11Selection> Dispatch<WlDrmServer, Entity> for InnerServerState<S> {
+                 buf_create(&drm_client, new_entity, &state.qh)
+             };
+             let server = data_init.init(id, new_entity);
+-            state.world.spawn_at(new_entity, (client, server));
++            state
++                .world
++                .spawn_at(new_entity, (Arc::new(Buffer(client)), server));
+         }
+     }
+ }
+@@ -889,14 +961,22 @@ impl<S: X11Selection> Dispatch<ConfinedPointerServer, Entity> for InnerServerSta
+         _: &DisplayHandle,
+         _: &mut wayland_server::DataInit<'_, Self>,
+     ) {
+-        let client = state.world.get::<&ConfinedPointerClient>(*entity).unwrap();
+-        simple_event_shunt! {
+-            client, request: cp::Request => [
+-                SetRegion {
+-                    |region| region.as_ref().map(|r| r.data().unwrap())
+-                },
+-                Destroy
+-            ]
++        let client = state
++            .world
++            .get::<&ConfinedPointerClient>(*entity)
++            .as_deref()
++            .unwrap()
++            .clone();
++        match request {
++            cp::Request::SetRegion { region } => {
++                let region = state.region(region.as_ref());
++                client.set_region(region.as_ref().map(|region| &region.0));
++            }
++            cp::Request::Destroy => {
++                client.destroy();
++                state.world.despawn(*entity).unwrap();
++            }
++            _ => {}
+         }
+     }
+ }
+@@ -967,6 +1047,7 @@ impl<S: X11Selection>
+                 let ptr_key: Entity = pointer.data().copied().unwrap();
+ 
+                 let entity = state.world.reserve_entity();
++                let region = state.region(region.as_ref());
+                 let client = {
+                     let c_surface = state
+                         .world
+@@ -979,7 +1060,7 @@ impl<S: X11Selection>
+                     client.confine_pointer(
+                         &c_surface,
+                         &c_ptr,
+-                        region.as_ref().map(|r| r.data().unwrap()),
++                        region.as_ref().map(|region| &region.0),
+                         convert_wenum(lifetime),
+                         &state.qh,
+                         entity,
+@@ -999,6 +1080,7 @@ impl<S: X11Selection>
+                 let surf_key: Entity = surface.data().copied().unwrap();
+                 let ptr_key: Entity = pointer.data().copied().unwrap();
+                 let entity = state.world.reserve_entity();
++                let region = state.region(region.as_ref());
+ 
+                 let client = {
+                     let c_surface = state
+@@ -1012,7 +1094,7 @@ impl<S: X11Selection>
+                     client.lock_pointer(
+                         &c_surface,
+                         &c_ptr,
+-                        region.as_ref().map(|r| r.data().unwrap()),
++                        region.as_ref().map(|region| &region.0),
+                         convert_wenum(lifetime),
+                         &state.qh,
+                         entity,
+@@ -1552,7 +1634,6 @@ impl<S: X11Selection> Dispatch<XwaylandSurfaceV1, Entity> for InnerServerState<S
+                 serial_lo,
+                 serial_hi,
+             } => {
+-                let surface_id = state.world.get::<&WlSurface>(*entity).unwrap().id();
+                 let serial = SurfaceSerial([serial_lo, serial_hi]);
+                 let win_entity = state
+                     .world
+@@ -1563,26 +1644,7 @@ impl<S: X11Selection> Dispatch<XwaylandSurfaceV1, Entity> for InnerServerState<S
+                     .map(|i| i.0);
+ 
+                 if let Some(win_entity) = win_entity {
+-                    let bundle = state.world.take(win_entity).unwrap();
+-                    if !bundle.has::<x::Window>() {
+-                        warn!(
+-                            "Window with same serial ({serial:?}) as {surface_id} has been destroyed?"
+-                        );
+-                        return;
+-                    }
+-                    let mut builder = hecs::EntityBuilder::new();
+-                    builder.add_bundle(bundle);
+-                    state.world.insert(*entity, builder.build()).unwrap();
+-                    state.world.remove_one::<SurfaceSerial>(*entity).unwrap();
+-                    let data = state.world.entity(*entity).unwrap();
+-                    let win = data.get::<&x::Window>().as_deref().copied().unwrap();
+-                    state.windows.insert(win, *entity);
+-                    debug!("associate {surface_id} with {win:?} (serial {serial:?})");
+-                    if data.get::<&WindowData>().unwrap().mapped
+-                        && state.create_role_window(win, *entity)
+-                    {
+-                        state.activate_window(win);
+-                    }
++                    state.associate(*entity, win_entity);
+                 } else {
+                     state.world.insert(*entity, (serial,)).unwrap();
+                 }
+diff --git a/src/server/event.rs b/src/server/event.rs
+index 4e447c7..b27de33 100644
+--- a/src/server/event.rs
++++ b/src/server/event.rs
+@@ -57,6 +57,7 @@ pub(super) struct SurfaceBundle {
+     pub server: WlSurface,
+     pub viewport: WpViewport,
+     pub scale: SurfaceScaleFactor,
++    pub pictures: Pictures,
+ }
+ 
+ #[derive(Debug)]
+@@ -358,27 +359,11 @@ impl SurfaceEvents {
+             update_surface_viewport(&state.world, state.world.query_one(target).unwrap());
+         }
+ 
+-        let (surface, attach, callback) = state
++        let (surface, pictures) = state
+             .world
+-            .query_one_mut::<(
+-                &client::wl_surface::WlSurface,
+-                Option<&SurfaceAttach>,
+-                Option<&WlCallback>,
+-            )>(target)
++            .query_one_mut::<(&client::wl_surface::WlSurface, &mut Pictures)>(target)
+             .unwrap();
+-
+-        let mut cmd = CommandBuffer::new();
+-
+-        if let Some(SurfaceAttach { buffer, x, y }) = attach {
+-            surface.attach(buffer.as_ref(), *x, *y);
+-            cmd.remove_one::<SurfaceAttach>(target);
+-        }
+-        if let Some(cb) = callback {
+-            surface.frame(&state.qh, cb.clone());
+-            cmd.remove_one::<client::wl_callback::WlCallback>(target);
+-        }
+-        surface.commit();
+-        cmd.run_on(&mut state.world);
++        std::mem::take(&mut pictures.committed).commit(surface, &state.qh);
+     }
+ 
+     fn toplevel_event<C: XConnection>(
+@@ -554,7 +539,9 @@ pub(super) fn update_size_hints(data: &ToplevelData, hints: &WmNormalHints, scal
+ impl Event for client::wl_buffer::Event {
+     fn handle<C: XConnection>(self, target: Entity, state: &mut ServerState<C>) {
+         // The only event from a buffer would be the release.
+-        state.world.get::<&WlBuffer>(target).unwrap().release();
++        if let Ok(buffer) = state.world.get::<&WlBuffer>(target) {
++            buffer.release();
++        }
+     }
+ }
+ 
+diff --git a/src/server/mod.rs b/src/server/mod.rs
+index a0dfc27..a17af59 100644
+--- a/src/server/mod.rs
++++ b/src/server/mod.rs
+@@ -14,14 +14,16 @@ use crate::xstate::{
+ use crate::{X11Selection, XConnection, timespec_from_millis};
+ use clientside::MyWorld;
+ use decoration::{DecorationsData, DecorationsDataSatellite};
+-use hecs::Entity;
++use hecs::{DynamicBundle, Entity};
+ use log::{debug, warn};
+ use rustix::event::{PollFd, PollFlags, poll};
+ use smithay_client_toolkit::activation::ActivationState;
+-use std::collections::{HashMap, HashSet};
++use std::collections::{HashMap, HashSet, VecDeque};
+ use std::ops::{Deref, DerefMut};
+ use std::os::fd::{AsFd, BorrowedFd};
+ use std::os::unix::net::UnixStream;
++use std::sync::{Arc, LazyLock};
++use std::time::Instant;
+ use wayland_client::protocol::wl_subcompositor::WlSubcompositor;
+ use wayland_client::{
+     Connection, EventQueue, Proxy, QueueHandle,
+@@ -179,12 +181,106 @@ impl WindowData {
+     }
+ }
+ 
++#[derive(PartialEq, Eq)]
++struct Buffer(client::wl_buffer::WlBuffer);
++
++impl Drop for Buffer {
++    fn drop(&mut self) {
++        self.0.destroy();
++    }
++}
++
++struct Region(client::wl_region::WlRegion);
++
++impl Drop for Region {
++    fn drop(&mut self) {
++        self.0.destroy();
++    }
++}
++
+ struct SurfaceAttach {
+-    buffer: Option<client::wl_buffer::WlBuffer>,
++    buffer: Option<Arc<Buffer>>,
+     x: i32,
+     y: i32,
+ }
+ 
++const MOST_DAMAGE: usize = 256;
++const MOST_FRAMES: usize = 64;
++
++fn frame_time() -> u32 {
++    static START: LazyLock<Instant> = LazyLock::new(Instant::now);
++    START.elapsed().as_millis() as u32
++}
++
++#[derive(Default)]
++struct Picture {
++    attach: Option<SurfaceAttach>,
++    damage: Vec<[i32; 4]>,
++    frames: VecDeque<WlCallback>,
++    region: Option<Option<Region>>,
++    scale: Option<i32>,
++}
++
++impl Picture {
++    fn damaged(&mut self, area: [i32; 4]) {
++        if self.damage.len() < MOST_DAMAGE {
++            self.damage.push(area);
++        } else {
++            self.damage = vec![[0, 0, i32::MAX, i32::MAX]];
++        }
++    }
++
++    fn followed_by(&mut self, next: Picture) -> Option<Arc<Buffer>> {
++        next.damage.into_iter().for_each(|area| self.damaged(area));
++        self.frames.extend(next.frames);
++        self.region = next.region.or(self.region.take());
++        self.scale = next.scale.or(self.scale);
++        let next = next.attach?;
++        let new = next.buffer.clone();
++        let old = self.attach.replace(next)?.buffer;
++        old.filter(|old| new.as_ref() != Some(old))
++    }
++
++    fn commit(self, surface: &client::wl_surface::WlSurface, qh: &QueueHandle<MyWorld>) {
++        if let Some(SurfaceAttach { buffer, x, y }) = &self.attach {
++            surface.attach(buffer.as_ref().map(|buffer| &buffer.0), *x, *y);
++        }
++        for [x, y, width, height] in self.damage {
++            surface.damage_buffer(x, y, width, height);
++        }
++        if let Some(region) = &self.region {
++            surface.set_input_region(region.as_ref().map(|region| &region.0));
++        }
++        if let Some(scale) = self.scale {
++            surface.set_buffer_scale(scale);
++        }
++        if !self.frames.is_empty() {
++            surface.frame(qh, self.frames);
++        }
++        surface.commit();
++    }
++}
++
++#[derive(Default)]
++struct Pictures {
++    asked: Picture,
++    committed: Picture,
++}
++
++impl Pictures {
++    fn waits(&mut self, frame: WlCallback) -> bool {
++        self.asked.frames.push_back(frame);
++        if self.committed.frames.len() + self.asked.frames.len() <= MOST_FRAMES {
++            return true;
++        }
++        let oldest = self.committed.frames.pop_front();
++        oldest.is_some_and(|oldest| {
++            oldest.done(frame_time());
++            true
++        })
++    }
++}
++
+ #[derive(PartialEq, Eq, Debug)]
+ struct SurfaceSerial([u32; 2]);
+ 
+@@ -1109,7 +1205,37 @@ impl<S: X11Selection + 'static> InnerServerState<S> {
+             return;
+         };
+ 
+-        self.world.insert(id, (SurfaceSerial(serial),)).unwrap();
++        let serial = SurfaceSerial(serial);
++        let waiting = self
++            .world
++            .query_mut::<(&SurfaceSerial, &WlSurface)>()
++            .into_iter()
++            .find(|(surface, (waits, _))| *surface != id && **waits == serial)
++            .map(|(surface, _)| surface);
++        self.world.insert(id, (serial,)).unwrap();
++        if let Some(surface) = waiting {
++            self.associate(surface, id);
++        }
++    }
++
++    fn associate(&mut self, surface: Entity, window: Entity) {
++        let surface_id = self.world.get::<&WlSurface>(surface).unwrap().id();
++        let bundle = self.world.take(window).unwrap();
++        if !bundle.has::<x::Window>() {
++            warn!("Window with the same serial as {surface_id} has been destroyed?");
++            return;
++        }
++        let mut builder = hecs::EntityBuilder::new();
++        builder.add_bundle(bundle);
++        self.world.insert(surface, builder.build()).unwrap();
++        let serial = self.world.remove_one::<SurfaceSerial>(surface).unwrap();
++        let data = self.world.entity(surface).unwrap();
++        let win = data.get::<&x::Window>().as_deref().copied().unwrap();
++        self.windows.insert(win, surface);
++        debug!("associate {surface_id} with {win:?} (serial {serial:?})");
++        if data.get::<&WindowData>().unwrap().mapped && self.create_role_window(win, surface) {
++            self.activate_window(win);
++        }
+     }
+ 
+     pub fn can_change_position(&self, window: x::Window) -> bool {
+diff --git a/src/server/tests.rs b/src/server/tests.rs
+index cf19a55..690a6b8 100644
+--- a/src/server/tests.rs
++++ b/src/server/tests.rs
+@@ -1,4 +1,6 @@
+-use super::{InnerServerState, NoConnection, ServerState, WindowDims, selection::Clipboard};
++use super::{
++    InnerServerState, NoConnection, Pictures, ServerState, WindowDims, selection::Clipboard,
++};
+ use crate::server::selection::{Limits, Primary, SelectionType, Transfer};
+ use crate::xstate::{SetState, WinSize, WmName};
+ use crate::{XConnection, timespec_from_millis, watched, worth_waiting_for};
+@@ -10,17 +12,20 @@ use std::os::unix::net::UnixStream;
+ use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+ use std::sync::{Arc, Mutex};
+ use std::time::{Duration, Instant};
++use testwl::Part::{With, Without};
+ use testwl::{SendDataForMimeFn, SurfaceRole};
+ use wayland_client::{
+     Connection, Proxy, WEnum,
+     backend::{Backend, ObjectData, ObjectId, WaylandError, protocol::Message},
+     protocol::{
+         wl_buffer::WlBuffer,
++        wl_callback::WlCallback,
+         wl_compositor::WlCompositor,
+         wl_display::WlDisplay,
+         wl_keyboard::WlKeyboard,
+         wl_output::{self, WlOutput},
+         wl_pointer::WlPointer,
++        wl_region::WlRegion,
+         wl_registry::WlRegistry,
+         wl_seat::{self, WlSeat},
+         wl_shm::{Format, WlShm},
+@@ -35,6 +40,7 @@ use wayland_protocols::{
+     wp::{
+         linux_dmabuf::zv1::client::zwp_linux_dmabuf_v1::ZwpLinuxDmabufV1,
+         pointer_constraints::zv1::client::{
++            zwp_confined_pointer_v1::ZwpConfinedPointerV1,
+             zwp_locked_pointer_v1::ZwpLockedPointerV1,
+             zwp_pointer_constraints_v1::{self, ZwpPointerConstraintsV1},
+         },
+@@ -671,6 +677,7 @@ impl TestFixture<FakeXConnection> {
+                 y: 0,
+             })
+             .unwrap();
++        surface.send_request(Req::<WlSurface>::Commit).unwrap();
+     }
+ 
+     fn associate_window(&mut self, comp: &Compositor, window: Window, surface: &WlSurface) {
+@@ -1218,6 +1225,474 @@ fn last_activated_toplevel_is_focused() {
+     );
+ }
+ 
++impl Compositor {
++    fn picture(&self, width: i32) -> TestObject<WlBuffer> {
++        let fd = std::fs::File::open("/dev/null").unwrap();
++        let pool = TestObject::<WlShmPool>::from_request(
++            &self.shm.obj,
++            Req::<WlShm>::CreatePool {
++                fd: fd.as_fd(),
++                size: 1024,
++            },
++        );
++        TestObject::<WlBuffer>::from_request(
++            &pool.obj,
++            Req::<WlShmPool>::CreateBuffer {
++                offset: 0,
++                width,
++                height: 10,
++                stride: 1,
++                format: WEnum::Value(Format::Xrgb8888A8),
++            },
++        )
++    }
++
++    fn named_surface(&self, serial: u32) -> TestObject<WlSurface> {
++        let (_, surface) = self.create_surface();
++        let shell_surface = TestObject::<XwaylandSurfaceV1>::from_request(
++            &self.shell.obj,
++            Req::<XwaylandShellV1>::GetXwaylandSurface {
++                surface: surface.obj.clone(),
++            },
++        );
++        shell_surface
++            .send_request(Req::<XwaylandSurfaceV1>::SetSerial {
++                serial_lo: serial,
++                serial_hi: 0,
++            })
++            .unwrap();
++        surface
++    }
++}
++
++fn paints(surface: &WlSurface, buffer: &TestObject<WlBuffer>) -> TestObject<WlCallback> {
++    surface.attach(Some(&buffer.obj), 0, 0);
++    TestObject::<WlCallback>::from_request(surface, Req::<WlSurface>::Frame {})
++}
++
++fn shown_width(f: &TestFixture<FakeXConnection>, id: testwl::SurfaceId) -> Option<i32> {
++    let surface_data = f.testwl.get_surface_data(id).unwrap();
++    let buffer = surface_data.buffer.as_ref()?;
++    Some(f.testwl.get_buffer_dimensions(buffer).x)
++}
++
++fn events<T: Proxy>(object: &TestObject<T>) -> usize {
++    object.data.events.lock().unwrap().len()
++}
++
++#[test]
++fn a_window_whose_surface_names_its_serial_first_shows_its_first_picture() {
++    for committed_first in [true, false] {
++        let (mut f, comp) = TestFixture::new_with_compositor();
++        let window = Window::new(1);
++        let surface = comp.named_surface(7);
++        let callback = paints(&surface, &comp.picture(20));
++        if committed_first {
++            surface.commit();
++        }
++        f.new_window(window, false, WindowData::default());
++        f.satellite.map_window(window);
++        f.run();
++        let id = f.check_new_surface();
++        assert!(f.testwl.get_surface_data(id).unwrap().role.is_none());
++        assert_eq!(shown_width(&f, id), None);
++
++        f.satellite.set_window_serial(window, [7, 0]);
++        f.run();
++        assert!(matches!(
++            f.testwl.get_surface_data(id).unwrap().role,
++            Some(testwl::SurfaceRole::Toplevel(_))
++        ));
++        assert_eq!(shown_width(&f, id), None);
++
++        f.testwl.configure_toplevel(id, 100, 100, vec![]);
++        f.run();
++        if !committed_first {
++            f.run();
++            f.run();
++            assert_eq!(shown_width(&f, id), None);
++            assert_eq!(events(&callback), 0);
++            surface.commit();
++            f.run();
++        }
++        assert_eq!(shown_width(&f, id), Some(20));
++        f.run();
++        f.run();
++        assert_eq!(events(&callback), 1);
++    }
++}
++
++#[test]
++fn a_picture_that_is_not_committed_does_not_replace_the_one_that_is() {
++    let (mut f, comp) = TestFixture::new_with_compositor();
++    let window = Window::new(1);
++    let surface = comp.named_surface(7);
++    let (first, second) = (comp.picture(20), comp.picture(30));
++    let first_callback = paints(&surface, &first);
++    surface.commit();
++    let second_callback = paints(&surface, &second);
++    f.new_window(window, false, WindowData::default());
++    f.satellite.map_window(window);
++    f.satellite.set_window_serial(window, [7, 0]);
++    f.run();
++    let id = f.check_new_surface();
++    for width in [100, 110] {
++        f.testwl.configure_toplevel(id, width, 100, vec![]);
++        f.run();
++        f.run();
++        f.run();
++        assert_eq!(shown_width(&f, id), Some(20));
++        assert_eq!((events(&first_callback), events(&second_callback)), (1, 0));
++    }
++
++    surface.commit();
++    f.run();
++    assert_eq!(shown_width(&f, id), Some(30));
++    f.run();
++    f.run();
++    assert_eq!((events(&first_callback), events(&second_callback)), (1, 1));
++    assert_eq!((events(&first), events(&second)), (0, 0));
++}
++
++#[test]
++fn a_picture_that_was_never_shown_is_given_back_once() {
++    let (mut f, comp) = TestFixture::new_with_compositor();
++    let window = Window::new(1);
++    f.new_window(window, false, WindowData::default());
++    let surface = comp.named_surface(7);
++    let (first, second, third) = (comp.picture(20), comp.picture(30), comp.picture(40));
++    let given_back = |f: &mut TestFixture<FakeXConnection>| {
++        f.run();
++        f.run();
++        [events(&first), events(&second), events(&third)]
++    };
++    paints(&surface, &first);
++    surface.commit();
++    paints(&surface, &first);
++    surface.commit();
++    assert_eq!(given_back(&mut f), [0, 0, 0]);
++    paints(&surface, &second);
++    assert_eq!(given_back(&mut f), [0, 0, 0]);
++    surface.commit();
++    assert_eq!(given_back(&mut f), [1, 0, 0]);
++    paints(&surface, &third);
++    surface.destroy();
++    assert_eq!(given_back(&mut f), [1, 1, 0]);
++
++    let surface = comp.named_surface(8);
++    paints(&surface, &first);
++    surface.commit();
++    first.destroy();
++    paints(&surface, &third);
++    surface.commit();
++    assert_eq!(given_back(&mut f), [1, 1, 0]);
++    f.satellite.map_window(window);
++    f.satellite.set_window_serial(window, [8, 0]);
++    f.run();
++    let id = f.check_new_surface();
++    f.testwl.configure_toplevel(id, 100, 100, vec![]);
++    assert_eq!(given_back(&mut f), [1, 1, 0]);
++    assert_eq!(shown_width(&f, id), Some(40));
++}
++
++#[test]
++fn a_window_that_commits_often_before_it_is_placed_asks_once_and_hears_every_answer() {
++    let (mut f, comp) = TestFixture::new_with_compositor();
++    let window = Window::new(1);
++    f.new_window(window, false, WindowData::default());
++    let surface = comp.named_surface(7);
++    let picture = comp.picture(20);
++    let asks = |commits: bool, times: usize| -> Vec<_> {
++        let ask = |_| {
++            let callback = paints(&surface, &picture);
++            if commits {
++                surface.commit();
++            }
++            callback
++        };
++        (0..times).map(ask).collect()
++    };
++    let answers = |callbacks: &[TestObject<WlCallback>]| -> Vec<usize> {
++        callbacks.iter().map(events).collect()
++    };
++    let first = asks(true, 100);
++    for _ in 0..5 {
++        f.run();
++    }
++    assert_eq!(answers(&first), [vec![1; 36], vec![0; 64]].concat());
++
++    let second = asks(false, 40);
++    f.run();
++    f.run();
++    assert_eq!(answers(&first), [vec![1; 76], vec![0; 24]].concat());
++    assert_eq!(answers(&second), vec![0; 40]);
++    surface.commit();
++    let third = asks(false, 64);
++    for _ in 0..3 {
++        f.run();
++    }
++    assert_eq!(answers(&first), vec![1; 100]);
++    assert_eq!(answers(&second), vec![1; 40]);
++    assert_eq!(answers(&third), vec![0; 64]);
++
++    surface.commit();
++    f.satellite.map_window(window);
++    f.satellite.set_window_serial(window, [7, 0]);
++    f.run();
++    let id = f.check_new_surface();
++    f.testwl.configure_toplevel(id, 100, 100, vec![]);
++    f.run();
++    let surface_data = f.testwl.get_surface_data(id).unwrap();
++    assert_eq!(surface_data.frames_in_commit, 1);
++    assert_eq!(shown_width(&f, id), Some(20));
++    f.run();
++    f.run();
++    assert_eq!(answers(&third), vec![1; 64]);
++
++    let fourth = asks(false, 64);
++    f.run();
++    f.run();
++    assert_eq!(answers(&fourth), vec![0; 64]);
++    surface.commit();
++    f.run();
++    let surface_data = f.testwl.get_surface_data(id).unwrap();
++    assert_eq!(surface_data.frames_in_commit, 1);
++    f.run();
++    f.run();
++    assert_eq!(answers(&fourth), vec![1; 64]);
++}
++
++#[test]
++fn a_frame_answered_early_has_a_time_of_the_same_clock_as_every_other() {
++    let (mut f, comp) = TestFixture::new_with_compositor();
++    let window = Window::new(1);
++    f.new_window(window, false, WindowData::default());
++    let surface = comp.named_surface(7);
++    let picture = comp.picture(20);
++    let begin = std::time::Instant::now();
++    let pause = std::time::Duration::from_millis(20);
++    let mut callbacks = Vec::new();
++    for ask in 0..66 {
++        callbacks.push(paints(&surface, &picture));
++        surface.commit();
++        if ask >= 63 {
++            f.run();
++            f.run();
++            std::thread::sleep(pause);
++        }
++    }
++    f.satellite.map_window(window);
++    f.satellite.set_window_serial(window, [7, 0]);
++    f.run();
++    let id = f.check_new_surface();
++    f.testwl.configure_toplevel(id, 100, 100, vec![]);
++    for _ in 0..3 {
++        f.run();
++    }
++    let times: Vec<_> = callbacks[..3]
++        .iter()
++        .map(|callback| match callback.data.events.lock().unwrap()[..] {
++            [wayland_client::protocol::wl_callback::Event::Done { callback_data }] => callback_data,
++            _ => panic!("no answer"),
++        })
++        .collect();
++    assert!(times[1] >= times[0] + 20, "{times:?}");
++    assert!(times[2] >= times[1] + 20, "{times:?}");
++    let longest = begin.elapsed().as_millis() as u32 + 1;
++    assert!(times[2] - times[0] <= longest, "{times:?}");
++}
++
++#[test]
++fn more_than_64_frame_requests_in_one_commit_end_the_connection() {
++    let (mut f, comp) = TestFixture::new_with_compositor();
++    let surface = comp.named_surface(7);
++    let picture = comp.picture(20);
++    let callbacks: Vec<_> = (0..64).map(|_| paints(&surface, &picture)).collect();
++    f.run();
++    f.run();
++    assert!(f.xwls_connection.protocol_error().is_none());
++    paints(&surface, &picture);
++    f.xwls_connection.flush().unwrap();
++    f.xwls_display.dispatch_clients(&mut *f.satellite).unwrap();
++    f.xwls_display.flush_clients().unwrap();
++    let _ = f.xwls_connection.prepare_read().unwrap().read();
++    let error = f.xwls_connection.protocol_error().unwrap();
++    assert_eq!((error.object_id, error.code), (1, 2));
++    assert!(callbacks.iter().all(|callback| events(callback) == 0));
++}
++
++#[test]
++fn a_picture_whose_buffer_goes_before_the_window_is_placed_is_shown() {
++    let (mut f, comp) = TestFixture::new_with_compositor();
++    let window = Window::new(1);
++    f.new_window(window, false, WindowData::default());
++    let surface = comp.named_surface(7);
++    let picture = comp.picture(20);
++    paints(&surface, &picture);
++    surface.commit();
++    picture.destroy();
++    f.satellite.map_window(window);
++    f.satellite.set_window_serial(window, [7, 0]);
++    f.run();
++    let id = f.check_new_surface();
++    assert_eq!(shown_width(&f, id), None);
++
++    f.testwl.configure_toplevel(id, 100, 100, vec![]);
++    f.run();
++    let surface_data = f.testwl.get_surface_data(id).unwrap();
++    let shown = surface_data.buffer.as_ref().unwrap();
++    assert!(!shown.is_alive());
++    f.run();
++    assert_eq!(events(&picture), 0);
++}
++
++#[test]
++fn an_input_region_and_a_scale_wait_for_the_commit_they_belong_to() {
++    let (mut f, comp) = TestFixture::new_with_compositor();
++    let window = Window::new(1);
++    f.new_window(window, false, WindowData::default());
++    let surface = comp.named_surface(7);
++    let listens = |width: i32| {
++        let region = TestObject::<WlRegion>::from_request(
++            &comp.compositor.obj,
++            Req::<WlCompositor>::CreateRegion {},
++        );
++        region.add(0, 0, width, 10);
++        region.subtract(1, 2, 3, 4);
++        surface.set_input_region(Some(&region.obj));
++        region.add(0, 0, 999, 999);
++        region.subtract(0, 0, 999, 999);
++        region.destroy();
++    };
++    let parts = |width: i32| Some(vec![With([0, 0, width, 10]), Without([1, 2, 3, 4])]);
++    let heard = |f: &TestFixture<FakeXConnection>, id| {
++        let surface_data = f.testwl.get_surface_data(id).unwrap();
++        (surface_data.input_region.clone(), surface_data.buffer_scale)
++    };
++    paints(&surface, &comp.picture(10));
++    listens(10);
++    surface.set_buffer_scale(1);
++    surface.commit();
++    paints(&surface, &comp.picture(20));
++    listens(20);
++    surface.set_buffer_scale(2);
++    surface.commit();
++    surface.commit();
++    paints(&surface, &comp.picture(30));
++    listens(30);
++    surface.set_buffer_scale(3);
++    f.satellite.map_window(window);
++    f.satellite.set_window_serial(window, [7, 0]);
++    f.run();
++    let id = f.check_new_surface();
++    for width in [100, 110] {
++        f.testwl.configure_toplevel(id, width, 100, vec![]);
++        f.run();
++        assert_eq!(shown_width(&f, id), Some(20));
++        assert_eq!(heard(&f, id), (parts(20), 2));
++    }
++
++    surface.commit();
++    f.run();
++    assert_eq!(shown_width(&f, id), Some(30));
++    assert_eq!(heard(&f, id), (parts(30), 3));
++
++    surface.set_input_region(None);
++    f.run();
++    assert_eq!(heard(&f, id), (parts(30), 3));
++    surface.commit();
++    f.run();
++    assert_eq!(heard(&f, id), (None, 3));
++
++    let region = TestObject::<WlRegion>::from_request(
++        &comp.compositor.obj,
++        Req::<WlCompositor>::CreateRegion {},
++    );
++    for at in 0..100 {
++        region.add(at, 0, 1, 1);
++    }
++    surface.set_input_region(Some(&region.obj));
++    surface.commit();
++    f.run();
++    assert_eq!(heard(&f, id).0.map(|areas| areas.len()), Some(65));
++}
++
++#[test]
++fn a_picture_that_waited_is_not_shown_after_a_newer_one() {
++    let (mut f, comp) = TestFixture::new_with_compositor();
++    let window = Window::new(1);
++    f.new_window(window, false, WindowData::default());
++    let surface = comp.named_surface(7);
++    let (old, new) = (comp.picture(20), comp.picture(30));
++    f.satellite.map_window(window);
++    f.satellite.set_window_serial(window, [7, 0]);
++    f.run();
++    paints(&surface, &old);
++    surface.commit();
++    f.run();
++    let id = f.check_new_surface();
++    assert_eq!(shown_width(&f, id), None);
++
++    f.satellite.unmap_window(window);
++    paints(&surface, &new);
++    surface.commit();
++    f.run();
++    assert_eq!(shown_width(&f, id), Some(30));
++    assert_eq!((events(&old), events(&new)), (1, 0));
++
++    f.satellite.map_window(window);
++    f.run();
++    f.testwl.configure_toplevel(id, 100, 100, vec![]);
++    f.run();
++    assert_ne!(shown_width(&f, id), Some(20));
++}
++
++#[test]
++fn a_picture_that_waited_for_a_gone_surface_does_not_reach_the_next_one() {
++    let (mut f, comp) = TestFixture::new_with_compositor();
++    let window = Window::new(1);
++    f.new_window(window, false, WindowData::default());
++    let opens = |f: &mut TestFixture<FakeXConnection>, serial: u32, width: i32| {
++        let surface = comp.named_surface(serial);
++        let committed = paints(&surface, &comp.picture(width));
++        surface.commit();
++        let asked =
++            TestObject::<WlCallback>::from_request(&surface.obj, Req::<WlSurface>::Frame {});
++        f.run();
++        f.satellite.map_window(window);
++        f.satellite.set_window_serial(window, [serial, 0]);
++        f.run();
++        (surface, committed, asked)
++    };
++    let (first, old_callback, other_old_callback) = opens(&mut f, 7, 20);
++    let waiting: Vec<_> = {
++        let mut pictures = f.satellite.world.query::<&Pictures>();
++        let frames = pictures
++            .iter()
++            .flat_map(|(_, Pictures { asked, committed })| {
++                asked.frames.iter().chain(&committed.frames).cloned()
++            });
++        frames.collect()
++    };
++    assert_eq!(waiting.len(), 2);
++    assert!(waiting.iter().all(|callback| callback.is_alive()));
++    f.satellite.unmap_window(window);
++    first.destroy();
++    f.run();
++    assert!(waiting.iter().all(|callback| !callback.is_alive()));
++
++    let (_, callback, _) = opens(&mut f, 8, 30);
++    let id = f.check_new_surface();
++    assert_eq!(shown_width(&f, id), None);
++    f.testwl.configure_toplevel(id, 100, 100, vec![]);
++    f.run();
++    assert_eq!(shown_width(&f, id), Some(30));
++    f.run();
++    f.run();
++    assert_eq!(events(&old_callback) + events(&other_old_callback), 0);
++    assert_eq!(events(&callback), 1);
++}
++
+ #[test]
+ fn popup_window_changes_surface() {
+     let (mut f, comp) = TestFixture::new_with_compositor();
+@@ -2221,6 +2696,7 @@ fn reconfigure_popup_after_map() {
+             y: 0,
+         })
+         .unwrap();
++    surface.send_request(Req::<WlSurface>::Commit).unwrap();
+     f.run();
+     let p_id = f.check_new_surface();
+     f.testwl.configure_popup(p_id);
+@@ -2719,8 +3195,9 @@ fn a_client_that_never_stops_is_heard_only_as_fast_as_the_compositor_reads() {
+     std::thread::scope(|threads| {
+         threads.spawn(|| {
+             while goes_on() && asked.load(Ordering::Relaxed) < MOST {
+-                for x in 0..1000 {
++                for x in 0..500 {
+                     surface.damage_buffer(x, 0, 1, 1);
++                    surface.commit();
+                 }
+                 asked.fetch_add(1000, Ordering::Relaxed);
+                 while goes_on() && connection.flush().is_err() {
+@@ -3559,12 +4036,17 @@ fn scaled_pointer_lock_position_hint() {
+     f.run();
+     f.run();
+ 
++    let region = TestObject::<WlRegion>::from_request(
++        &comp.compositor.obj,
++        Req::<WlCompositor>::CreateRegion {},
++    );
++    region.add(1, 2, 3, 4);
+     let locked_pointer = TestObject::<ZwpLockedPointerV1>::from_request(
+         &comp.pointer_constraints.obj,
+         zwp_pointer_constraints_v1::Request::LockPointer {
+             surface: surface.obj.clone(),
+             pointer: pointer.obj.clone(),
+-            region: None,
++            region: Some(region.obj.clone()),
+             lifetime: WEnum::Value(zwp_pointer_constraints_v1::Lifetime::Persistent),
+         },
+     );
+@@ -3581,6 +4063,46 @@ fn scaled_pointer_lock_position_hint() {
+         lock_data.cursor_hint,
+         Some(testwl::Vec2f { x: 50.0, y: 50.0 })
+     );
++    assert_eq!(lock_data.region, Some(vec![With([1, 2, 3, 4])]));
++}
++
++#[test]
++fn a_pointer_is_kept_in_the_region_that_was_asked_for() {
++    let (mut f, comp) = TestFixture::new_with_compositor();
++    let pointer =
++        TestObject::<WlPointer>::from_request(&comp.seat.obj, wl_seat::Request::GetPointer {});
++    let (surface, _) = f.create_toplevel(&comp, Window::new(1));
++    let region = TestObject::<WlRegion>::from_request(
++        &comp.compositor.obj,
++        Req::<WlCompositor>::CreateRegion {},
++    );
++    region.add(1, 2, 3, 4);
++    let confined = TestObject::<ZwpConfinedPointerV1>::from_request(
++        &comp.pointer_constraints.obj,
++        zwp_pointer_constraints_v1::Request::ConfinePointer {
++            surface: surface.obj.clone(),
++            pointer: pointer.obj.clone(),
++            region: Some(region.obj.clone()),
++            lifetime: WEnum::Value(zwp_pointer_constraints_v1::Lifetime::Persistent),
++        },
++    );
++    f.run();
++    let kept_in = |f: &TestFixture<FakeXConnection>| f.testwl.confined_pointer().cloned();
++    assert_eq!(kept_in(&f), Some(vec![With([1, 2, 3, 4])]));
++
++    region.subtract(2, 2, 1, 1);
++    confined.set_region(Some(&region.obj));
++    f.run();
++    let parts = vec![With([1, 2, 3, 4]), Without([2, 2, 1, 1])];
++    assert_eq!(kept_in(&f), Some(parts));
++    confined.set_region(None);
++    f.run();
++    assert_eq!(kept_in(&f), None);
++
++    let things = f.satellite.world.len();
++    confined.destroy();
++    f.run();
++    assert_eq!(f.satellite.world.len(), things - 1);
+ }
+ 
+ #[test]
+diff --git a/testwl/src/lib.rs b/testwl/src/lib.rs
+index 877bec7..a5b95e1 100644
+--- a/testwl/src/lib.rs
++++ b/testwl/src/lib.rs
+@@ -4,7 +4,7 @@ use std::io::{Read, Write};
+ use std::os::fd::{AsFd, BorrowedFd, OwnedFd};
+ use std::os::unix::net::UnixStream;
+ use std::sync::{Arc, Mutex, OnceLock};
+-use std::time::Instant;
++use std::time::{Duration, Instant};
+ use wayland_protocols::wp::linux_drm_syncobj::v1::server::wp_linux_drm_syncobj_manager_v1::WpLinuxDrmSyncobjManagerV1;
+ use wayland_protocols::wp::primary_selection::zv1::server::zwp_primary_selection_device_manager_v1::ZwpPrimarySelectionDeviceManagerV1;
+ use wayland_protocols::wp::primary_selection::zv1::server::zwp_primary_selection_device_v1::ZwpPrimarySelectionDeviceV1;
+@@ -18,6 +18,7 @@ use wayland_protocols::{
+         },
+         linux_dmabuf::zv1::server::zwp_linux_dmabuf_v1::ZwpLinuxDmabufV1,
+         pointer_constraints::zv1::server::{
++            zwp_confined_pointer_v1::{self, ZwpConfinedPointerV1},
+             zwp_locked_pointer_v1::{self, ZwpLockedPointerV1},
+             zwp_pointer_constraints_v1::{self, ZwpPointerConstraintsV1},
+         },
+@@ -79,6 +80,7 @@ use wayland_server::{
+         wl_keyboard::{self, WlKeyboard},
+         wl_output::{self, WlOutput},
+         wl_pointer::{self, WlPointer},
++        wl_region::WlRegion,
+         wl_seat::{self, WlSeat},
+         wl_shm::WlShm,
+         wl_shm_pool::WlShmPool,
+@@ -104,11 +106,31 @@ pub struct Viewport {
+     viewport: WpViewport,
+ }
+ 
++#[derive(Debug, Clone, Copy, PartialEq, Eq)]
++pub enum Part {
++    With([i32; 4]),
++    Without([i32; 4]),
++}
++
++fn parts(region: Option<WlRegion>) -> Option<Vec<Part>> {
++    let parts = region?
++        .data::<Mutex<Vec<Part>>>()
++        .unwrap()
++        .lock()
++        .unwrap()
++        .clone();
++    Some(parts)
++}
++
+ #[derive(Debug, PartialEq, Eq)]
+ pub struct SurfaceData {
+     pub surface: WlSurface,
+     pub buffer: Option<WlBuffer>,
+     pub last_damage: Option<BufferDamage>,
++    pub input_region: Option<Vec<Part>>,
++    pub buffer_scale: i32,
++    frames_asked: usize,
++    pub frames_in_commit: usize,
+     pub role: Option<SurfaceRole>,
+     pub last_enter_serial: Option<u32>,
+     pub fractional: Option<WpFractionalScaleV1>,
+@@ -251,10 +273,12 @@ struct ActivationTokenData {
+ pub struct LockedPointer {
+     pub surface: SurfaceId,
+     pub cursor_hint: Option<Vec2f>,
++    pub region: Option<Vec<Part>>,
+ }
+ struct PointerState {
+     pointer: WlPointer,
+     locked: Option<LockedPointer>,
++    confined: Option<Vec<Part>>,
+ }
+ 
+ struct State {
+@@ -559,7 +583,8 @@ impl Server {
+     pub fn dispatch(&mut self) {
+         self.display.dispatch_clients(&mut self.state).unwrap();
+         for callback in std::mem::take(&mut self.state.callbacks) {
+-            callback.done(self.state.begin.elapsed().as_millis().try_into().unwrap());
++            let running = Duration::from_secs(3600) + self.state.begin.elapsed();
++            callback.done(running.as_millis().try_into().unwrap());
+         }
+         self.display.flush_clients().unwrap();
+     }
+@@ -663,6 +688,10 @@ impl Server {
+     }
+ 
+     #[track_caller]
++    pub fn confined_pointer(&self) -> Option<&Vec<Part>> {
++        self.state.pointer.as_ref()?.confined.as_ref()
++    }
++
+     pub fn locked_pointer(&self) -> Option<&LockedPointer> {
+         self.state.pointer.as_ref().unwrap().locked.as_ref()
+     }
+@@ -1395,6 +1424,7 @@ impl Dispatch<WlSeat, ()> for State {
+                 state.pointer = Some(PointerState {
+                     pointer: data_init.init(id, ()),
+                     locked: None,
++                    confined: None,
+                 });
+             }
+             wl_seat::Request::GetKeyboard { id } => {
+@@ -1935,6 +1965,10 @@ impl Dispatch<WlCompositor, ()> for State {
+                         surface,
+                         buffer: None,
+                         last_damage: None,
++                        input_region: None,
++                        buffer_scale: 1,
++                        frames_asked: 0,
++                        frames_in_commit: 0,
+                         role: None,
+                         last_enter_serial: None,
+                         fractional: None,
+@@ -1946,11 +1980,49 @@ impl Dispatch<WlCompositor, ()> for State {
+                 state.last_surface_id = Some(SurfaceId(id));
+                 state.created_surfaces.push(SurfaceId(id));
+             }
++            proto::wl_compositor::Request::CreateRegion { id } => {
++                data_init.init(id, Mutex::default());
++            }
+             _ => unreachable!(),
+         }
+     }
+ }
+ 
++impl Dispatch<WlRegion, Mutex<Vec<Part>>> for State {
++    fn request(
++        _: &mut Self,
++        _: &Client,
++        _: &WlRegion,
++        request: <WlRegion as Resource>::Request,
++        parts: &Mutex<Vec<Part>>,
++        _: &DisplayHandle,
++        _: &mut wayland_server::DataInit<'_, Self>,
++    ) {
++        match request {
++            proto::wl_region::Request::Add {
++                x,
++                y,
++                width,
++                height,
++            } => parts
++                .lock()
++                .unwrap()
++                .push(Part::With([x, y, width, height])),
++            proto::wl_region::Request::Subtract {
++                x,
++                y,
++                width,
++                height,
++            } => parts
++                .lock()
++                .unwrap()
++                .push(Part::Without([x, y, width, height])),
++            proto::wl_region::Request::Destroy => {}
++            other => todo!("unhandled region request {other:?}"),
++        }
++    }
++}
++
+ impl Dispatch<WlSubcompositor, ()> for State {
+     fn request(
+         state: &mut Self,
+@@ -2007,6 +2079,7 @@ impl Dispatch<WlSurface, ()> for State {
+                 // XXX: calling done immediately will cause wayland_backend to panic,
+                 // report upstream
+                 state.callbacks.push(data_init.init(callback, ()));
++                data.frames_asked += 1;
+             }
+             DamageBuffer {
+                 x,
+@@ -2021,7 +2094,9 @@ impl Dispatch<WlSurface, ()> for State {
+                     height,
+                 });
+             }
+-            Commit => {}
++            Commit => {
++                data.frames_in_commit = std::mem::take(&mut data.frames_asked);
++            }
+             Destroy => {
+                 let id = SurfaceId(resource.id().protocol_id());
+                 if let Some(kb) = state
+@@ -2034,8 +2109,8 @@ impl Dispatch<WlSurface, ()> for State {
+                 }
+                 state.surfaces.remove(&id);
+             }
+-            SetInputRegion { .. } => {}
+-            SetBufferScale { .. } => {}
++            SetInputRegion { region } => data.input_region = parts(region),
++            SetBufferScale { scale } => data.buffer_scale = scale,
+             other => todo!("unhandled request {other:?}"),
+         }
+     }
+@@ -2434,7 +2509,7 @@ impl Dispatch<ZwpPointerConstraintsV1, ()> for State {
+                 id,
+                 surface,
+                 pointer,
+-                region: _,
++                region,
+                 lifetime: _,
+             } => {
+                 let pointer_state = state.pointer.as_mut().unwrap();
+@@ -2446,8 +2521,35 @@ impl Dispatch<ZwpPointerConstraintsV1, ()> for State {
+                 pointer_state.locked = Some(LockedPointer {
+                     surface: surface_id,
+                     cursor_hint: None,
++                    region: parts(region),
+                 });
+             }
++            zwp_pointer_constraints_v1::Request::ConfinePointer { id, region, .. } => {
++                data_init.init(id, ());
++                state.pointer.as_mut().unwrap().confined = parts(region);
++            }
++            _ => todo!("{request:?}"),
++        }
++    }
++}
++
++impl Dispatch<ZwpConfinedPointerV1, ()> for State {
++    fn request(
++        state: &mut Self,
++        _: &Client,
++        _: &ZwpConfinedPointerV1,
++        request: <ZwpConfinedPointerV1 as Resource>::Request,
++        _: &(),
++        _: &DisplayHandle,
++        _: &mut wayland_server::DataInit<'_, Self>,
++    ) {
++        match request {
++            zwp_confined_pointer_v1::Request::SetRegion { region } => {
++                state.pointer.as_mut().unwrap().confined = parts(region);
++            }
++            zwp_confined_pointer_v1::Request::Destroy => {
++                state.pointer.as_mut().unwrap().confined = None;
++            }
+             _ => todo!("{request:?}"),
+         }
+     }

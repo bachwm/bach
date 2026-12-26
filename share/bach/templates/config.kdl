@@ -1,0 +1,344 @@
+// Bach: the settings of the screens, the keyboard, the mouse and the lock.
+//
+// HOW TO USE THIS FILE
+//
+//   Copy it to ~/.config/bach/config.kdl and change what you like.
+//   Save it, and Bach reads it at once. You need not log in again, except
+//   where the text says so.
+//
+//   Lines that begin with two slashes, like this one, are only text.
+//
+//   A setting with /- in front is switched off. Take the /- away to switch
+//   it on. In front of a block, the /- switches off all of it, down to its
+//   closing brace.
+//
+//   A switched-off setting shows what Bach does anyway, so nothing changes
+//   until you change the value. Only where the text above it says "Example"
+//   does it show something that Bach does not do by itself.
+//
+//   So this file, copied as it is, changes nothing.
+//
+// WHEN SOMETHING IS WRONG
+//
+//   `bachctl config check` names each mistake with its line. A file with a
+//   mistake is never used: Bach goes on with the last settings that worked.
+//   `bachctl config show` says what each monitor has, and why.
+//   `bachctl doctor` looks at the whole setup.
+//
+// THE OTHER FILES in ~/.config/bach, each with a template like this one:
+//
+//   wm.kdl         windows, workspaces, keys, looks, programs to start
+//   lock.kdl       the wallpaper of Bach's own lock screen
+//   power.kdl      sleep and battery
+//   autoname.kdl   workspace names made from the apps that are open
+//
+// The login screen has a file of its own for the whole computer,
+// /etc/bach/login.kdl, which only root can write.
+
+
+// The version of these settings. It has to be the first line, and it is 1.
+
+version 1
+
+
+// ===========================================================================
+//  PROGRAMS
+// ===========================================================================
+
+// The window manager: it tiles your windows and has the workspaces and the
+// keys. Its own settings are in wm.kdl. Without this line it is bach-wm.
+//
+//   none         no window manager. There is no tiling, and windows open in the
+//                middle of the screen, one over the other.
+//
+// A program and each of its arguments stand in quotes of their own, as in
+// "kitty" "--single-instance". No shell reads them, so ~ and $HOME do not
+// work here.
+//
+// A change of the line does not end the window manager that runs.
+// `bachctl wm restart` starts the new one, and with `none` Bach starts none
+// again once the running one has ended.
+
+/-window-manager "bach-wm"
+
+// The terminal that Ctrl+Alt+Shift+Return opens in an emergency. While the
+// screen is not locked, that key ends the window manager, also one that works
+// well; your apps stay open, and Ctrl+Alt+Shift+r brings it back. Without this
+// line Bach takes the first of foot, kitty, alacritty and xterm that is
+// installed. Example:
+
+/-emergency-terminal "kitty"
+
+// Older apps use X11 and do not know about the scale of a monitor.
+//
+//   sharp        they are drawn for your finest monitor and stay sharp. A few
+//                very old ones, such as xterm, come out too small.
+//   right-size   all of them have the right size, but are a little blurry
+//                where the scale is not 1.
+//
+// It needs Bach's own bach-xwayland-satellite. With the xwayland-satellite of
+// your distribution, X11 apps look as that program decides. A change counts
+// when the program starts the next time: with the first X11 app after a login,
+// so when you opened one already, mostly after your next login.
+
+/-x11-apps sharp
+
+
+// ===========================================================================
+//  KEYBOARD
+// ===========================================================================
+
+/-keyboard {
+    // The layouts, at most 4, with commas between them: "us", "us,ru".
+    // `localectl list-x11-keymap-layouts` lists them all.
+    layout "us"
+
+    // A variant for each layout, in the same order. Leave a place empty for
+    // a layout without one: ",phonetic" goes with "us,ru". Example:
+    /-variant "altgr-intl"
+
+    // Extras, with commas between them. Some that people use:
+    //   grp:alt_shift_toggle   Alt+Shift goes to the next layout
+    //   grp:win_space_toggle   Super+Space does
+    //   caps:escape            Caps Lock is a second Escape
+    //   ctrl:nocaps            Caps Lock is a second Ctrl
+    //   compose:ralt           the right Alt key composes letters such as é
+    // Example:
+    /-options "caps:escape,grp:alt_shift_toggle"
+
+    // The model of the keyboard. Hardly anybody needs it. Example:
+    /-model "pc105"
+
+    // How long a key is held before it repeats, in milliseconds, 100 to 5000,
+    // and how often it then repeats in a second, 0 to 100. 0 is never.
+    repeat-delay-ms 600
+    repeat-rate 25
+}
+
+
+// ===========================================================================
+//  TOUCHPAD
+// ===========================================================================
+
+/-touchpad {
+    // A tap is a click.
+    tap yes
+
+    // yes: the page follows your fingers, as on a phone.
+    natural-scroll no
+
+    // How it scrolls: two-finger, edge (along the right edge) or off.
+    scroll two-finger
+
+    // The touchpad rests while you type, so your palm moves nothing.
+    off-while-typing yes
+
+    // How fast it moves the pointer, from -100 to 100. Without this line the
+    // touchpad keeps its own speed, which is 0 for most. Example:
+    /-speed 20
+}
+
+
+// ===========================================================================
+//  MOUSE
+// ===========================================================================
+
+// For mice, trackballs and the little stick between a ThinkPad's keys. What
+// you leave out stays as it is usual for the device. Example:
+
+/-mouse {
+    // How fast it moves the pointer, from -100 to 100. Most mice start at 0.
+    speed 20
+
+    // yes: a quick movement goes further than a slow one.
+    // no: the pointer always goes as far as the hand. Many players like that.
+    acceleration yes
+
+    // Swaps the left and the right button.
+    left-handed no
+
+    // yes: the wheel scrolls the other way round.
+    natural-scroll no
+}
+
+
+// ===========================================================================
+//  MONITORS
+// ===========================================================================
+
+// Without any of this every monitor is lit in its best mode, at a scale that
+// suits its size, and Bach remembers where each one stood.
+//
+// `bachctl status` says what each of your monitors is called, for example
+// DEL-U2720Q-7XYZ. The names below are made up: put yours in their place.
+//
+// To try something without this file: `bachctl output NAME scale 1.5`. Bach
+// takes it back after 15 seconds unless you say `bachctl keep`. The program
+// bach-settings does the same with a window.
+
+// A name of your own for a monitor. You can use it everywhere, also in
+// wm.kdl. One name can stand for up to 8 monitors, such as the big one at home
+// and the big one at work. It has at most 32 letters, digits, . _ + or - and
+// begins with a letter. Example:
+
+/-name "big" "DEL-U2720Q-7XYZ" "GSM-LG-ULTRAGEAR-1234"
+
+// One block for each monitor you want to say something about. Each line in it
+// may be left out. Example:
+
+/-output "big" {
+    // Its size in pixels and, if you like, how often it draws in a second. A
+    // size the monitor lacks gives you its best mode, and Bach says so.
+    mode "3840x2160@60"
+
+    // How much bigger everything is drawn: 1, 1.25, 1.5, 1.75, 2, 2.25, 2.5,
+    // 2.75 or 3.
+    scale 1.5
+
+    // Where its top left corner stands on the desktop. Count in the size that
+    // is left after the scale: a 3840 wide monitor at scale 1.5 is 2560 wide,
+    // so its right neighbour is at x=2560. Monitors have to touch and must not
+    // overlap, or Bach passes over all positions.
+    position x=0 y=0
+
+    // For a monitor that stands on its side or its head: right, left or
+    // upside-down. Example:
+    /-turned right
+
+    // yes: the picture is flipped like in a mirror, for some projectors.
+    flipped no
+
+    // off: Bach leaves this monitor dark. It never switches off the last one.
+    screen on
+}
+
+/-output "BOE-0A1B" {
+    position x=2560 y=0
+}
+
+// A monitor that shows the same picture as another one. It cannot have a scale
+// or a position of its own. Example:
+
+/-output "EPS-PROJECTOR-0042" {
+    mirror "big"
+}
+
+// The main screen is where things go that have no better place: the workspaces
+// of a monitor you unplug, until it returns, and the mouse and the focus after
+// a login. New windows still open where you work. You can name up to 8, by
+// their own names or the ones you gave them; the first one that is there
+// counts. Without this line it is the screen that has been there longest.
+// `bachctl output NAME main yes` names one without this file. A line here ends
+// what was named that way.
+// Example:
+
+/-main-screen "big" "BOE-0A1B"
+
+// A profile holds the settings for one set of monitors: one for the desk, one
+// for the office. Bach takes it by itself when exactly its monitors are
+// plugged in, no more and no fewer, and it goes before the blocks above. When
+// two fit, the one you picked last counts, and before you picked any the first
+// one. It needs one `output` block for each of its monitors, with the same
+// lines as above or with nothing in it, and can have its own `main-screen`. At most 32 profiles with 8 monitors
+// each.
+//
+// You need not write one by hand: arrange the screens, run `bachctl keep` if
+// the last change is still on trial, and then `bachctl profile save "Desk"`.
+// Bach keeps that one itself, not in this file, and uses it from then on.
+// `bachctl profile use "Movie"` changes to another one for the same monitors,
+// and `bachctl profile use --automatic` to none, until you pick one again.
+// Both go back after 15 seconds unless you run `bachctl keep`.
+// `bachctl profile show "Desk"` prints one as text for this file, and
+// `bachctl profile` lists them all. Example:
+
+/-profile "Desk" {
+    main-screen "big"
+    output "CMN-1417" {
+        screen off
+    }
+    output "big" {
+        scale 1.5
+    }
+}
+
+// How long Bach waits for a monitor that went away before it moves the windows
+// to another one, in milliseconds, 0 to 60000. A cable that is loose for a
+// moment then changes nothing.
+
+/-grace-period-ms 6000
+
+// What a closed lid does to the laptop's own screen.
+//
+//   off              it goes dark
+//   lit-when-alone   it goes dark only while there is another monitor that can
+//                    show a picture. One you pulled out still counts for the
+//                    `grace-period-ms` above.
+
+/-lid-closed-panel off
+
+// The screens go dark after so many minutes in which nobody used the
+// computer, up to 1440. 0 is never. A film that plays keeps them on. While
+// Bach's lock is on, one minute is enough, unless this is 0.
+
+/-screens-off-after-minutes 10
+
+
+// ===========================================================================
+//  LOCK
+// ===========================================================================
+
+// Bach locks with its own lock screen: on the key, after some minutes, before
+// the screens go dark and before the computer sleeps. Without this block it
+// does so only when it knows that your password can open the lock: your
+// account is one of this computer and has a password. `bachctl status` says
+// when Bach does not lock, and why. With the block it locks in any case.
+//
+//   lock none    Bach locks nothing by itself, and any lock program may lock.
+
+/-lock {
+    // The key that locks. It works whatever the window manager does.
+    key "Ctrl+Alt+Shift+l"
+
+    // Lock after so many minutes without use, up to 1440. With 0 Bach locks
+    // neither by time nor when the screens go dark.
+    after-minutes 5
+
+    // Who can hold that lock off.
+    //   any-app   an app in sight that asks for it, such as a browser that
+    //             plays a video, and one that captures a screen or a window
+    //   nothing   nobody: the lock comes after the minutes, whatever runs
+    // `bachctl status` names each app that holds the lock off.
+    held-off-by any-app
+
+    // How often a lock screen that crashed is started again, 0 to 100. The
+    // session stays locked all the while.
+    restarts 5
+
+    // Whether Ctrl+Alt+F1 to F12 lead to the text consoles while the screen is
+    // locked. They are the way to rescue a session whose lock screen does not
+    // come, but anyone can try your password there. With `no` only a login over
+    // the network can rescue it, so set that up first.
+    console-keys yes
+
+    // Whether the login screen shows the wallpaper of your lock, blurred, has
+    // the colours of your theme, and places, scales and turns your monitors as
+    // you do, with your main screen.
+    // Anyone who comes to this computer sees it then, also while you are
+    // logged out. Other people with an account here can read it, also what
+    // your monitors are called. Without this line it is no. Example:
+    /-show-on-login yes
+
+    // Another lock screen in place of Bach's own. Example:
+    /-program "hyprlock"
+
+    // Needed with another program: who checks the password.
+    //   "plain"       the program does, as hyprlock and swaylock do
+    //   "guarded 1"   Bach does; for programs that are made for Bach
+    // Example:
+    /-contract "plain"
+
+    // Only with "plain". yes: Bach's own lock screen comes when the other
+    // program is missing or keeps crashing. Without this line it is no.
+    // Example:
+    /-fallback yes
+}

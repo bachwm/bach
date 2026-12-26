@@ -1,0 +1,13 @@
+#!/bin/sh
+
+bach-theme write
+for word; do
+    shift
+    name=${word#@}
+    if [ "$name" != "$word" ]; then
+        word=${XDG_RUNTIME_DIR-}/bach-theme/$name
+        [ -e "$word" ] || word=${0%/*}/$name
+    fi
+    set -- "$@" "$word"
+done
+exec "$@"

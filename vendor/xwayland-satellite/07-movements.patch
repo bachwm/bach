@@ -1,0 +1,243 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Tue, 22 Dec 2026 22:25:46 +0000
+Subject: [PATCH] Movements of the pointer are as big as the window is drawn
+
+---
+ src/server/event.rs | 29 +++++++++++++++---------
+ src/server/tests.rs | 55 ++++++++++++++++++++++++++++++++++++++++++++-
+ testwl/src/lib.rs   | 51 +++++++++++++++++++++++++++++++++++++++--
+ 3 files changed, 121 insertions(+), 14 deletions(-)
+
+diff --git a/src/server/event.rs b/src/server/event.rs
+index 153fe14..c4c1b96 100644
+--- a/src/server/event.rs
++++ b/src/server/event.rs
+@@ -1649,17 +1649,24 @@ impl Event for c_dmabuf::zwp_linux_dmabuf_feedback_v1::Event {
+ impl Event for zwp_relative_pointer_v1::Event {
+     fn handle<C: XConnection>(self, target: Entity, state: &mut ServerState<C>) {
+         let server = state.world.get::<&RelativePointerServer>(target).unwrap();
+-        simple_event_shunt! {
+-            server, self => [
+-                RelativeMotion {
+-                    utime_hi,
+-                    utime_lo,
+-                    dx,
+-                    dy,
+-                    dx_unaccel,
+-                    dy_unaccel
+-                }
+-            ]
++        let scale = state.current_scale;
++        match self {
++            Self::RelativeMotion {
++                utime_hi,
++                utime_lo,
++                dx,
++                dy,
++                dx_unaccel,
++                dy_unaccel,
++            } => server.relative_motion(
++                utime_hi,
++                utime_lo,
++                dx * scale,
++                dy * scale,
++                dx_unaccel,
++                dy_unaccel,
++            ),
++            other => warn!("unhandled relative pointer event: {other:?}"),
+         }
+     }
+ }
+diff --git a/src/server/tests.rs b/src/server/tests.rs
+index 67ad0f1..1d531cd 100644
+--- a/src/server/tests.rs
++++ b/src/server/tests.rs
+@@ -44,7 +44,10 @@ use wayland_protocols::{
+             zwp_locked_pointer_v1::ZwpLockedPointerV1,
+             zwp_pointer_constraints_v1::{self, ZwpPointerConstraintsV1},
+         },
+-        relative_pointer::zv1::client::zwp_relative_pointer_manager_v1::ZwpRelativePointerManagerV1,
++        relative_pointer::zv1::client::{
++            zwp_relative_pointer_manager_v1::{self, ZwpRelativePointerManagerV1},
++            zwp_relative_pointer_v1::{self, ZwpRelativePointerV1},
++        },
+         tablet::zv2::client::{
+             zwp_tablet_manager_v2::{self, ZwpTabletManagerV2},
+             zwp_tablet_pad_group_v2::{
+@@ -123,6 +126,7 @@ struct Compositor {
+     seat: TestObject<WlSeat>,
+     tablet_man: TestObject<ZwpTabletManagerV2>,
+     pointer_constraints: TestObject<ZwpPointerConstraintsV1>,
++    relative_pointers: TestObject<ZwpRelativePointerManagerV1>,
+ } => CompositorOptional
+ 
+ }
+@@ -473,6 +477,9 @@ impl<C: XConnection> TestFixture<C> {
+                     x if x == ZwpPointerConstraintsV1::interface().name => {
+                         bind!(pointer_constraints)
+                     }
++                    x if x == ZwpRelativePointerManagerV1::interface().name => {
++                        bind!(relative_pointers)
++                    }
+                     _ => {}
+                 }
+             }
+@@ -5468,6 +5475,52 @@ fn scaled_pointer_lock_position_hint() {
+     assert_eq!(lock_data.region, Some(vec![With([0, 1, 3, 3])]));
+ }
+ 
++#[test]
++fn an_x11_app_hears_movements_as_big_as_its_window_is_drawn() {
++    let mut f = TestFixture::new_pre_connect(|testwl| {
++        testwl.enable_fractional_scale();
++    });
++    let comp = f.compositor();
++    let pointer =
++        TestObject::<WlPointer>::from_request(&comp.seat.obj, wl_seat::Request::GetPointer {});
++    let relative = TestObject::<ZwpRelativePointerV1>::from_request(
++        &comp.relative_pointers.obj,
++        zwp_relative_pointer_manager_v1::Request::GetRelativePointer {
++            pointer: pointer.obj.clone(),
++        },
++    );
++    let (_, output) = f.new_output(0, 0);
++    let (_surface, id) = f.create_toplevel(&comp, Window::new(1));
++    let moves = |f: &mut TestFixture<FakeXConnection>| {
++        f.testwl
++            .relative_pointer()
++            .relative_motion(1, 2, 10.0, -4.0, 20.0, -8.0);
++        f.testwl.dispatch();
++        f.run();
++        f.run();
++        relative.data.events.lock().unwrap().pop()
++    };
++    let told = |event| match event {
++        Some(zwp_relative_pointer_v1::Event::RelativeMotion {
++            utime_hi: 1,
++            utime_lo: 2,
++            dx,
++            dy,
++            dx_unaccel,
++            dy_unaccel,
++        }) => [dx, dy, dx_unaccel, dy_unaccel],
++        other => panic!("{other:?}"),
++    };
++    assert_eq!(told(moves(&mut f)), [10.0, -4.0, 20.0, -8.0]);
++
++    let surface = f.testwl.get_surface_data(id).unwrap();
++    surface.fractional.as_ref().unwrap().preferred_scale(180);
++    f.testwl.move_surface_to_output(id, &output);
++    f.run();
++    f.run();
++    assert_eq!(told(moves(&mut f)), [15.0, -6.0, 20.0, -8.0]);
++}
++
+ #[test]
+ fn a_pointer_is_kept_in_the_region_that_was_asked_for() {
+     let (mut f, comp) = TestFixture::new_with_compositor();
+diff --git a/testwl/src/lib.rs b/testwl/src/lib.rs
+index cefb53e..fd65bfc 100644
+--- a/testwl/src/lib.rs
++++ b/testwl/src/lib.rs
+@@ -22,7 +22,10 @@ use wayland_protocols::{
+             zwp_locked_pointer_v1::{self, ZwpLockedPointerV1},
+             zwp_pointer_constraints_v1::{self, ZwpPointerConstraintsV1},
+         },
+-        relative_pointer::zv1::server::zwp_relative_pointer_manager_v1::ZwpRelativePointerManagerV1,
++        relative_pointer::zv1::server::{
++            zwp_relative_pointer_manager_v1::{self, ZwpRelativePointerManagerV1},
++            zwp_relative_pointer_v1::ZwpRelativePointerV1,
++        },
+         tablet::zv2::server::{
+             zwp_tablet_manager_v2::ZwpTabletManagerV2,
+             zwp_tablet_pad_group_v2::ZwpTabletPadGroupV2,
+@@ -280,6 +283,7 @@ pub struct LockedPointer {
+ }
+ struct PointerState {
+     pointer: WlPointer,
++    relative: Option<ZwpRelativePointerV1>,
+     locked: Option<LockedPointer>,
+     confined: Option<Vec<Part>>,
+ }
+@@ -520,8 +524,8 @@ impl Server {
+         let decorations_global = dh.create_global::<State, ZxdgDecorationManagerV1, _>(1, ());
+         dh.create_global::<State, WpViewporter, _>(1, ());
+         dh.create_global::<State, ZwpPointerConstraintsV1, _>(1, ());
++        dh.create_global::<State, ZwpRelativePointerManagerV1, _>(1, ());
+         global_noop!(ZwpLinuxDmabufV1);
+-        global_noop!(ZwpRelativePointerManagerV1);
+         global_noop!(WpLinuxDrmSyncobjManagerV1);
+ 
+         struct HandlerData;
+@@ -704,6 +708,12 @@ impl Server {
+         self.state.pointer.as_ref().map(|p| &p.pointer).unwrap()
+     }
+ 
++    #[track_caller]
++    pub fn relative_pointer(&self) -> &ZwpRelativePointerV1 {
++        let pointer = self.state.pointer.as_ref();
++        pointer.and_then(|p| p.relative.as_ref()).unwrap()
++    }
++
+     #[track_caller]
+     pub fn confined_pointer(&self) -> Option<&Vec<Part>> {
+         self.state.pointer.as_ref()?.confined.as_ref()
+@@ -1192,6 +1202,7 @@ simple_global_dispatch!(ZxdgDecorationManagerV1);
+ simple_global_dispatch!(WpViewporter);
+ simple_global_dispatch!(WpFractionalScaleManagerV1);
+ simple_global_dispatch!(ZwpPointerConstraintsV1);
++simple_global_dispatch!(ZwpRelativePointerManagerV1);
+ 
+ impl Dispatch<ZwpTabletManagerV2, ()> for State {
+     fn request(
+@@ -1639,6 +1650,7 @@ impl Dispatch<WlSeat, ()> for State {
+             wl_seat::Request::GetPointer { id } => {
+                 state.pointer = Some(PointerState {
+                     pointer: data_init.init(id, ()),
++                    relative: None,
+                     locked: None,
+                     confined: None,
+                 });
+@@ -2766,6 +2778,41 @@ impl Dispatch<ZwpPointerConstraintsV1, ()> for State {
+     }
+ }
+ 
++impl Dispatch<ZwpRelativePointerManagerV1, ()> for State {
++    fn request(
++        state: &mut Self,
++        _: &Client,
++        _: &ZwpRelativePointerManagerV1,
++        request: <ZwpRelativePointerManagerV1 as Resource>::Request,
++        _: &(),
++        _: &DisplayHandle,
++        data_init: &mut wayland_server::DataInit<'_, Self>,
++    ) {
++        match request {
++            zwp_relative_pointer_manager_v1::Request::GetRelativePointer { id, pointer } => {
++                let ours = state.pointer.as_mut().unwrap();
++                assert_eq!(pointer, ours.pointer);
++                ours.relative = Some(data_init.init(id, ()));
++            }
++            zwp_relative_pointer_manager_v1::Request::Destroy => {}
++            _ => todo!("{request:?}"),
++        }
++    }
++}
++
++impl Dispatch<ZwpRelativePointerV1, ()> for State {
++    fn request(
++        _: &mut Self,
++        _: &Client,
++        _: &ZwpRelativePointerV1,
++        _: <ZwpRelativePointerV1 as Resource>::Request,
++        _: &(),
++        _: &DisplayHandle,
++        _: &mut wayland_server::DataInit<'_, Self>,
++    ) {
++    }
++}
++
+ impl Dispatch<ZwpConfinedPointerV1, ()> for State {
+     fn request(
+         state: &mut Self,

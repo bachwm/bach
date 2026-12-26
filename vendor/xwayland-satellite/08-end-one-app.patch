@@ -1,0 +1,784 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Thu, 24 Dec 2026 20:15:42 +0000
+Subject: [PATCH] End the app of one window when Bach asks
+
+---
+ Cargo.toml                 |   2 +-
+ src/lib.rs                 |   1 +
+ src/server/clientside.rs   |  19 ++++
+ src/server/event.rs        |  12 ++-
+ src/server/mod.rs          |   8 ++
+ src/server/tests.rs        |   5 ++
+ src/xstate/apps.rs         |  70 +++++++++++++++
+ src/xstate/mod.rs          |  87 +++++++++++++++++-
+ tests/integration.rs       | 179 +++++++++++++++++++++++++++++++++++++
+ testwl/src/lib.rs          |  41 +++++++++
+ wl_drm/src/bach-x11-v1.xml |  34 +++++++
+ wl_drm/src/lib.rs          |  20 +++++
+ 12 files changed, 472 insertions(+), 6 deletions(-)
+ create mode 100644 src/xstate/apps.rs
+ create mode 100644 wl_drm/src/bach-x11-v1.xml
+
+diff --git a/Cargo.toml b/Cargo.toml
+index 36ad5ab..6437afa 100644
+--- a/Cargo.toml
++++ b/Cargo.toml
+@@ -32,7 +32,7 @@ crate-type = ["lib"]
+ 
+ [dependencies]
+ bitflags = "2.13.2"
+-rustix = { workspace = true, features = ["event"] }
++rustix = { workspace = true, features = ["event", "process"] }
+ wayland-client.workspace = true
+ wayland-protocols = { workspace = true, features = ["client", "server", "staging", "unstable"] }
+ wayland-server.workspace = true
+diff --git a/src/lib.rs b/src/lib.rs
+index 85d5dd0..1b9dbb3 100644
+--- a/src/lib.rs
++++ b/src/lib.rs
+@@ -22,6 +22,7 @@ pub trait XConnection: Sized + 'static {
+     fn focus_window(&mut self, window: x::Window, output_name: Option<String>);
+     fn send_take_focus(&mut self, window: x::Window);
+     fn close_window(&mut self, window: x::Window);
++    fn end_app(&mut self, window: x::Window, forced: bool);
+     fn unmap_window(&mut self, window: x::Window);
+     fn raise_to_top(&mut self, window: x::Window);
+ }
+diff --git a/src/server/clientside.rs b/src/server/clientside.rs
+index 4012537..ec10ed8 100644
+--- a/src/server/clientside.rs
++++ b/src/server/clientside.rs
+@@ -91,6 +91,7 @@ use wayland_protocols::{
+     },
+ };
+ use wayland_server::protocol as server;
++use wl_drm::bach::client::bach_x11_v1::BachX11V1;
+ use wl_drm::client::wl_drm::WlDrm;
+ use xcb::x;
+ 
+@@ -268,6 +269,24 @@ impl Dispatch<XdgWmBase, ()> for MyWorld {
+     }
+ }
+ 
++impl Dispatch<BachX11V1, ()> for MyWorld {
++    fn event(
++        state: &mut Self,
++        _: &BachX11V1,
++        event: <BachX11V1 as Proxy>::Event,
++        _: &(),
++        _: &Connection,
++        _: &QueueHandle<Self>,
++    ) {
++        let Event::<BachX11V1>::EndApp { surface, .. } = &event else {
++            return;
++        };
++        if let Some(entity) = surface.data::<Entity>().copied() {
++            state.events.push((entity, event.into()));
++        }
++    }
++}
++
+ impl Dispatch<WlCallback, VecDeque<server::wl_callback::WlCallback>> for MyWorld {
+     fn event(
+         _: &mut Self,
+diff --git a/src/server/event.rs b/src/server/event.rs
+index c4c1b96..2dca401 100644
+--- a/src/server/event.rs
++++ b/src/server/event.rs
+@@ -5,7 +5,7 @@ use hecs::{CommandBuffer, World};
+ use log::{debug, error, trace, warn};
+ use macros::simple_event_shunt;
+ use std::os::fd::AsFd;
+-use wayland_client::{Proxy, protocol as client};
++use wayland_client::{Proxy, WEnum, protocol as client};
+ use wayland_protocols::{
+     wp::{
+         fractional_scale::v1::client::wp_fractional_scale_v1,
+@@ -48,6 +48,7 @@ use wayland_server::protocol::{
+     wl_buffer::WlBuffer, wl_keyboard::WlKeyboard, wl_output::WlOutput, wl_pointer::WlPointer,
+     wl_seat::WlSeat, wl_touch::WlTouch,
+ };
++use wl_drm::bach::client::bach_x11_v1;
+ 
+ const CURRENT: wayland_server::protocol::wl_output::Mode =
+     wayland_server::protocol::wl_output::Mode::Current;
+@@ -76,6 +77,7 @@ pub(crate) enum SurfaceEvents {
+     Popup(xdg_popup::Event),
+     FractionalScale(wp_fractional_scale_v1::Event),
+     DecorationEvent(zxdg_toplevel_decoration_v1::Event),
++    EndApp(bach_x11_v1::Event),
+ }
+ macro_rules! impl_from {
+     ($type:ty, $variant:ident) => {
+@@ -92,6 +94,7 @@ impl_from!(xdg_toplevel::Event, Toplevel);
+ impl_from!(xdg_popup::Event, Popup);
+ impl_from!(wp_fractional_scale_v1::Event, FractionalScale);
+ impl_from!(zxdg_toplevel_decoration_v1::Event, DecorationEvent);
++impl_from!(bach_x11_v1::Event, EndApp);
+ 
+ impl Event for SurfaceEvents {
+     fn handle<C: XConnection>(self, target: Entity, state: &mut ServerState<C>) {
+@@ -105,6 +108,13 @@ impl Event for SurfaceEvents {
+             SurfaceEvents::XdgSurface(event) => Self::xdg_event(event, target, state),
+             SurfaceEvents::Toplevel(event) => Self::toplevel_event(event, target, state),
+             SurfaceEvents::Popup(event) => Self::popup_event(event, target, state),
++            SurfaceEvents::EndApp(event) => {
++                let window = state.world.get::<&x::Window>(target).map(|window| *window);
++                if let (Ok(window), bach_x11_v1::Event::EndApp { how, .. }) = (window, event) {
++                    let forced = how == WEnum::Value(bach_x11_v1::How::Forced);
++                    state.connection.end_app(window, forced);
++                }
++            }
+             SurfaceEvents::FractionalScale(event) => match event {
+                 wp_fractional_scale_v1::Event::PreferredScale { scale } => {
+                     let state = state.deref_mut();
+diff --git a/src/server/mod.rs b/src/server/mod.rs
+index 61f927f..8f9f4fd 100644
+--- a/src/server/mod.rs
++++ b/src/server/mod.rs
+@@ -76,6 +76,7 @@ use wayland_server::{
+         wl_surface::WlSurface,
+     },
+ };
++use wl_drm::bach::client::bach_x11_v1::BachX11V1;
+ use wl_drm::{client::wl_drm::WlDrm as WlDrmClient, server::wl_drm::WlDrm as WlDrmServer};
+ use xcb::x;
+ 
+@@ -765,6 +766,9 @@ impl<S: X11Selection> XConnection for NoConnection<S> {
+     fn close_window(&mut self, _: x::Window) {
+         debug!("could not close window without XWayland initialized");
+     }
++    fn end_app(&mut self, _: x::Window, _: bool) {
++        debug!("could not end an app without XWayland initialized");
++    }
+     fn unmap_window(&mut self, _: x::Window) {
+         debug!("could not unmap window without XWayland initialized");
+     }
+@@ -818,6 +822,7 @@ pub struct InnerServerState<S: X11Selection> {
+     viewporter: WpViewporter,
+     fractional_scale: Option<WpFractionalScaleManagerV1>,
+     decoration_manager: Option<ZxdgDecorationManagerV1>,
++    _ends_apps: Option<BachX11V1>,
+     selection_states: selection::SelectionStates<S>,
+     last_kb_serial: Option<(client::wl_seat::WlSeat, u32)>,
+     activation_state: Option<ActivationState>,
+@@ -892,6 +897,8 @@ impl<S: X11Selection> ServerState<NoConnection<S>> {
+             .bind::<ZxdgDecorationManagerV1, _, _>(&qh, 1..=1, ())
+             .ok();
+ 
++        let ends_apps = global_list.bind::<BachX11V1, _, _>(&qh, 1..=1, ()).ok();
++
+         let selection_states = selection::SelectionStates::new(&global_list, &qh);
+ 
+         dh.create_global::<InnerServerState<S>, XwaylandShellV1, _>(1, ());
+@@ -922,6 +929,7 @@ impl<S: X11Selection> ServerState<NoConnection<S>> {
+             shm,
+             viewporter,
+             fractional_scale,
++            _ends_apps: ends_apps,
+             selection_states,
+             last_kb_serial: None,
+             activation_state,
+diff --git a/src/server/tests.rs b/src/server/tests.rs
+index 1d531cd..3fabb35 100644
+--- a/src/server/tests.rs
++++ b/src/server/tests.rs
+@@ -222,6 +222,11 @@ impl super::XConnection for FakeXConnection {
+         self.window_mut(window).mapped = false;
+     }
+ 
++    #[track_caller]
++    fn end_app(&mut self, window: Window, _: bool) {
++        self.window_mut(window).mapped = false;
++    }
++
+     #[track_caller]
+     fn set_fullscreen(&mut self, window: xcb::x::Window, fullscreen: bool) {
+         self.window_mut(window).fullscreen = fullscreen;
+diff --git a/src/xstate/apps.rs b/src/xstate/apps.rs
+new file mode 100644
+index 0000000..1538099
+--- /dev/null
++++ b/src/xstate/apps.rs
+@@ -0,0 +1,70 @@
++use std::collections::HashMap;
++
++struct App<H> {
++    process: u32,
++    handle: Option<H>,
++}
++
++pub(super) struct Apps<H>(HashMap<u32, App<H>>);
++
++impl<H> Default for Apps<H> {
++    fn default() -> Self {
++        Self(HashMap::new())
++    }
++}
++
++impl<H> Apps<H> {
++    pub(super) fn window_opened(
++        &mut self,
++        connection: u32,
++        process: Option<u32>,
++        takes: impl FnOnce(u32) -> Option<H>,
++    ) {
++        let Some(process) = process else {
++            self.0.remove(&connection);
++            return;
++        };
++        let known = self.0.get(&connection);
++        if known.is_some_and(|app| app.process == process) {
++            return;
++        }
++        let handle = takes(process);
++        self.0.insert(connection, App { process, handle });
++    }
++
++    pub(super) fn behind(&self, connection: u32) -> Option<(u32, &H)> {
++        let app = self.0.get(&connection)?;
++        Some((app.process, app.handle.as_ref()?))
++    }
++}
++
++#[cfg(test)]
++mod tests {
++    use super::Apps;
++
++    #[test]
++    fn the_first_look_at_a_connection_decides_also_after_its_last_window_closed() {
++        let mut apps = Apps::default();
++        apps.window_opened(1, Some(70), |_| Some("first"));
++        apps.window_opened(1, Some(70), |_| panic!("looked again"));
++        assert_eq!(apps.behind(1), Some((70, &"first")));
++    }
++
++    #[test]
++    fn a_process_that_was_gone_at_the_first_look_stays_unknown() {
++        let mut apps = Apps::<&str>::default();
++        apps.window_opened(1, Some(70), |_| None);
++        apps.window_opened(1, Some(70), |_| panic!("looked again"));
++        assert_eq!(apps.behind(1), None);
++    }
++
++    #[test]
++    fn a_new_app_on_the_number_of_an_old_connection_is_looked_at() {
++        let mut apps = Apps::default();
++        apps.window_opened(1, Some(70), |_| Some("first"));
++        apps.window_opened(1, Some(71), |_| Some("second"));
++        assert_eq!(apps.behind(1), Some((71, &"second")));
++        apps.window_opened(1, None, |_| panic!("nothing to look at"));
++        assert_eq!(apps.behind(1), None);
++    }
++}
+diff --git a/src/xstate/mod.rs b/src/xstate/mod.rs
+index a48134a..ecceac7 100644
+--- a/src/xstate/mod.rs
++++ b/src/xstate/mod.rs
+@@ -1,3 +1,4 @@
++mod apps;
+ mod settings;
+ use settings::Settings;
+ mod requestor;
+@@ -11,9 +12,10 @@ mod xresources;
+ 
+ use crate::XConnection;
+ use bitflags::bitflags;
+-use log::{debug, trace, warn};
++use log::{debug, info, trace, warn};
++use rustix::process::{Pid, PidfdFlags, Signal, pidfd_open, pidfd_send_signal};
+ use std::collections::HashMap;
+-use std::os::fd::BorrowedFd;
++use std::os::fd::{BorrowedFd, OwnedFd};
+ use std::rc::Rc;
+ use wayland_protocols::xdg::decoration::zv1::client::zxdg_toplevel_decoration_v1;
+ use xcb::{Xid, XidNew, x};
+@@ -373,11 +375,13 @@ impl XState {
+             match event {
+                 xcb::Event::X(x::Event::CreateNotify(e)) => {
+                     debug!("new window: {e:?}");
++                    let process = self.get_pid(e.window());
++                    server_state.connection.window_opened(e.window(), process);
+                     server_state.new_window(
+                         e.window(),
+                         e.override_redirect(),
+                         (&e).into(),
+-                        self.get_pid(e.window()),
++                        process,
+                     );
+                 }
+                 xcb::Event::X(x::Event::ReparentNotify(e)) => {
+@@ -395,6 +399,8 @@ impl XState {
+                         let attrs =
+                             unwrap_or_skip_bad_window_cont!(self.connection.wait_for_reply(attrs));
+ 
++                        let process = self.get_pid(e.window());
++                        server_state.connection.window_opened(e.window(), process);
+                         server_state.new_window(
+                             e.window(),
+                             attrs.override_redirect(),
+@@ -404,7 +410,7 @@ impl XState {
+                                 width: geometry.width(),
+                                 height: geometry.height(),
+                             },
+-                            self.get_pid(e.window()),
++                            process,
+                         );
+                     } else {
+                         debug!("destroying window since its parent is no longer root!");
+@@ -1325,15 +1331,68 @@ pub enum MoveResizeDirection {
+ pub struct RealConnection {
+     atoms: Atoms,
+     connection: Rc<xcb::Connection>,
++    apps: apps::Apps<OwnedFd>,
+     outputs: HashMap<String, xcb::randr::Output>,
+     primary_output: xcb::randr::Output,
+ }
+ 
+ impl RealConnection {
++    fn app_of(&self, window: x::Window) -> u32 {
++        window.resource_id() & !self.connection.get_setup().resource_id_mask()
++    }
++
++    fn window_opened(&mut self, window: x::Window, process: Option<u32>) {
++        let app = self.app_of(window);
++        self.apps.window_opened(app, process, |process| {
++            let process = Pid::from_raw(process.try_into().ok()?)?;
++            if process.is_init() || process == rustix::process::getpid() {
++                return None;
++            }
++            pidfd_open(process, PidfdFlags::empty()).ok()
++        });
++    }
++
++    fn process_said_by(&self, window: x::Window) -> Option<u32> {
++        let cookie = self.connection.send_request(&x::GetProperty {
++            delete: false,
++            window,
++            property: self.atoms.wm_pid,
++            r#type: x::ATOM_CARDINAL,
++            long_offset: 0,
++            long_length: 1,
++        });
++        let resolver = |reply: x::GetPropertyReply| {
++            (reply.format() == 32)
++                .then(|| reply.value::<u32>().first().copied())
++                .flatten()
++        };
++        PropertyCookieWrapper::new(&self.connection, cookie)
++            .resolve(resolver)
++            .ok()?
++    }
++
++    fn signals_app_of(&self, window: x::Window, signal: Signal) -> bool {
++        let Some((process, handle)) = self.apps.behind(self.app_of(window)) else {
++            return false;
++        };
++        if self.process_said_by(window) != Some(process) {
++            return false;
++        }
++        info!("sending {signal:?} to process {process}, the app of {window:?}");
++        match pidfd_send_signal(handle, signal) {
++            Ok(()) => true,
++            Err(error) => {
++                warn!("could not end process {process}: {error}");
++                false
++            }
++        }
++    }
++
+     fn new(connection: Rc<xcb::Connection>, atoms: Atoms) -> Self {
+         Self {
+             atoms,
+             connection,
++            apps: Default::default(),
+             outputs: Default::default(),
+             primary_output: Xid::none(),
+         }
+@@ -1538,6 +1597,26 @@ impl XConnection for RealConnection {
+         }
+     }
+ 
++    fn end_app(&mut self, window: x::Window, forced: bool) {
++        let signal = if forced { Signal::KILL } else { Signal::TERM };
++        let told = self.signals_app_of(window, signal);
++        if forced || !told {
++            info!("cutting the connection of the app of {window:?}");
++            let cut = self.connection.send_and_check_request(&x::KillClient {
++                resource: window.resource_id(),
++            });
++            match cut {
++                Ok(()) => {}
++                Err(xcb::ProtocolError::X(x::Error::Value(_), _)) => {
++                    debug!("the app of {window:?} is gone already");
++                }
++                Err(error) => {
++                    warn!("could not cut the connection of the app of {window:?}: {error:?}");
++                }
++            }
++        }
++    }
++
+     fn unmap_window(&mut self, window: x::Window) {
+         unwrap_or_skip_bad_window_ret!(
+             self.connection
+diff --git a/tests/integration.rs b/tests/integration.rs
+index 2298b20..bf7228a 100644
+--- a/tests/integration.rs
++++ b/tests/integration.rs
+@@ -5,6 +5,7 @@ use std::io::{Read, Write};
+ use std::mem::ManuallyDrop;
+ use std::os::fd::{AsFd, AsRawFd, BorrowedFd, OwnedFd};
+ use std::os::unix::net::UnixStream;
++use std::os::unix::process::ExitStatusExt;
+ use std::sync::{
+     Arc, Mutex, Once,
+     atomic::{AtomicBool, Ordering},
+@@ -16,6 +17,7 @@ use wayland_protocols::xdg::{
+ };
+ use wayland_server::Resource;
+ use wayland_server::protocol::{wl_data_device_manager::DndAction, wl_output, wl_pointer};
++use wl_drm::bach::server::bach_x11_v1::How;
+ use xcb::{Xid, x};
+ use xwayland_satellite as xwls;
+ use xwayland_satellite::xstate::{MoveResizeDirection, WmSizeHintsFlags, WmState};
+@@ -359,6 +361,7 @@ xcb::atoms_struct! {
+     struct Atoms {
+         wm_protocols => b"WM_PROTOCOLS",
+         net_active_window => b"_NET_ACTIVE_WINDOW",
++        net_wm_pid => b"_NET_WM_PID",
+         wm_delete_window => b"WM_DELETE_WINDOW",
+         net_wm_state => b"_NET_WM_STATE",
+         skip_taskbar => b"_NET_WM_STATE_SKIP_TASKBAR",
+@@ -3138,6 +3141,182 @@ fn close_window() {
+     assert!(connection.poll_for_event().is_err());
+ }
+ 
++const APP_OF_ITS_OWN: &str = "XWLS_TEST_APP_ON";
++const LEAVES_A_CHILD: &str = "XWLS_TEST_APP_LEAVES_A_CHILD";
++
++#[test]
++#[ignore = "run as a program of its own by the tests that end an app"]
++fn app_of_its_own() {
++    let Ok(display) = std::env::var(APP_OF_ITS_OWN) else {
++        return;
++    };
++    let connection = Connection::new(&display);
++    let window = connection.new_window(connection.root, 0, 0, 20, 20, false);
++    connection.set_property(
++        window,
++        x::ATOM_CARDINAL,
++        connection.atoms.net_wm_pid,
++        &[std::process::id()],
++    );
++    connection.map_window(window);
++    if std::env::var_os(LEAVES_A_CHILD).is_some() {
++        rustix::io::fcntl_setfd(connection.pollfd.as_fd(), rustix::io::FdFlags::empty()).unwrap();
++        std::process::Command::new("sleep")
++            .arg("20")
++            .stdout(std::process::Stdio::null())
++            .spawn()
++            .unwrap();
++        std::process::exit(0);
++    }
++    loop {
++        std::thread::sleep(Duration::from_secs(60));
++    }
++}
++
++struct AppOfItsOwn(std::process::Child);
++
++impl AppOfItsOwn {
++    fn opens(f: &mut Fixture) -> (AppOfItsOwn, testwl::SurfaceId) {
++        AppOfItsOwn::opens_and(f, false)
++    }
++
++    fn opens_and(f: &mut Fixture, leaves: bool) -> (AppOfItsOwn, testwl::SurfaceId) {
++        let before = f.testwl.last_created_surface_id();
++        let mut app = std::process::Command::new(std::env::current_exe().unwrap());
++        app.args(["--exact", "app_of_its_own", "--ignored"])
++            .env(APP_OF_ITS_OWN, &f.display)
++            .stdout(std::process::Stdio::null());
++        if leaves {
++            app.env(LEAVES_A_CHILD, "yes");
++        }
++        let app = app.spawn().unwrap();
++        let begun = Instant::now();
++        while f.testwl.last_created_surface_id() == before {
++            assert!(begun.elapsed() < Duration::from_secs(10));
++            f.wait_and_dispatch();
++        }
++        f.wait_and_dispatch();
++        let surface = f.testwl.last_created_surface_id().unwrap();
++        (AppOfItsOwn(app), surface)
++    }
++
++    fn is_stopped(&self) {
++        let pid = Pid::from_child(&self.0);
++        rustix::process::kill_process(pid, Signal::STOP).unwrap();
++    }
++
++    fn ended_by(&mut self, f: &mut Fixture) -> Option<i32> {
++        let begun = Instant::now();
++        while begun.elapsed() < Duration::from_secs(1) {
++            if let Some(status) = self.0.try_wait().unwrap() {
++                return status.signal();
++            }
++            f.wait_and_dispatch();
++        }
++        None
++    }
++}
++
++impl Drop for AppOfItsOwn {
++    fn drop(&mut self) {
++        let _ = self.0.kill();
++        let _ = self.0.wait();
++    }
++}
++
++#[test]
++fn an_app_is_told_to_end_and_the_others_stay() {
++    let mut f = Fixture::new_preset(|testwl| testwl.offers_to_end_apps());
++    let mut other = Connection::new(&f.display);
++    let window = other.new_window(other.root, 0, 0, 20, 20, false);
++    let stays = f.map_as_toplevel(&mut other, window);
++    let (mut app, surface) = AppOfItsOwn::opens(&mut f);
++
++    f.testwl.end_app(surface, How::Asked);
++
++    assert_eq!(app.ended_by(&mut f), Some(Signal::TERM.as_raw()));
++    f.wait_and_dispatch();
++    assert!(f.testwl.get_surface_data(stays).is_some());
++    assert!(other.poll_for_event().is_ok());
++}
++
++#[test]
++fn an_app_that_stands_still_is_forced_to_end() {
++    let mut f = Fixture::new_preset(|testwl| testwl.offers_to_end_apps());
++    let (mut app, surface) = AppOfItsOwn::opens(&mut f);
++    app.is_stopped();
++
++    f.testwl.end_app(surface, How::Asked);
++    assert_eq!(app.ended_by(&mut f), None);
++    assert!(f.testwl.get_surface_data(surface).is_some());
++
++    f.testwl.end_app(surface, How::Forced);
++    assert_eq!(app.ended_by(&mut f), Some(Signal::KILL.as_raw()));
++}
++
++#[test]
++fn an_app_whose_first_process_is_gone_loses_its_connection_at_once() {
++    let mut f = Fixture::new_preset(|testwl| testwl.offers_to_end_apps());
++    let (mut app, surface) = AppOfItsOwn::opens_and(&mut f, true);
++    assert!(app.0.wait().unwrap().success());
++    f.wait_and_dispatch();
++    assert!(f.testwl.get_surface_data(surface).is_some());
++
++    f.testwl.end_app(surface, How::Asked);
++    f.wait_and_dispatch();
++    assert!(f.testwl.get_surface_data(surface).is_none());
++}
++
++#[test]
++fn an_app_that_went_just_before_it_is_ended_leaves_the_others() {
++    let mut f = Fixture::new_preset(|testwl| testwl.offers_to_end_apps());
++    let mut other = Connection::new(&f.display);
++    let window = other.new_window(other.root, 0, 0, 20, 20, false);
++    let stays = f.map_as_toplevel(&mut other, window);
++    let (mut app, surface) = AppOfItsOwn::opens(&mut f);
++    let xwayland = rustix::net::sockopt::socket_peercred(other.pollfd.as_fd())
++        .unwrap()
++        .pid;
++
++    rustix::process::kill_process(xwayland, Signal::STOP).unwrap();
++    app.0.kill().unwrap();
++    app.0.wait().unwrap();
++    f.testwl.end_app(surface, How::Forced);
++    std::thread::sleep(Duration::from_millis(200));
++    rustix::process::kill_process(xwayland, Signal::CONT).unwrap();
++
++    f.wait_and_dispatch();
++    f.wait_and_dispatch();
++    assert!(f.testwl.get_surface_data(surface).is_none());
++    assert!(f.testwl.get_surface_data(stays).is_some());
++    let third = other.new_window(other.root, 0, 0, 20, 20, false);
++    f.map_as_toplevel(&mut other, third);
++}
++
++#[test]
++fn an_app_whose_process_is_not_known_for_sure_only_loses_its_connection() {
++    let mut f = Fixture::new_preset(|testwl| testwl.offers_to_end_apps());
++    let mut bystander = std::process::Command::new("sleep")
++        .arg("60")
++        .spawn()
++        .unwrap();
++    for said in [None, Some(bystander.id())] {
++        let mut connection = Connection::new(&f.display);
++        let window = connection.new_window(connection.root, 0, 0, 20, 20, false);
++        if let Some(said) = said {
++            let property = connection.atoms.net_wm_pid;
++            connection.set_property(window, x::ATOM_CARDINAL, property, &[said]);
++        }
++        let surface = f.map_as_toplevel(&mut connection, window);
++        f.testwl.end_app(surface, How::Asked);
++        f.wait_and_dispatch();
++        assert!(connection.poll_for_event().is_err());
++    }
++    assert!(bystander.try_wait().unwrap().is_none());
++    bystander.kill().unwrap();
++    bystander.wait().unwrap();
++}
++
+ // TODO: figure out if the sleeps in this test can be dealt with...
+ #[test]
+ fn primary_output() {
+diff --git a/testwl/src/lib.rs b/testwl/src/lib.rs
+index fd65bfc..e3bd653 100644
+--- a/testwl/src/lib.rs
++++ b/testwl/src/lib.rs
+@@ -92,6 +92,7 @@ use wayland_server::{
+     },
+     Client, Dispatch, Display, DisplayHandle, GlobalDispatch, Resource, WEnum,
+ };
++use wl_drm::bach::server::bach_x11_v1::{self, BachX11V1};
+ use wl_drm::server::wl_drm::WlDrm;
+ 
+ #[derive(Copy, Clone, Debug, PartialEq, Eq)]
+@@ -294,6 +295,7 @@ struct State {
+     positioners: HashMap<PositionerId, PositionerState>,
+     buffers: HashMap<WlBuffer, Vec2>,
+     begin: Instant,
++    ends_apps: Option<BachX11V1>,
+     last_surface_id: Option<SurfaceId>,
+     created_surfaces: Vec<SurfaceId>,
+     last_output: Option<WlOutput>,
+@@ -334,6 +336,7 @@ impl Default for State {
+             buffers: Default::default(),
+             positioners: Default::default(),
+             begin: Instant::now(),
++            ends_apps: None,
+             last_surface_id: None,
+             last_output: None,
+             last_output_global: None,
+@@ -703,6 +706,18 @@ impl Server {
+         self.dispatch();
+     }
+ 
++    pub fn offers_to_end_apps(&self) {
++        self.dh.create_global::<State, BachX11V1, _>(1, ());
++    }
++
++    #[track_caller]
++    pub fn end_app(&mut self, surface_id: SurfaceId, how: bach_x11_v1::How) {
++        let surface = &self.state.surfaces.get(&surface_id).unwrap().surface;
++        let helper = self.state.ends_apps.as_ref().expect("bach_x11_v1 is bound");
++        helper.end_app(surface, how);
++        self.dispatch();
++    }
++
+     #[track_caller]
+     pub fn pointer(&self) -> &WlPointer {
+         self.state.pointer.as_ref().map(|p| &p.pointer).unwrap()
+@@ -1192,6 +1207,32 @@ pub struct PasteData {
+     pub data: Vec<u8>,
+ }
+ 
++impl GlobalDispatch<BachX11V1, ()> for State {
++    fn bind(
++        state: &mut Self,
++        _: &DisplayHandle,
++        _: &Client,
++        resource: wayland_server::New<BachX11V1>,
++        _: &(),
++        data_init: &mut wayland_server::DataInit<'_, Self>,
++    ) {
++        state.ends_apps = Some(data_init.init(resource, ()));
++    }
++}
++
++impl Dispatch<BachX11V1, ()> for State {
++    fn request(
++        _: &mut Self,
++        _: &Client,
++        _: &BachX11V1,
++        _: bach_x11_v1::Request,
++        _: &(),
++        _: &DisplayHandle,
++        _: &mut wayland_server::DataInit<'_, Self>,
++    ) {
++    }
++}
++
+ simple_global_dispatch!(WlShm);
+ simple_global_dispatch!(WlCompositor);
+ simple_global_dispatch!(WlSubcompositor);
+diff --git a/wl_drm/src/bach-x11-v1.xml b/wl_drm/src/bach-x11-v1.xml
+new file mode 100644
+index 0000000..3cb7f78
+--- /dev/null
++++ b/wl_drm/src/bach-x11-v1.xml
+@@ -0,0 +1,34 @@
++<?xml version="1.0" encoding="UTF-8"?>
++<protocol name="bach_x11_v1">
++  <description summary="what Bach asks of its helper for X11 apps">
++    All X11 apps reach Bach through one program, xwayland-satellite, so Bach
++    cannot tell which of them a window belongs to and cannot end one without
++    the others. With this protocol it asks that program to do it. Bach offers
++    it only to the program it started for X11 apps.
++  </description>
++
++  <interface name="bach_x11_v1" version="1">
++    <description summary="ends single X11 apps"/>
++
++    <enum name="how">
++      <description summary="how the app is ended"/>
++      <entry name="asked" value="0"
++        summary="tell its process to end; without a process that is known, cut its connection"/>
++      <entry name="forced" value="1"
++        summary="end its process at once and cut its connection"/>
++    </enum>
++
++    <request name="destroy" type="destructor">
++      <description summary="destroy the object"/>
++    </request>
++
++    <event name="end_app">
++      <description summary="end the app of one window">
++        The app that owns the window shown on this surface is to end, and no
++        other. A surface that shows no window is ignored.
++      </description>
++      <arg name="surface" type="object" interface="wl_surface"/>
++      <arg name="how" type="uint" enum="how"/>
++    </event>
++  </interface>
++</protocol>
+diff --git a/wl_drm/src/lib.rs b/wl_drm/src/lib.rs
+index 6ecaf17..66f84c9 100644
+--- a/wl_drm/src/lib.rs
++++ b/wl_drm/src/lib.rs
+@@ -16,3 +16,23 @@ pub mod server {
+     use wayland_server::{self, protocol::*};
+     wayland_scanner::generate_server_code!("src/drm.xml");
+ }
++
++pub mod bach {
++    pub mod client {
++        use wayland_client::{self, protocol::*};
++        pub mod __interfaces {
++            use wayland_client::backend as wayland_backend;
++            use wayland_client::protocol::__interfaces::*;
++            wayland_scanner::generate_interfaces!("src/bach-x11-v1.xml");
++        }
++        use self::__interfaces::*;
++        wayland_scanner::generate_client_code!("src/bach-x11-v1.xml");
++    }
++
++    pub mod server {
++        use self::__interfaces::*;
++        pub use super::client::__interfaces;
++        use wayland_server::{self, protocol::*};
++        wayland_scanner::generate_server_code!("src/bach-x11-v1.xml");
++    }
++}

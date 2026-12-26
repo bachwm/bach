@@ -1,0 +1,87 @@
+[crates.bach-config]
+allow = ["kdl"]
+
+[crates.bach-model]
+allow = []
+
+[crates.bach-test]
+allow = ["bach-model", "proptest"]
+
+[crates.bach-core]
+allow = ["bach-config", "bach-file", "bach-model", "bach-status", "bach-version", "calloop", "libloading", "rustix", "smithay", "wayland-scanner", "wayland-server", "xcursor", "zbus"]
+allow-in-tests = ["bach-lock", "bach-logout", "bach-screenshot", "png"]
+
+[crates.bach-crab]
+allow = ["bach-version", "rustix"]
+
+[crates.bach-file]
+allow = ["bach-config", "rustix"]
+
+[crates.bach-guard]
+allow = ["bach-secret", "bach-version", "rustix"]
+
+[crates.bach-keys]
+allow = ["bach-locale", "bach-secret", "rustix", "xkbcommon"]
+
+[crates.bach-lock]
+allow = ["bach-config", "bach-file", "bach-keys", "bach-locale", "bach-look", "bach-secret", "bach-theme", "bach-version", "bach-window", "png", "rustix", "tiny-skia", "tz-rs", "wayland-client", "wayland-protocols", "zune-jpeg"]
+
+[crates.bach-locale]
+allow = ["fluent-bundle", "icu_calendar", "icu_datetime", "icu_decimal", "icu_locale_core", "unic-langid"]
+
+[crates.bach-logout]
+allow = ["bach-keys", "bach-locale", "bach-look", "bach-theme", "bach-version", "bach-window", "rustix", "serde_json", "tiny-skia", "wayland-client", "wayland-protocols", "wayland-protocols-wlr"]
+
+[crates.bach-look]
+allow = ["harfrust", "skrifa", "tiny-skia", "unicode-bidi"]
+
+[crates.bach-power]
+allow = ["bach-config", "bach-file", "bach-locale", "bach-version", "rustix", "wayland-client", "wayland-protocols", "zbus"]
+allow-in-tests = ["bach-core"]
+
+[crates.bach-screenshot]
+allow = ["bach-keys", "bach-locale", "bach-look", "bach-theme", "bach-version", "bach-window", "png", "rustix", "serde_json", "tiny-skia", "tz-rs", "wayland-client", "wayland-protocols", "wayland-protocols-wlr"]
+
+[crates.bach-secret]
+allow = ["rustix"]
+
+[crates.bach-map]
+allow = ["bach-signs", "libloading", "rustix", "serde_json", "tiny-skia"]
+
+[crates.bach-signs]
+allow = ["png", "resvg", "rustix", "serde_json", "tiny-skia"]
+
+[crates.bach-settings]
+allow = ["bach-locale", "bach-look", "bach-theme", "bach-version", "bach-window", "png", "rustix", "serde_json", "tiny-skia", "wayland-client", "wayland-protocols", "xkbcommon"]
+allow-in-tests = ["bach-core", "bach-model"]
+
+[crates.bach-status]
+allow = ["bach-config", "serde", "serde_json"]
+
+[crates.bach-theme]
+allow = ["bach-config", "bach-file", "bach-version"]
+
+[crates.bach-version]
+allow = []
+
+[crates.bach-window]
+allow = ["png", "rustix", "tiny-skia", "wayland-client", "wayland-protocols"]
+
+[crates.bach-wm-model]
+allow = ["bach-config", "proptest"]
+
+[crates.bach-wm]
+allow = ["bach-config", "bach-file", "bach-keys", "bach-locale", "bach-look", "bach-signs", "bach-theme", "bach-version", "bach-wm-model", "rustix", "tiny-skia", "wayland-client", "wayland-protocols", "wayland-protocols-wlr", "wayland-scanner"]
+allow-in-tests = ["bach-core", "bach-model"]
+
+[crates.bach-wlcs]
+allow = ["bach-core", "bach-model", "calloop"]
+
+[crates.bachctl]
+allow = ["bach-config", "bach-file", "bach-status", "bach-version", "png", "rustix"]
+
+[crates.xtask]
+allow = ["png", "rustix", "serde_json", "toml", "wayland-client", "wayland-protocols", "wayland-protocols-wlr", "wayland-scanner", "zbus"]
+
+[crates.drm-ffi]
+allow = ["drm-sys", "rustix"]

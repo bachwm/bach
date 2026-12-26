@@ -1,0 +1,3837 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Tue, 22 Dec 2026 23:28:30 +0000
+Subject: [PATCH] One scale for all X11 windows
+
+---
+ src/lib.rs             |    6 +
+ src/main.rs            |    4 +
+ src/server/dispatch.rs |   92 +--
+ src/server/dnd.rs      |   15 +-
+ src/server/event.rs    |  662 +++++++++++++--------
+ src/server/mod.rs      |  606 +++++++++++++++-----
+ src/server/tests.rs    | 1239 +++++++++++++++++++++++++++++++++++++++-
+ src/xstate/settings.rs |    6 +-
+ tests/integration.rs   |  114 +++-
+ testwl/src/lib.rs      |   52 +-
+ 10 files changed, 2318 insertions(+), 478 deletions(-)
+
+diff --git a/src/lib.rs b/src/lib.rs
+index 2fd9ec9..85d5dd0 100644
+--- a/src/lib.rs
++++ b/src/lib.rs
+@@ -52,6 +52,9 @@ pub trait RunData {
+     fn max_req_len_bytes(&self) -> Option<usize> {
+         None
+     }
++    fn one_size(&self) -> bool {
++        false
++    }
+ }
+ 
+ pub const fn timespec_from_millis(millis: u64) -> Timespec {
+@@ -177,6 +180,9 @@ pub fn main(mut data: impl RunData) -> Option<()> {
+     };
+ 
+     let mut server_state = EarlyServerState::new(dh, data.server(), connection);
++    if data.one_size() {
++        server_state.gives_every_window_one_size();
++    }
+     server_state.run();
+ 
+     // Remove the lifetimes on our fds to avoid borrowing issues, since we know they will exist for
+diff --git a/src/main.rs b/src/main.rs
+index 6cb0278..6e78adc 100644
+--- a/src/main.rs
++++ b/src/main.rs
+@@ -24,6 +24,10 @@ impl xwayland_satellite::RunData for RealData {
+     fn flags(&self) -> &[String] {
+         &self.flags
+     }
++
++    fn one_size(&self) -> bool {
++        std::env::var_os("XWLS_ONE_SIZE").is_some_and(|wanted| wanted == "1")
++    }
+ }
+ 
+ struct ParsedFlags {
+diff --git a/src/server/dispatch.rs b/src/server/dispatch.rs
+index ffe1686..5a269ea 100644
+--- a/src/server/dispatch.rs
++++ b/src/server/dispatch.rs
+@@ -96,9 +96,17 @@ fn lets_go(client: &wayland_server::Client, display: &DisplayHandle, why: &CStr)
+ }
+ 
+ impl<S: X11Selection> InnerServerState<S> {
++    pub(super) fn telling(&self) -> Telling<'_> {
++        Telling {
++            compositor: &self.compositor,
++            qh: &self.qh,
++            scale: self.current_scale,
++        }
++    }
++
+     fn region(&self, region: Option<&WlRegion>) -> Option<Region> {
+         let areas = region?.data::<Areas>().unwrap();
+-        Some(areas.region(&self.compositor, &self.qh))
++        Some(self.telling().region(&areas.listed()))
+     }
+ 
+     fn release(&self, buffer: &Buffer) {
+@@ -159,18 +167,31 @@ impl<S: X11Selection> Dispatch<WlSurface, Entity> for InnerServerState<S> {
+             }
+             Request::<WlSurface>::Commit => {
+                 let asked = std::mem::take(&mut pictures.asked);
++                if let Some(listens) = &asked.listens {
++                    pictures.listens.clone_from(listens);
++                }
+                 if let Some(SurfaceAttach { buffer, .. }) = &asked.attach {
+                     pictures.last = buffer.as_ref().map(Arc::downgrade).unwrap_or_default();
++                    pictures.size = buffer.as_ref().and_then(|buffer| buffer.1);
++                    if let Some(mut shown) = data.get::<&mut PointerPicture>() {
++                        let viewport = data.get::<&WpViewport>().unwrap();
++                        shown.fits(&pictures, &viewport, state.current_scale);
++                    }
+                 }
+                 if let Some(unused) = pictures.committed.followed_by(asked) {
+                     state.release(&unused);
+                 }
++                let telling = Telling {
++                    compositor: &state.compositor,
++                    qh: &state.qh,
++                    scale: state.current_scale,
++                };
+                 if let Some(icon) = state.x11_drag.icon_of(*entity) {
+                     let window = data.get::<&WindowData>();
+                     let picture = std::mem::take(&mut pictures.committed);
+-                    icon.shows(picture, window.as_deref(), None, &state.qh);
++                    icon.shows(picture, window.as_deref(), None, &telling);
+                 } else if configured {
+-                    std::mem::take(&mut pictures.committed).commit(&client, &state.qh);
++                    std::mem::take(&mut pictures.committed).commit(&client, &telling);
+                 }
+             }
+             Request::<WlSurface>::Destroy => {
+@@ -213,7 +234,8 @@ impl<S: X11Selection> Dispatch<WlSurface, Entity> for InnerServerState<S> {
+                 pictures.asked.scale = Some(scale);
+             }
+             Request::<WlSurface>::SetInputRegion { region } => {
+-                pictures.asked.region = Some(state.region(region.as_ref()));
++                let areas = region.and_then(|region| Some(region.data::<Areas>()?.listed()));
++                pictures.asked.listens = Some(areas);
+             }
+             other => warn!("unhandled surface request: {other:?}"),
+         }
+@@ -232,7 +254,7 @@ impl<S: X11Selection> Dispatch<WlSurface, Entity> for InnerServerState<S> {
+ const MOST_AREAS: usize = 64;
+ 
+ #[derive(Default)]
+-struct Areas(Mutex<Vec<(bool, [i32; 4])>>);
++struct Areas(Mutex<Vec<Area>>);
+ 
+ impl Areas {
+     fn push(&self, added: bool, area: [i32; 4]) {
+@@ -242,20 +264,8 @@ impl Areas {
+         }
+     }
+ 
+-    fn region(
+-        &self,
+-        compositor: &client::wl_compositor::WlCompositor,
+-        qh: &QueueHandle<MyWorld>,
+-    ) -> Region {
+-        let region = compositor.create_region(qh, ());
+-        for &(added, [x, y, width, height]) in &*self.0.lock().unwrap() {
+-            if added {
+-                region.add(x, y, width, height);
+-            } else {
+-                region.subtract(x, y, width, height);
+-            }
+-        }
+-        Region(region)
++    fn listed(&self) -> Vec<Area> {
++        self.0.lock().unwrap().clone()
+     }
+ }
+ 
+@@ -319,6 +329,7 @@ impl<S: X11Selection>
+                         server,
+                         viewport,
+                         scale: SurfaceScaleFactor(state.current_scale),
++                        preferred: event::PreferredScale::default(),
+                         pictures: Pictures::default(),
+                     },
+                 );
+@@ -382,9 +393,10 @@ impl<S: X11Selection> Dispatch<WlShmPool, client::wl_shm_pool::WlShmPool> for In
+                     entity,
+                 );
+                 let server = data_init.init(id, entity);
+-                state
+-                    .world
+-                    .spawn_at(entity, (Arc::new(Buffer(client)), server));
++                state.world.spawn_at(
++                    entity,
++                    (Arc::new(Buffer(client, Some((width, height)))), server),
++                );
+             }
+             Request::<WlShmPool>::Resize { size } => {
+                 c_pool.resize(size);
+@@ -439,21 +451,13 @@ impl<S: X11Selection> Dispatch<WlPointer, Entity> for InnerServerState<S> {
+                 hotspot_y,
+                 surface,
+             } => {
+-                let c_pointer = state
++                let hotspot = (hotspot_x, hotspot_y);
++                let (surface, (x, y)) = state.pointer_picture(*entity, serial, surface, hotspot);
++                let pointer = state
+                     .world
+                     .get::<&client::wl_pointer::WlPointer>(*entity)
+                     .unwrap();
+-
+-                let c_surface = surface.and_then(|s| {
+-                    let e = s.data().copied()?;
+-                    Some(
+-                        state
+-                            .world
+-                            .get::<&client::wl_surface::WlSurface>(e)
+-                            .unwrap(),
+-                    )
+-                });
+-                c_pointer.set_cursor(serial, c_surface.as_deref(), hotspot_x, hotspot_y);
++                pointer.set_cursor(serial, surface.as_ref(), x, y);
+             }
+             Request::<WlPointer>::Release => {
+                 let (client, _) = state
+@@ -717,7 +721,7 @@ impl<S: X11Selection>
+                 let server = data_init.init(buffer_id, entity);
+                 state
+                     .world
+-                    .spawn_at(entity, (Arc::new(Buffer(client)), server));
++                    .spawn_at(entity, (Arc::new(Buffer(client, None)), server));
+             }
+             Add {
+                 fd,
+@@ -906,7 +910,7 @@ impl<S: X11Selection> Dispatch<WlDrmServer, Entity> for InnerServerState<S> {
+             let server = data_init.init(id, new_entity);
+             state
+                 .world
+-                .spawn_at(new_entity, (Arc::new(Buffer(client)), server));
++                .spawn_at(new_entity, (Arc::new(Buffer(client, None)), server));
+         }
+     }
+ }
+@@ -1234,6 +1238,8 @@ impl<S: X11Selection> Dispatch<s_tablet::zwp_tablet_tool_v2::ZwpTabletToolV2, En
+         let client = state
+             .world
+             .get::<&c_tablet::zwp_tablet_tool_v2::ZwpTabletToolV2>(*entity)
++            .as_deref()
++            .cloned()
+             .unwrap();
+         match request {
+             s_tablet::zwp_tablet_tool_v2::Request::SetCursor {
+@@ -1242,18 +1248,12 @@ impl<S: X11Selection> Dispatch<s_tablet::zwp_tablet_tool_v2::ZwpTabletToolV2, En
+                 hotspot_x,
+                 hotspot_y,
+             } => {
+-                let surf_key: Option<Entity> = surface.map(|s| s.data().copied().unwrap());
+-                let c_surface = surf_key.map(|key| {
+-                    state
+-                        .world
+-                        .get::<&client::wl_surface::WlSurface>(key)
+-                        .unwrap()
+-                });
+-                client.set_cursor(serial, c_surface.as_deref(), hotspot_x, hotspot_y);
++                let hotspot = (hotspot_x, hotspot_y);
++                let (surface, (x, y)) = state.pointer_picture(*entity, serial, surface, hotspot);
++                client.set_cursor(serial, surface.as_ref(), x, y);
+             }
+             s_tablet::zwp_tablet_tool_v2::Request::Destroy => {
+                 client.destroy();
+-                drop(client);
+                 state.world.despawn(*entity).unwrap();
+             }
+             other => warn!("unhandled tablet tool request: {other:?}"),
+@@ -1574,10 +1574,10 @@ impl<S: X11Selection> GlobalDispatch<WlOutput, Global> for InnerServerState<S> {
+                 client,
+                 event::OutputScaleFactor::Output(1),
+                 event::OutputDimensions::default(),
++                event::ToldOfOutput::default(),
+                 GlobalName(data.name),
+             ),
+         );
+-        state.updated_outputs.push(entity);
+     }
+ }
+ global_dispatch_with_events!(WlDrmServer, WlDrmClient);
+diff --git a/src/server/dnd.rs b/src/server/dnd.rs
+index 1c4e010..d7cbcc1 100644
+--- a/src/server/dnd.rs
++++ b/src/server/dnd.rs
+@@ -1,8 +1,8 @@
+-use super::clientside::MyWorld;
+ use super::clientside::WlDndEvent;
+ use super::event::{CurrentSurface, SurfaceScaleFactor};
+ use super::{
+     Buffer, Event, InnerServerState, Picture, Pictures, ServerState, SurfaceAttach, SurfaceRole,
++    Telling,
+ };
+ use super::{ObjectEvent, WindowData, WindowDims};
+ use crate::xstate::{WindowRole, XApp};
+@@ -14,7 +14,7 @@ use smithay_client_toolkit::data_device_manager::data_offer::DragOffer;
+ use smithay_client_toolkit::data_device_manager::data_source::DragSource;
+ use std::sync::{Arc, Weak};
+ use wayland_client::protocol::wl_data_device_manager::DndAction;
+-use wayland_client::{Proxy, QueueHandle, WEnum, protocol as client};
++use wayland_client::{Proxy, WEnum, protocol as client};
+ use wayland_protocols::wp::viewporter::client::wp_viewport::WpViewport;
+ use wayland_server::protocol::wl_pointer::{self, WlPointer};
+ use wayland_server::protocol::wl_surface::WlSurface;
+@@ -98,12 +98,12 @@ impl Icon {
+         mut picture: Picture,
+         window: Option<&WindowData>,
+         pointer: Option<(f64, f64)>,
+-        qh: &QueueHandle<MyWorld>,
++        telling: &Telling,
+     ) {
+         if let Some(SurfaceAttach { buffer, .. }) = &picture.attach {
+             self.buffer = buffer.as_ref().map(Arc::downgrade).unwrap_or_default();
+         }
+-        picture.tell(&self.surface, qh);
++        picture.tell(&self.surface, telling);
+         let dims = window.map(|window| &window.attrs.dims);
+         if let (Some(dims), Some(pointer)) = (dims, pointer) {
+             self.shift_to(dims, pointer);
+@@ -453,7 +453,12 @@ impl<S: X11Selection + 'static> InnerServerState<S> {
+             let buffer = pictures.last.upgrade();
+             picture.attach = Some(SurfaceAttach { buffer, x: 0, y: 0 });
+             picture.damaged([0, 0, i32::MAX, i32::MAX]);
+-            icon.shows(picture, Some(window), Some(running.at), &self.qh);
++            let telling = Telling {
++                compositor: &self.compositor,
++                qh: &self.qh,
++                scale: self.current_scale,
++            };
++            icon.shows(picture, Some(window), Some(running.at), &telling);
+             if let Some(role) = role {
+                 role.destroy();
+             }
+diff --git a/src/server/event.rs b/src/server/event.rs
+index e858c13..153fe14 100644
+--- a/src/server/event.rs
++++ b/src/server/event.rs
+@@ -39,7 +39,8 @@ use wayland_protocols::{
+         decoration::zv1::client::zxdg_toplevel_decoration_v1,
+         shell::client::{xdg_popup, xdg_surface, xdg_toplevel},
+         xdg_output::zv1::{
+-            client::zxdg_output_v1, server::zxdg_output_v1::ZxdgOutputV1 as XdgOutputServer,
++            client::zxdg_output_v1::{self, ZxdgOutputV1 as XdgOutputClient},
++            server::zxdg_output_v1::ZxdgOutputV1 as XdgOutputServer,
+         },
+     },
+ };
+@@ -48,15 +49,22 @@ use wayland_server::protocol::{
+     wl_seat::WlSeat, wl_touch::WlTouch,
+ };
+ 
++const CURRENT: wayland_server::protocol::wl_output::Mode =
++    wayland_server::protocol::wl_output::Mode::Current;
++
+ #[derive(Copy, Clone)]
+ pub(super) struct SurfaceScaleFactor(pub f64);
+ 
++#[derive(Copy, Clone, Default)]
++pub(super) struct PreferredScale(Option<f64>);
++
+ #[derive(hecs::Bundle)]
+ pub(super) struct SurfaceBundle {
+     pub client: client::wl_surface::WlSurface,
+     pub server: WlSurface,
+     pub viewport: WpViewport,
+     pub scale: SurfaceScaleFactor,
++    pub preferred: PreferredScale,
+     pub pictures: Pictures,
+ }
+ 
+@@ -108,7 +116,7 @@ impl Event for SurfaceEvents {
+                         factor
+                     );
+ 
+-                    entity.get::<&mut SurfaceScaleFactor>().unwrap().0 = factor;
++                    entity.get::<&mut PreferredScale>().unwrap().0 = Some(factor);
+ 
+                     if let Some(OnOutput(output)) = entity.get::<&OnOutput>().as_deref().copied()
+                         && update_output_scale(
+@@ -116,13 +124,7 @@ impl Event for SurfaceEvents {
+                             OutputScaleFactor::Fractional(factor),
+                         )
+                     {
+-                        state.updated_outputs.push(output);
+-                    }
+-                    if entity.has::<WindowData>() {
+-                        update_surface_viewport(
+-                            &state.world,
+-                            state.world.query_one(target).unwrap(),
+-                        );
++                        state.scales_changed = true;
+                     }
+                 }
+                 _ => unreachable!(),
+@@ -216,41 +218,25 @@ impl SurfaceEvents {
+ 
+                 debug!("{} entered {}", surface.id(), output.id());
+ 
+-                let mut query = data.query::<(&x::Window, &mut WindowData)>();
+-                if let Some((window, win_data)) = query.get() {
+-                    let Some(dimensions) = output_data.get::<&OutputDimensions>() else {
++                let window = data.get::<&x::Window>().as_deref().copied();
++                if let Some(window) = window.filter(|_| data.has::<WindowData>()) {
++                    if !output_data.has::<OutputDimensions>() {
+                         return;
+-                    };
+-                    win_data.update_output_offset(
+-                        *window,
+-                        WindowOutputOffset {
+-                            x: dimensions.x - state.global_output_offset.x.value,
+-                            y: dimensions.y - state.global_output_offset.y.value,
+-                        },
+-                        connection,
+-                    );
+-                    if state.last_focused_toplevel == Some(*window) {
++                    }
++                    windows_follow(state, vec![(target, output_entity)], connection);
++                    if state.last_focused_toplevel == Some(window) {
+                         let output = get_output_name(Some(&on_output), &state.world);
+                         debug!("focused window changed outputs - resetting primary output");
+-                        connection.focus_window(*window, output);
++                        connection.focus_window(window, output);
+                     }
+ 
+-                    if state.fractional_scale.is_none() {
+-                        let output_scale = output_data.get::<&OutputScaleFactor>().unwrap().get();
+-                        data.get::<&mut SurfaceScaleFactor>().unwrap().0 = output_scale;
+-                        drop(query);
+-                        update_surface_viewport(
+-                            &state.world,
+-                            state.world.query_one(target).unwrap(),
+-                        );
+-                    } else {
+-                        let scale = data.get::<&SurfaceScaleFactor>().unwrap();
+-                        if update_output_scale(
++                    if let Some(scale) = data.get::<&PreferredScale>().unwrap().0
++                        && update_output_scale(
+                             state.world.query_one(on_output.0).unwrap(),
+-                            OutputScaleFactor::Fractional(scale.0),
+-                        ) {
+-                            state.updated_outputs.push(on_output.0);
+-                        }
++                            OutputScaleFactor::Fractional(scale),
++                        )
++                    {
++                        state.scales_changed = true;
+                     }
+                 }
+                 cmd.insert_one(target, on_output);
+@@ -302,13 +288,17 @@ impl SurfaceEvents {
+         let placed = pending.is_some();
+ 
+         if let Some(pending) = pending.filter(|_| !outdated) {
++            if let SurfaceRole::Popup(Some(popup)) = &mut *data.get::<&mut SurfaceRole>().unwrap() {
++                popup.placed = pending;
++            }
+             let mut query = data.query::<(
+                 &SurfaceScaleFactor,
+                 &x::Window,
+                 &mut WindowData,
+                 &SurfaceRole,
++                Option<&OnOutput>,
+             )>();
+-            let (scale_factor, window, window_data, role) = query.get().unwrap();
++            let (scale_factor, window, window_data, role, stands_on) = query.get().unwrap();
+ 
+             let window = *window;
+             let offset = &window_data.output_offset;
+@@ -316,22 +306,24 @@ impl SurfaceEvents {
+                 ((place as f64 * scale_factor.0) as i32 + offset).max(offset.min(0))
+             };
+             let (x, y) = (spot(pending.x, offset.x), spot(pending.y, offset.y));
++            let mut logical = window_data.logical_size(scale_factor.0);
+             let width = match pending.width {
+                 0 => window_data.attrs.dims.width,
+-                w => 1.max((w as f64 * scale_factor.0) as u16),
++                w => {
++                    logical.0 = w;
++                    1.max((w as f64 * scale_factor.0) as u16)
++                }
+             };
+             let height = if pending.height > 0 {
+                 let mut logical_height = pending.height;
+                 if let SurfaceRole::Toplevel(Some(toplevel)) = role
+                     && let Some(d) = &toplevel.decoration.satellite
++                    && d.will_draw_decorations(logical.0)
+                 {
+-                    let surface_width = (width as f64 / scale_factor.0).ceil() as i32;
+-                    if d.will_draw_decorations(surface_width) {
+-                        logical_height = (logical_height
+-                            - DecorationsDataSatellite::TITLEBAR_HEIGHT)
+-                            .max(DecorationsDataSatellite::TITLEBAR_HEIGHT);
+-                    }
++                    logical_height = (logical_height - DecorationsDataSatellite::TITLEBAR_HEIGHT)
++                        .max(DecorationsDataSatellite::TITLEBAR_HEIGHT);
+                 }
++                logical.1 = logical_height;
+                 1.max((logical_height as f64 * scale_factor.0) as u16)
+             } else {
+                 window_data.attrs.dims.height
+@@ -342,20 +334,21 @@ impl SurfaceEvents {
+                 data.get::<&WlSurface>().unwrap().id(),
+             );
+ 
+-            let rounded = WindowDims {
+-                x: x as i16,
+-                y: y as i16,
+-                width,
+-                height,
+-            };
+-            window_data.attrs.dims = match role {
+-                SurfaceRole::Popup(Some(popup)) => {
+-                    popup
+-                        .asked
+-                        .kept_in(pending, scale_factor.0, offset, rounded)
+-                }
+-                _ => rounded,
+-            };
++            let mut place = ((x, y), (width, height));
++            if let SurfaceRole::Popup(Some(popup)) = role {
++                place = popup.asked.kept_in(pending, offset, place);
++            }
++            window_data.stands_at(place.0);
++            (window_data.attrs.dims.width, window_data.attrs.dims.height) = place.1;
++            window_data.is_told(logical, scale_factor.0);
++            if let SurfaceRole::Toplevel(Some(toplevel)) = role
++                && toplevel.fullscreen
++            {
++                let screens =
++                    screen_sizes(&state.world, &state.global_output_offset, scale_factor.0);
++                let stands_on = stands_on.map(|output| output.0);
++                window_data.fills(&screens, stands_on, scale_factor.0);
++            }
+             let pending = PendingSurfaceState::from(window_data.attrs.dims);
+             drop(query);
+             state.world.insert_one(target, pending).unwrap();
+@@ -364,11 +357,12 @@ impl SurfaceEvents {
+             update_surface_viewport(&state.world, state.world.query_one(target).unwrap());
+         }
+ 
+-        let (surface, pictures) = state
++        let mut query = state
+             .world
+-            .query_one_mut::<(&client::wl_surface::WlSurface, &mut Pictures)>(target)
++            .query_one::<(&client::wl_surface::WlSurface, &mut Pictures)>(target)
+             .unwrap();
+-        std::mem::take(&mut pictures.committed).commit(surface, &state.qh);
++        let (surface, pictures) = query.get().unwrap();
++        std::mem::take(&mut pictures.committed).commit(surface, &state.telling());
+     }
+ 
+     fn toplevel_event<C: XConnection>(
+@@ -489,11 +483,9 @@ pub(super) fn update_surface_viewport(
+     )>,
+ ) {
+     let (window_data, viewport, scale_factor, mut role, surface) = surface_query.get().unwrap();
+-    let dims = &window_data.attrs.dims;
+     let size_hints = &window_data.attrs.size_hints;
+ 
+-    let width = (dims.width as f64 / scale_factor.0).ceil() as i32;
+-    let height = (dims.height as f64 / scale_factor.0).ceil() as i32;
++    let (width, height) = window_data.logical_size(scale_factor.0);
+     if width > 0 && height > 0 {
+         viewport.set_destination(width, height);
+     }
+@@ -1020,13 +1012,26 @@ fn get_output_name(output: Option<&OnOutput>, world: &World) -> Option<String> {
+ pub(super) enum OutputScaleFactor {
+     Output(i32),
+     Fractional(f64),
++    Measured(f64),
+ }
+ 
+ impl OutputScaleFactor {
+     pub(super) fn get(&self) -> f64 {
+         match *self {
+             Self::Output(o) => o as _,
+-            Self::Fractional(f) => f,
++            Self::Fractional(f) | Self::Measured(f) => f,
++        }
++    }
++
++    pub(super) fn is_measured(&self) -> bool {
++        matches!(self, Self::Measured(_))
++    }
++
++    fn rank(&self) -> u8 {
++        match self {
++            Self::Output(_) => 0,
++            Self::Fractional(_) => 1,
++            Self::Measured(_) => 2,
+         }
+     }
+ }
+@@ -1040,46 +1045,161 @@ fn update_output_scale(
+         return false;
+     };
+ 
+-    if matches!(output_scale, OutputScaleFactor::Fractional(..))
+-        && matches!(factor, OutputScaleFactor::Output(..))
+-    {
++    if factor.rank() < output_scale.rank() {
+         return false;
+     }
+ 
+-    if *output_scale != factor {
+-        *output_scale = factor;
+-        return true;
+-    }
+-
+-    false
++    let was = std::mem::replace(output_scale, factor);
++    was != factor
+ }
+ 
+ enum OutputDimensionsSource {
+-    // The data in this variant is the values needed for the wl_output.geometry event.
+-    Wl {
+-        physical_width: i32,
+-        physical_height: i32,
+-        subpixel: WEnum<client::wl_output::Subpixel>,
+-        make: String,
+-        model: String,
+-        transform: WEnum<client::wl_output::Transform>,
+-    },
++    Wl,
+     Xdg,
+ }
+ 
++struct OutputGeometry {
++    physical_width: i32,
++    physical_height: i32,
++    subpixel: WEnum<client::wl_output::Subpixel>,
++    make: String,
++    model: String,
++    transform: WEnum<client::wl_output::Transform>,
++}
++
+ pub(super) struct OutputDimensions {
+     source: OutputDimensionsSource,
++    geometry: OutputGeometry,
++    known: bool,
+     pub x: i32,
+     pub y: i32,
+     pub width: i32,
+     pub height: i32,
++    refresh: i32,
+     rotated_90: bool,
++    logical: Option<(i32, i32)>,
++    pub laid: WindowOutputOffset,
++    told: Option<(WindowOutputOffset, (i32, i32))>,
++}
++
++impl OutputDimensions {
++    fn measured(&self) -> Option<f64> {
++        let (width, height) = self.logical?;
++        let width = if self.rotated_90 { height } else { width };
++        (width > 0 && self.width > 0)
++            .then(|| (self.width as f64 / width as f64 * 120.0).round() / 120.0)
++    }
++
++    pub(super) fn laid_out(&self, its: &OutputScaleFactor, all: f64) -> (i32, i32) {
++        let laid = |length: i32| (length as f64 * all / its.get()).round() as i32;
++        (laid(self.width), laid(self.height))
++    }
++
++    pub(super) fn turned(&self, (width, height): (i32, i32)) -> (i32, i32) {
++        if self.rotated_90 {
++            (height, width)
++        } else {
++            (width, height)
++        }
++    }
++
++    pub(super) fn lies(
++        &self,
++        its: &OutputScaleFactor,
++        from: &GlobalOutputOffset,
++        all: f64,
++    ) -> (Edge, Edge) {
++        let logical = self.logical.unwrap_or_else(|| {
++            let length = |pixels: i32| (pixels as f64 / its.get()).round() as i32;
++            self.turned((length(self.width), length(self.height)))
++        });
++        let pixels = self.turned(self.laid_out(its, all));
++        (
++            Edge {
++                from: self.x - from.x.value,
++                length: logical.0,
++                pixels: pixels.0,
++            },
++            Edge {
++                from: self.y - from.y.value,
++                length: logical.1,
++                pixels: pixels.1,
++            },
++        )
++    }
++}
++
++#[derive(Clone, Copy)]
++pub(super) struct Edge {
++    from: i32,
++    length: i32,
++    pixels: i32,
++}
++
++impl Edge {
++    pub(super) fn end(&self) -> i32 {
++        self.from + self.length
++    }
++
++    fn runs_beside(&self, other: &Edge) -> bool {
++        self.from < other.end() && other.from < self.end()
++    }
++}
++
++pub(super) fn laid_side_by_side(screens: &[(Edge, Edge)], all: f64) -> Vec<WindowOutputOffset> {
++    let (across, down): (Vec<Edge>, Vec<Edge>) = screens.iter().copied().unzip();
++    let x = laid_along(
++        &across,
++        all,
++        |one, other| down[one].runs_beside(&down[other]),
++        |_, _| false,
++    );
++    let y = laid_along(
++        &down,
++        all,
++        |one, other| across[one].runs_beside(&across[other]),
++        |one, other| {
++            x[one] < x[other] + across[other].pixels && x[other] < x[one] + across[one].pixels
++        },
++    );
++    let corners = x.iter().zip(y);
++    corners.map(|(&x, y)| WindowOutputOffset { x, y }).collect()
++}
++
++fn laid_along(
++    edges: &[Edge],
++    all: f64,
++    neighbours: impl Fn(usize, usize) -> bool,
++    would_overlap: impl Fn(usize, usize) -> bool,
++) -> Vec<i32> {
++    let mut order: Vec<usize> = (0..edges.len()).collect();
++    order.sort_by_key(|&edge| edges[edge].from);
++    let mut laid = vec![0; edges.len()];
++    for (nth, &at) in order.iter().enumerate() {
++        let from = edges[at].from;
++        let (mut touches, mut free) = (None, i32::MIN);
++        for &before in &order[..nth] {
++            let (end, pixel) = (edges[before].end(), laid[before] + edges[before].pixels);
++            let neighbour = neighbours(before, at);
++            if end > from || !(neighbour || would_overlap(before, at)) {
++                continue;
++            }
++            free = free.max(pixel);
++            if neighbour && end == from {
++                touches = touches.max(Some(pixel));
++            }
++        }
++        let scaled = (from as f64 * all).round() as i32;
++        laid[at] = touches.unwrap_or(scaled).max(free);
++    }
++    laid
+ }
+ 
+ impl Default for OutputDimensions {
+     fn default() -> Self {
+         Self {
+-            source: OutputDimensionsSource::Wl {
++            source: OutputDimensionsSource::Wl,
++            geometry: OutputGeometry {
+                 physical_height: 0,
+                 physical_width: 0,
+                 subpixel: WEnum::Value(client::wl_output::Subpixel::Unknown),
+@@ -1087,15 +1207,65 @@ impl Default for OutputDimensions {
+                 model: "<unknown>".to_string(),
+                 transform: WEnum::Value(client::wl_output::Transform::Normal),
+             },
++            known: false,
+             x: 0,
+             y: 0,
+             width: 0,
+             height: 0,
++            refresh: 0,
+             rotated_90: false,
++            logical: None,
++            laid: WindowOutputOffset::default(),
++            told: None,
+         }
+     }
+ }
+ 
++pub(super) fn known_outputs(
++    world: &mut World,
++) -> impl Iterator<Item = (Entity, (&OutputDimensions, &OutputScaleFactor))> {
++    world
++        .query_mut::<(&OutputDimensions, &OutputScaleFactor)>()
++        .into_iter()
++        .filter(|(_, (dimensions, _))| dimensions.known)
++}
++
++pub(super) fn screen_sizes(world: &World, from: &GlobalOutputOffset, all: f64) -> Vec<ScreenSize> {
++    world
++        .query::<(&OutputDimensions, &OutputScaleFactor)>()
++        .iter()
++        .map(|(screen, (dimensions, its))| {
++            let (across, down) = dimensions.lies(its, from, all);
++            ScreenSize {
++                screen,
++                logical: (across.length, down.length),
++                pixels: (across.pixels as u16, down.pixels as u16),
++            }
++        })
++        .collect()
++}
++
++fn measure_output<C: XConnection>(output: Entity, state: &mut ServerState<C>) {
++    if state.fractional_scale.is_none() {
++        return;
++    }
++    let measured = state
++        .world
++        .get::<&OutputDimensions>(output)
++        .ok()
++        .and_then(|dimensions| dimensions.measured());
++    let Some(scale) = measured else {
++        return;
++    };
++    state.measures = true;
++    if update_output_scale(
++        state.world.query_one(output).unwrap(),
++        OutputScaleFactor::Measured(scale),
++    ) {
++        state.scales_changed = true;
++    }
++}
++
+ fn update_output_offset(
+     output: Entity,
+     source: OutputDimensionsSource,
+@@ -1103,13 +1273,12 @@ fn update_output_offset(
+     y: i32,
+     state: &mut ServerState<impl XConnection>,
+ ) {
+-    let connection = &mut state.connection;
+     let state = &mut state.inner;
+     {
+         let Ok(mut dimensions) = state.world.get::<&mut OutputDimensions>(output) else {
+             return;
+         };
+-        if matches!(source, OutputDimensionsSource::Wl { .. })
++        if matches!(source, OutputDimensionsSource::Wl)
+             && matches!(dimensions.source, OutputDimensionsSource::Xdg)
+         {
+             return;
+@@ -1141,88 +1310,114 @@ fn update_output_offset(
+             state.world.get::<&WlOutput>(output).unwrap().id()
+         );
+     }
++}
+ 
+-    update_window_output_offsets(
+-        output,
+-        &state.global_output_offset,
+-        &state.world,
+-        connection,
+-    );
++pub(super) fn windows_follow_their_outputs<S: X11Selection>(
++    state: &InnerServerState<S>,
++    connection: &mut impl XConnection,
++) {
++    let mut query = state.world.query::<&OnOutput>();
++    let windows = query.iter().map(|(window, output)| (window, output.0));
++    let windows = windows.collect();
++    drop(query);
++    windows_follow(state, windows, connection);
+ }
+ 
+-fn update_window_output_offsets(
+-    output: Entity,
+-    global_output_offset: &GlobalOutputOffset,
+-    world: &World,
++fn windows_follow<S: X11Selection>(
++    state: &InnerServerState<S>,
++    windows: Vec<(Entity, Entity)>,
+     connection: &mut impl XConnection,
+ ) {
+-    let Ok(dimensions) = world.get::<&OutputDimensions>(output) else {
++    let (world, scale) = (&state.world, state.current_scale);
++    let screens = screen_sizes(world, &state.global_output_offset, scale);
++    let mut moved = HashMap::new();
++    for (entity, output) in windows {
++        let Ok(laid) = world
++            .get::<&OutputDimensions>(output)
++            .map(|output| output.laid)
++        else {
++            continue;
++        };
++        let mut query = world
++            .query_one::<(&x::Window, &mut WindowData, Option<&SurfaceRole>)>(entity)
++            .unwrap();
++        let Some((window, data, role)) = query.get() else {
++            continue;
++        };
++        let resized = match role {
++            Some(SurfaceRole::Popup(_)) => continue,
++            Some(SurfaceRole::Toplevel(Some(toplevel))) if toplevel.fullscreen => {
++                data.fills(&screens, Some(output), scale)
++            }
++            _ => false,
++        };
++        let was = data.output_offset;
++        data.update_output_offset(*window, laid, resized, connection);
++        if was != laid {
++            moved.insert(entity, (laid.x - was.x, laid.y - was.y));
++        }
++    }
++    if moved.is_empty() {
+         return;
+-    };
+-    let mut query = world.query::<(&x::Window, &mut WindowData, &OnOutput)>();
+-
+-    for (_, (window, data, _)) in query
+-        .into_iter()
+-        .filter(|(_, (_, _, on_output))| on_output.0 == output)
+-    {
+-        data.update_output_offset(
+-            *window,
+-            WindowOutputOffset {
+-                x: dimensions.x - global_output_offset.x.value,
+-                y: dimensions.y - global_output_offset.y.value,
+-            },
+-            connection,
+-        );
++    }
++    let mut popups = world.query::<(&x::Window, &mut WindowData, &SurfaceRole)>();
++    for (_, (window, data, role)) in popups.iter() {
++        if let SurfaceRole::Popup(Some(popup)) = role
++            && let Some(by) = moved.get(&popup.parent)
++        {
++            let from = data.output_offset;
++            let laid = WindowOutputOffset {
++                x: from.x + by.0,
++                y: from.y + by.1,
++            };
++            data.update_output_offset(*window, laid, false, connection);
++        }
+     }
+ }
+ 
+-pub(super) fn update_global_output_offset(
+-    output: Entity,
+-    global_output_offset: &GlobalOutputOffset,
+-    world: &World,
+-    connection: &mut impl XConnection,
+-) {
++pub(super) fn lay_output_out(output: Entity, scale: f64, world: &World) {
+     let entity = world.entity(output).unwrap();
+-    let mut query = entity.query::<(&OutputDimensions, &WlOutput)>();
+-    let Some((dimensions, server)) = query.get() else {
++    let mut query = entity.query::<(&mut OutputDimensions, &OutputScaleFactor, &WlOutput)>();
++    let Some((dimensions, its_scale, server)) = query.get() else {
+         return;
+     };
+ 
+-    let x = dimensions.x - global_output_offset.x.value;
+-    let y = dimensions.y - global_output_offset.y.value;
+-
+-    match &dimensions.source {
+-        OutputDimensionsSource::Wl {
+-            physical_width,
+-            physical_height,
+-            subpixel,
+-            make,
+-            model,
+-            transform,
+-        } => {
+-            server.geometry(
+-                x,
+-                y,
+-                *physical_width,
+-                *physical_height,
+-                convert_wenum(*subpixel),
+-                make.clone(),
+-                model.clone(),
+-                convert_wenum(*transform),
+-            );
+-        }
+-        OutputDimensionsSource::Xdg => {
+-            entity
+-                .get::<&XdgOutputServer>()
+-                .unwrap()
+-                .logical_position(x, y);
+-        }
++    if !dimensions.known {
++        return;
+     }
+ 
+-    server.done();
+-    drop(query);
++    let WindowOutputOffset { x, y } = dimensions.laid;
++    let size = dimensions.laid_out(its_scale, scale);
++    if dimensions.told.replace((dimensions.laid, size)) == Some((dimensions.laid, size)) {
++        return;
++    }
+ 
+-    update_window_output_offsets(output, global_output_offset, world, connection);
++    let geometry = &dimensions.geometry;
++    server.geometry(
++        x,
++        y,
++        geometry.physical_width,
++        geometry.physical_height,
++        convert_wenum(geometry.subpixel),
++        geometry.make.clone(),
++        geometry.model.clone(),
++        convert_wenum(geometry.transform),
++    );
++    let xdg = entity.get::<&XdgOutputServer>();
++    if let Some(xdg) = &xdg {
++        xdg.logical_position(x, y);
++    }
++    if dimensions.width > 0 {
++        server.mode(CURRENT, size.0, size.1, dimensions.refresh);
++        if let Some(xdg) = &xdg {
++            let (width, height) = dimensions.turned(size);
++            xdg.logical_size(width, height);
++        }
++    }
++    if let Some(xdg) = &xdg {
++        xdg.done();
++    }
++    server.done();
+ }
+ 
+ #[derive(Debug)]
+@@ -1243,16 +1438,55 @@ impl From<zxdg_output_v1::Event> for ObjectEvent {
+     }
+ }
+ 
++const MOST_TOLD: usize = 1024;
++const DONE_WITH_THE_OUTPUT: u32 = 3;
++
++#[derive(Default)]
++pub(super) struct ToldOfOutput(Vec<OutputEvent>);
++
+ impl Event for OutputEvent {
+     fn handle<C: XConnection>(self, target: Entity, state: &mut ServerState<C>) {
+-        match self {
+-            OutputEvent::Xdg(event) => Self::xdg_event(event, target, state),
+-            OutputEvent::Wl(event) => Self::wl_event(event, target, state),
++        let whole = self.is_the_last(state.world.entity(target).unwrap());
++        let told = {
++            let Ok(mut told) = state.world.get::<&mut ToldOfOutput>(target) else {
++                return;
++            };
++            told.0.push(self);
++            if !whole && told.0.len() < MOST_TOLD {
++                return;
++            }
++            std::mem::take(&mut told.0)
++        };
++        let newly_known = {
++            let dimensions = state.world.get::<&mut OutputDimensions>(target);
++            dimensions.is_ok_and(|mut dimensions| {
++                dimensions.told = None;
++                !std::mem::replace(&mut dimensions.known, true)
++            })
++        };
++        state.scales_changed |= newly_known;
++        for event in told {
++            match event {
++                OutputEvent::Xdg(event) => Self::xdg_event(event, target, state),
++                OutputEvent::Wl(event) => Self::wl_event(event, target, state),
++            }
+         }
++        measure_output(target, state);
++        state.global_offset_updated = true;
+     }
+ }
+ 
+ impl OutputEvent {
++    fn is_the_last(&self, output: hecs::EntityRef) -> bool {
++        match self {
++            Self::Wl(client::wl_output::Event::Done) => true,
++            Self::Xdg(zxdg_output_v1::Event::Done) => output
++                .get::<&XdgOutputClient>()
++                .is_some_and(|xdg| xdg.version() < DONE_WITH_THE_OUTPUT),
++            _ => false,
++        }
++    }
++
+     fn wl_event<C: XConnection>(
+         event: client::wl_output::Event,
+         target: Entity,
+@@ -1270,40 +1504,18 @@ impl OutputEvent {
+                 model,
+                 transform,
+             } => {
+-                update_output_offset(
+-                    target,
+-                    OutputDimensionsSource::Wl {
+-                        physical_width,
+-                        physical_height,
+-                        subpixel,
+-                        make: make.clone(),
+-                        model: model.clone(),
+-                        transform,
+-                    },
+-                    x,
+-                    y,
+-                    state,
+-                );
+-                let global_output_offset = state.global_output_offset;
+-
+-                let Ok((output, dimensions, xdg)) = state.world.query_one_mut::<(
+-                    &WlOutput,
+-                    &mut OutputDimensions,
+-                    Option<&XdgOutputServer>,
+-                )>(target) else {
++                update_output_offset(target, OutputDimensionsSource::Wl, x, y, state);
++                let Ok(mut dimensions) = state.world.get::<&mut OutputDimensions>(target) else {
+                     return;
+                 };
+-
+-                output.geometry(
+-                    x - global_output_offset.x.value,
+-                    y - global_output_offset.y.value,
++                dimensions.geometry = OutputGeometry {
+                     physical_width,
+                     physical_height,
+-                    convert_wenum(subpixel),
++                    subpixel,
+                     make,
+                     model,
+-                    convert_wenum(transform),
+-                );
++                    transform,
++                };
+                 dimensions.rotated_90 = transform.into_result().is_ok_and(|t| {
+                     matches!(
+                         t,
+@@ -1313,13 +1525,6 @@ impl OutputEvent {
+                             | client::wl_output::Transform::Flipped270
+                     )
+                 });
+-                if let Some(xdg) = xdg {
+-                    if dimensions.rotated_90 {
+-                        xdg.logical_size(dimensions.height, dimensions.width);
+-                    } else {
+-                        xdg.logical_size(dimensions.width, dimensions.height);
+-                    }
+-                }
+             }
+             Event::Mode {
+                 flags,
+@@ -1327,30 +1532,24 @@ impl OutputEvent {
+                 height,
+                 refresh,
+             } => {
+-                let Ok((output, dimensions, xdg)) = state.world.query_one_mut::<(
+-                    &WlOutput,
+-                    &mut OutputDimensions,
+-                    Option<&XdgOutputServer>,
+-                )>(target) else {
++                let Ok((output, dimensions)) = state
++                    .world
++                    .query_one_mut::<(&WlOutput, &mut OutputDimensions)>(target)
++                else {
+                     return;
+                 };
+ 
+-                if flags
++                let current = flags
+                     .into_result()
+-                    .is_ok_and(|f| f.contains(client::wl_output::Mode::Current))
+-                {
+-                    dimensions.width = width;
+-                    dimensions.height = height;
+-                    debug!("{} dimensions: {width}x{height}", output.id());
+-                }
+-                output.mode(convert_wenum(flags), width, height, refresh);
+-                if let Some(xdg) = xdg {
+-                    if dimensions.rotated_90 {
+-                        xdg.logical_size(dimensions.height, dimensions.width);
+-                    } else {
+-                        xdg.logical_size(dimensions.width, dimensions.height);
+-                    }
++                    .is_ok_and(|f| f.contains(client::wl_output::Mode::Current));
++                if !current {
++                    output.mode(convert_wenum(flags), width, height, refresh);
++                    return;
+                 }
++                dimensions.width = width;
++                dimensions.height = height;
++                dimensions.refresh = refresh;
++                debug!("{} dimensions: {width}x{height}", output.id());
+             }
+             Event::Scale { factor } => {
+                 debug!(
+@@ -1361,7 +1560,7 @@ impl OutputEvent {
+                     state.world.query_one(target).unwrap(),
+                     OutputScaleFactor::Output(factor),
+                 ) {
+-                    state.updated_outputs.push(target);
++                    state.scales_changed = true;
+                 }
+                 if state.fractional_scale.is_none() {
+                     state.world.get::<&WlOutput>(target).unwrap().scale(factor);
+@@ -1375,18 +1574,7 @@ impl OutputEvent {
+                     .name(name.clone());
+                 state.world.insert(target, (OutputName(name),)).unwrap();
+             }
+-            Event::Done => {
+-                let Ok((output, xdg)) = state
+-                    .world
+-                    .query_one_mut::<(&WlOutput, Option<&XdgOutputServer>)>(target)
+-                else {
+-                    return;
+-                };
+-                if let Some(xdg) = xdg {
+-                    xdg.done();
+-                }
+-                output.done();
+-            }
++            Event::Done => {}
+             _ => simple_event_shunt! {
+                 state.world.get::<&WlOutput>(target).unwrap(),
+                 event: client::wl_output::Event => [
+@@ -1406,34 +1594,16 @@ impl OutputEvent {
+         match event {
+             Event::LogicalPosition { x, y } => {
+                 update_output_offset(target, OutputDimensionsSource::Xdg, x, y, state);
+-                if !state.global_offset_updated {
+-                    state
+-                        .world
+-                        .get::<&XdgOutputServer>(target)
+-                        .unwrap()
+-                        .logical_position(
+-                            x - state.global_output_offset.x.value,
+-                            y - state.global_output_offset.y.value,
+-                        );
+-                }
+             }
+-            Event::LogicalSize { .. } => {
+-                let Ok((xdg, dimensions)) = state
+-                    .world
+-                    .query_one_mut::<(&XdgOutputServer, &OutputDimensions)>(target)
+-                else {
+-                    return;
+-                };
+-                if dimensions.rotated_90 {
+-                    xdg.logical_size(dimensions.height, dimensions.width);
+-                } else {
+-                    xdg.logical_size(dimensions.width, dimensions.height);
++            Event::LogicalSize { width, height } => {
++                if let Ok(mut dimensions) = state.world.get::<&mut OutputDimensions>(target) {
++                    dimensions.logical = Some((width, height));
+                 }
+             }
++            Event::Done => {}
+             _ => simple_event_shunt! {
+                 state.world.get::<&XdgOutputServer>(target).unwrap(),
+                 event: zxdg_output_v1::Event => [
+-                    Done,
+                     Name { name },
+                     Description { description }
+                 ]
+diff --git a/src/server/mod.rs b/src/server/mod.rs
+index 7b38f73..61f927f 100644
+--- a/src/server/mod.rs
++++ b/src/server/mod.rs
+@@ -53,7 +53,7 @@ use wayland_protocols::{
+             zwp_tablet_pad_v2, zwp_tablet_seat_v2, zwp_tablet_tool_v2, zwp_tablet_v2,
+         },
+         tablet::zv2::server::zwp_tablet_manager_v2::ZwpTabletManagerV2,
+-        viewporter::client::wp_viewporter::WpViewporter,
++        viewporter::client::{wp_viewport::WpViewport, wp_viewporter::WpViewporter},
+     },
+     xdg::{
+         shell::client::{
+@@ -134,9 +134,33 @@ struct WindowData {
+     mapped: bool,
+     attrs: WindowAttributes,
+     output_offset: WindowOutputOffset,
++    meant: (i32, i32),
++    told: ToldSize,
+     activation_token: Option<String>,
+ }
+ 
++#[derive(Debug, Default)]
++struct ToldSize {
++    scale: f64,
++    width: (u16, i32),
++    height: (u16, i32),
++    of_a_screen: bool,
++}
++
++struct ScreenSize {
++    screen: Entity,
++    logical: (i32, i32),
++    pixels: (u16, u16),
++}
++
++fn in_pixels(length: i32, scale: f64) -> u16 {
++    1.max((f64::from(length) * scale) as u16)
++}
++
++fn within_reach(at: i32) -> i16 {
++    at.clamp(i16::MIN.into(), i16::MAX.into()) as i16
++}
++
+ impl WindowData {
+     fn new(override_redirect: bool, dims: WindowDims, activation_token: Option<String>) -> Self {
+         Self {
+@@ -148,31 +172,95 @@ impl WindowData {
+                 ..Default::default()
+             },
+             output_offset: WindowOutputOffset::default(),
++            meant: (0, 0),
++            told: ToldSize::default(),
+             activation_token,
+         }
+     }
+ 
++    fn logical_size(&self, scale: f64) -> (i32, i32) {
++        let same_scale = self.told.scale == scale;
++        let logical = |pixels: u16, (told, logical): (u16, i32)| {
++            if same_scale && pixels == told {
++                logical
++            } else {
++                (f64::from(pixels) / scale).ceil() as i32
++            }
++        };
++        let dims = &self.attrs.dims;
++        (
++            logical(dims.width, self.told.width),
++            logical(dims.height, self.told.height),
++        )
++    }
++
++    fn is_told(&mut self, logical: (i32, i32), scale: f64) {
++        self.told = ToldSize {
++            scale,
++            width: (self.attrs.dims.width, logical.0),
++            height: (self.attrs.dims.height, logical.1),
++            of_a_screen: false,
++        };
++    }
++
++    fn fills(&mut self, screens: &[ScreenSize], stands_on: Option<Entity>, scale: f64) -> bool {
++        let logical = self.logical_size(scale);
++        let filled = screens.iter().find(|screen| {
++            screen.logical == logical && stands_on.is_none_or(|on| on == screen.screen)
++        });
++        let was = (self.attrs.dims.width, self.attrs.dims.height);
++        let pixels = match filled {
++            Some(screen) => screen.pixels,
++            None if self.told.of_a_screen && was == (self.told.width.0, self.told.height.0) => {
++                (in_pixels(logical.0, scale), in_pixels(logical.1, scale))
++            }
++            None => return false,
++        };
++        (self.attrs.dims.width, self.attrs.dims.height) = pixels;
++        self.is_told(logical, scale);
++        self.told.of_a_screen = filled.is_some();
++        was != pixels
++    }
++
++    fn spot(&self) -> (i32, i32) {
++        let meant = |told: i16, meant: i32| {
++            if within_reach(meant) == told {
++                meant
++            } else {
++                told.into()
++            }
++        };
++        let dims = &self.attrs.dims;
++        (meant(dims.x, self.meant.0), meant(dims.y, self.meant.1))
++    }
++
++    fn stands_at(&mut self, spot: (i32, i32)) {
++        self.meant = spot;
++        self.attrs.dims.x = within_reach(spot.0);
++        self.attrs.dims.y = within_reach(spot.1);
++    }
++
+     fn update_output_offset<C: XConnection>(
+         &mut self,
+         window: x::Window,
+         offset: WindowOutputOffset,
++        resized: bool,
+         connection: &mut C,
+     ) {
+         log::trace!(target: "output_offset", "offset: {offset:?}");
+-        if offset == self.output_offset {
++        if offset == self.output_offset && !resized {
+             return;
+         }
+ 
+-        let dims = &mut self.attrs.dims;
+-        dims.x += (offset.x - self.output_offset.x) as i16;
+-        dims.y += (offset.y - self.output_offset.y) as i16;
+-        self.output_offset = offset;
++        let (x, y) = self.spot();
++        let was = std::mem::replace(&mut self.output_offset, offset);
++        self.stands_at((x + offset.x - was.x, y + offset.y - was.y));
+ 
+         if connection.set_window_dims(
+             window,
+             PendingSurfaceState {
+-                x: dims.x as i32,
+-                y: dims.y as i32,
++                x: self.attrs.dims.x as i32,
++                y: self.attrs.dims.y as i32,
+                 width: self.attrs.dims.width as _,
+                 height: self.attrs.dims.height as _,
+             },
+@@ -183,7 +271,31 @@ impl WindowData {
+ }
+ 
+ #[derive(PartialEq, Eq)]
+-struct Buffer(client::wl_buffer::WlBuffer);
++struct Buffer(client::wl_buffer::WlBuffer, Option<(i32, i32)>);
++
++#[derive(Default)]
++struct PointerPicture(Option<(i32, i32)>);
++
++const NO_SIZE: (i32, i32) = (-1, -1);
++
++struct ShownPointer {
++    serial: u32,
++    picture: Entity,
++    hotspot: (i32, i32),
++}
++
++impl PointerPicture {
++    fn fits(&mut self, pictures: &Pictures, viewport: &WpViewport, scale: f64) -> bool {
++        let scaled = |length: i32| (f64::from(length) / scale).ceil() as i32;
++        let size = pictures.size.map(|(x, y)| (scaled(x), scaled(y)));
++        if std::mem::replace(&mut self.0, size) == size {
++            return false;
++        }
++        let (width, height) = size.unwrap_or(NO_SIZE);
++        viewport.set_destination(width, height);
++        true
++    }
++}
+ 
+ impl Drop for Buffer {
+     fn drop(&mut self) {
+@@ -199,6 +311,48 @@ impl Drop for Region {
+     }
+ }
+ 
++type Area = (bool, [i32; 4]);
++
++fn scaled_down((added, [x, y, width, height]): Area, scale: f64) -> [i32; 4] {
++    let span = |from: i32, length: i32| {
++        let (from, to) = (f64::from(from), f64::from(from) + f64::from(length));
++        let (from, to) = if added {
++            ((from / scale).floor(), (to / scale).ceil())
++        } else {
++            ((from / scale).ceil(), (to / scale).floor())
++        };
++        (from as i32, (to - from).max(0.0) as i32)
++    };
++    let ((x, width), (y, height)) = (span(x, width), span(y, height));
++    [x, y, width, height]
++}
++
++struct Telling<'a> {
++    compositor: &'a client::wl_compositor::WlCompositor,
++    qh: &'a QueueHandle<MyWorld>,
++    scale: f64,
++}
++
++impl Telling<'_> {
++    fn region(&self, areas: &[Area]) -> Region {
++        let region = self.compositor.create_region(self.qh, ());
++        for &area in areas {
++            let [x, y, width, height] = scaled_down(area, self.scale);
++            if area.0 {
++                region.add(x, y, width, height);
++            } else {
++                region.subtract(x, y, width, height);
++            }
++        }
++        Region(region)
++    }
++
++    fn where_it_listens(&self, surface: &client::wl_surface::WlSurface, areas: Option<&[Area]>) {
++        let region = areas.map(|areas| self.region(areas));
++        surface.set_input_region(region.as_ref().map(|region| &region.0));
++    }
++}
++
+ struct SurfaceAttach {
+     buffer: Option<Arc<Buffer>>,
+     x: i32,
+@@ -207,6 +361,7 @@ struct SurfaceAttach {
+ 
+ const MOST_DAMAGE: usize = 256;
+ const MOST_FRAMES: usize = 64;
++const MOST_REACH: f64 = 32_000.0;
+ 
+ fn frame_time() -> u32 {
+     static START: LazyLock<Instant> = LazyLock::new(Instant::now);
+@@ -218,7 +373,7 @@ struct Picture {
+     attach: Option<SurfaceAttach>,
+     damage: Vec<[i32; 4]>,
+     frames: VecDeque<WlCallback>,
+-    region: Option<Option<Region>>,
++    listens: Option<Option<Vec<Area>>>,
+     scale: Option<i32>,
+ }
+ 
+@@ -234,7 +389,7 @@ impl Picture {
+     fn followed_by(&mut self, next: Picture) -> Option<Arc<Buffer>> {
+         next.damage.into_iter().for_each(|area| self.damaged(area));
+         self.frames.extend(next.frames);
+-        self.region = next.region.or(self.region.take());
++        self.listens = next.listens.or(self.listens.take());
+         self.scale = next.scale.or(self.scale);
+         let next = next.attach?;
+         let new = next.buffer.clone();
+@@ -242,26 +397,26 @@ impl Picture {
+         old.filter(|old| new.as_ref() != Some(old))
+     }
+ 
+-    fn tell(&mut self, surface: &client::wl_surface::WlSurface, qh: &QueueHandle<MyWorld>) {
++    fn tell(&mut self, surface: &client::wl_surface::WlSurface, telling: &Telling) {
+         if let Some(SurfaceAttach { buffer, x, y }) = &self.attach {
+             surface.attach(buffer.as_ref().map(|buffer| &buffer.0), *x, *y);
+         }
+         for [x, y, width, height] in self.damage.drain(..) {
+             surface.damage_buffer(x, y, width, height);
+         }
+-        if let Some(region) = &self.region {
+-            surface.set_input_region(region.as_ref().map(|region| &region.0));
++        if let Some(listens) = &self.listens {
++            telling.where_it_listens(surface, listens.as_deref());
+         }
+         if let Some(scale) = self.scale {
+             surface.set_buffer_scale(scale);
+         }
+         if !self.frames.is_empty() {
+-            surface.frame(qh, std::mem::take(&mut self.frames));
++            surface.frame(telling.qh, std::mem::take(&mut self.frames));
+         }
+     }
+ 
+-    fn commit(mut self, surface: &client::wl_surface::WlSurface, qh: &QueueHandle<MyWorld>) {
+-        self.tell(surface, qh);
++    fn commit(mut self, surface: &client::wl_surface::WlSurface, telling: &Telling) {
++        self.tell(surface, telling);
+         surface.commit();
+     }
+ }
+@@ -271,6 +426,8 @@ struct Pictures {
+     asked: Picture,
+     committed: Picture,
+     last: Weak<Buffer>,
++    size: Option<(i32, i32)>,
++    listens: Option<Vec<Area>>,
+ }
+ 
+ impl Pictures {
+@@ -347,8 +504,10 @@ struct ToplevelData {
+ 
+ #[derive(Debug)]
+ struct PopupData {
++    parent: Entity,
+     popup: XdgPopup,
+     positioner: XdgPositioner,
++    placed: PendingSurfaceState,
+     asked: PopupPlace,
+     asks: u32,
+     answered: u32,
+@@ -357,31 +516,46 @@ struct PopupData {
+ 
+ #[derive(Debug)]
+ struct PopupPlace {
+-    dims: WindowDims,
+-    scale: f64,
++    spot: (i32, i32),
++    size: (u16, u16),
+     place: PendingSurfaceState,
+ }
+ 
+ impl PopupPlace {
+-    fn new(dims: WindowDims, origin: (i16, i16), scale: f64) -> Self {
+-        let dims = WindowDims {
+-            x: dims.x.saturating_sub(origin.0),
+-            y: dims.y.saturating_sub(origin.1),
+-            ..dims
+-        };
++    fn new(dims: WindowDims, origin: WindowOutputOffset, scale: f64) -> Self {
++        let spot = (i32::from(dims.x) - origin.x, i32::from(dims.y) - origin.y);
+         let logical = |length: i32| f64::from(length) / scale;
+         Self {
+-            dims,
+-            scale,
++            spot,
++            size: (dims.width, dims.height),
+             place: PendingSurfaceState {
+-                x: logical(dims.x.into()) as i32,
+-                y: logical(dims.y.into()) as i32,
++                x: logical(spot.0) as i32,
++                y: logical(spot.1) as i32,
+                 width: 1.max(logical(dims.width.into()).ceil() as i32),
+                 height: 1.max(logical(dims.height.into()).ceil() as i32),
+             },
+         }
+     }
+ 
++    fn rescaled(place: PendingSurfaceState, scale: f64) -> Self {
++        let spot = |at: i32| {
++            let at = f64::from(at) * scale;
++            at.abs().ceil().copysign(at) as i32
++        };
++        Self {
++            spot: (spot(place.x), spot(place.y)),
++            size: (
++                in_pixels(place.width, scale),
++                in_pixels(place.height, scale),
++            ),
++            place,
++        }
++    }
++
++    fn on(&self, offset: &WindowOutputOffset) -> (i32, i32) {
++        (self.spot.0 + offset.x, self.spot.1 + offset.y)
++    }
++
+     fn put_on(&self, positioner: &XdgPositioner) {
+         positioner.set_offset(self.place.x, self.place.y);
+         positioner.set_size(self.place.width, self.place.height);
+@@ -390,28 +564,24 @@ impl PopupPlace {
+     fn kept_in(
+         &self,
+         place: PendingSurfaceState,
+-        scale: f64,
+         offset: &WindowOutputOffset,
+-        rounded: WindowDims,
+-    ) -> WindowDims {
+-        if scale != self.scale {
+-            return rounded;
+-        }
+-        let spot = |asked: i16, same: bool, offset: i32, rounded: i16| {
+-            if same {
+-                (i32::from(asked) + offset) as i16
+-            } else {
+-                rounded
+-            }
+-        };
+-        let size = |asked: u16, same: bool, rounded: u16| if same { asked } else { rounded };
+-        let (asked, same) = (self.dims, self.place);
+-        WindowDims {
+-            x: spot(asked.x, place.x == same.x, offset.x, rounded.x),
+-            y: spot(asked.y, place.y == same.y, offset.y, rounded.y),
+-            width: size(asked.width, place.width == same.width, rounded.width),
+-            height: size(asked.height, place.height == same.height, rounded.height),
++        rounded: ((i32, i32), (u16, u16)),
++    ) -> ((i32, i32), (u16, u16)) {
++        let (spot, same) = (self.on(offset), self.place);
++        let (mut at, mut size) = rounded;
++        if place.x == same.x {
++            at.0 = spot.0;
++        }
++        if place.y == same.y {
++            at.1 = spot.1;
++        }
++        if place.width == same.width {
++            size.0 = self.size.0;
++        }
++        if place.height == same.height {
++            size.1 = self.size.1;
+         }
++        (at, size)
+     }
+ }
+ 
+@@ -653,9 +823,11 @@ pub struct InnerServerState<S: X11Selection> {
+     activation_state: Option<ActivationState>,
+     global_output_offset: GlobalOutputOffset,
+     global_offset_updated: bool,
+-    updated_outputs: Vec<Entity>,
++    scales_changed: bool,
+     new_scale: Option<f64>,
+     current_scale: f64,
++    measures: bool,
++    one_size: bool,
+     dnd_surface: Option<Entity>,
+     x11_drag: dnd::X11Drag,
+ }
+@@ -764,9 +936,11 @@ impl<S: X11Selection> ServerState<NoConnection<S>> {
+                 },
+             },
+             global_offset_updated: false,
+-            updated_outputs: Vec::new(),
++            scales_changed: false,
+             new_scale: None,
+             current_scale: 1.0,
++            measures: false,
++            one_size: false,
+             dnd_surface: None,
+             x11_drag: dnd::X11Drag::default(),
+             decoration_manager,
+@@ -820,12 +994,19 @@ impl<C: XConnection> ServerState<C> {
+                 warn!("could not handle clientside event: stale object");
+                 continue;
+             }
++            if !matches!(event, ObjectEvent::Output(_))
++                && (self.scales_changed || self.global_offset_updated)
++            {
++                self.screens_follow();
++            }
+             if let Some(event) = self.after_the_drag(target, event) {
+                 event.handle(target, self);
+             }
+         }
+         self.world.waits_with(events);
+ 
++        self.screens_follow();
++
+         let query = self
+             .world
+             .query_mut::<(&x::Window, &WindowData)>()
+@@ -841,85 +1022,6 @@ impl<C: XConnection> ServerState<C> {
+                 .unwrap();
+         }
+ 
+-        if self.global_output_offset.x.owner.is_none()
+-            || self.global_output_offset.y.owner.is_none()
+-        {
+-            self.calc_global_output_offset();
+-            self.global_offset_updated = true;
+-        }
+-        if self.global_offset_updated {
+-            debug!(
+-                target: "output_offset",
+-                "updated global output offset: {}x{}",
+-                self.global_output_offset.x.value, self.global_output_offset.y.value
+-            );
+-            let state = &self.inner;
+-            for (e, _) in state.world.query::<&WlOutput>().iter() {
+-                event::update_global_output_offset(
+-                    e,
+-                    &state.global_output_offset,
+-                    &state.world,
+-                    &mut self.connection,
+-                );
+-            }
+-            self.global_offset_updated = false;
+-        }
+-
+-        if !self.updated_outputs.is_empty() {
+-            for output in std::mem::take(&mut self.updated_outputs).iter() {
+-                let Ok(output_scale) = self.world.get::<&OutputScaleFactor>(*output) else {
+-                    continue;
+-                };
+-                if matches!(*output_scale, OutputScaleFactor::Output(..)) {
+-                    let mut surface_query = self
+-                        .world
+-                        .query::<(&OnOutput, &mut SurfaceScaleFactor)>()
+-                        .with::<(&WindowData, &WlSurface)>();
+-
+-                    let mut surfaces = vec![];
+-                    for (surface, (OnOutput(s_output), surface_scale)) in surface_query.iter() {
+-                        if s_output == output {
+-                            surface_scale.0 = output_scale.get();
+-                            surfaces.push(surface);
+-                        }
+-                    }
+-
+-                    drop(surface_query);
+-                    for surface in surfaces {
+-                        update_surface_viewport(
+-                            &self.world,
+-                            self.world.query_one(surface).unwrap(),
+-                        );
+-                    }
+-                }
+-            }
+-
+-            let mut mixed_scale = false;
+-            let mut scale;
+-
+-            let mut outputs = self.world.query_mut::<&OutputScaleFactor>().into_iter();
+-            if let Some((_, output_scale)) = outputs.next() {
+-                scale = output_scale.get();
+-
+-                for (_, output_scale) in outputs {
+-                    if output_scale.get() != scale {
+-                        mixed_scale = true;
+-                        scale = scale.min(output_scale.get());
+-                    }
+-                }
+-
+-                if mixed_scale {
+-                    warn!(
+-                        "Mixed output scales detected, choosing to give apps the smallest detected scale ({scale}x)"
+-                    );
+-                }
+-
+-                debug!("Using new scale {scale}");
+-                self.new_scale = Some(scale);
+-                self.current_scale = scale;
+-            }
+-        }
+-
+         {
+             if let Some(FocusData {
+                 window,
+@@ -954,6 +1056,31 @@ impl<C: XConnection> ServerState<C> {
+         self.sends_all();
+     }
+ 
++    fn screens_follow(&mut self) {
++        if self.global_output_offset.x.owner.is_none()
++            || self.global_output_offset.y.owner.is_none()
++        {
++            self.calc_global_output_offset();
++            self.global_offset_updated = true;
++        }
++        self.global_offset_updated |= self.scales_changed;
++        self.update_scale();
++        if self.global_offset_updated {
++            debug!(
++                target: "output_offset",
++                "updated global output offset: {}x{}",
++                self.global_output_offset.x.value, self.global_output_offset.y.value
++            );
++            self.lay_screens_side_by_side();
++            let state = &self.inner;
++            for (e, _) in state.world.query::<&WlOutput>().iter() {
++                event::lay_output_out(e, state.current_scale, &state.world);
++            }
++            event::windows_follow_their_outputs(state, &mut self.connection);
++            self.global_offset_updated = false;
++        }
++    }
++
+     fn close_x_window(&mut self, window: x::Window) {
+         debug!("sending close request to {window:?}");
+         self.connection.close_window(window);
+@@ -1005,7 +1132,7 @@ impl<S: X11Selection + 'static> InnerServerState<S> {
+             .collect::<Vec<_>>();
+         for (entity, name) in query.iter() {
+             if *name == global {
+-                self.updated_outputs.push(*entity);
++                self.scales_changed = true;
+                 self.world
+                     .remove::<(OutputScaleFactor, OutputDimensions)>(*entity)
+                     .unwrap();
+@@ -1312,8 +1439,7 @@ impl<S: X11Selection + 'static> InnerServerState<S> {
+ 
+         match role {
+             SurfaceRole::Popup(Some(popup)) => {
+-                let origin = (win.output_offset.x as i16, win.output_offset.y as i16);
+-                popup.asked = PopupPlace::new(dims, origin, scale_factor.0);
++                popup.asked = PopupPlace::new(dims, win.output_offset, scale_factor.0);
+                 popup.asked.put_on(&popup.positioner);
+                 popup.asks = popup.asks.wrapping_add(1);
+                 popup.popup.reposition(&popup.positioner, popup.asks);
+@@ -1541,6 +1667,190 @@ impl<S: X11Selection + 'static> InnerServerState<S> {
+         }
+     }
+ 
++    fn update_scale(&mut self) {
++        let renewed = std::mem::take(&mut self.scales_changed);
++        if !renewed && !self.global_offset_updated {
++            return;
++        }
++        let from = self.global_output_offset;
++        let measures = self.measures;
++        let (mut finest, mut reach) = (0.0_f64, 1);
++        for (_, (dimensions, its)) in event::known_outputs(&mut self.world) {
++            if its.is_measured() || !measures {
++                finest = finest.max(its.get());
++            }
++            let (across, down) = dimensions.lies(its, &from, 1.0);
++            reach = reach.max(across.end()).max(down.end());
++        }
++        if finest <= 0.0 {
++            return;
++        }
++        let wanted = if self.one_size { 1.0 } else { finest };
++        let most = (MOST_REACH / f64::from(reach) * 120.0).floor().max(1.0) / 120.0;
++        let scale = wanted.min(most);
++        let changed = scale != self.current_scale;
++        if renewed || changed {
++            debug!("Using new scale {scale}");
++            self.new_scale = Some(scale);
++        }
++        if changed {
++            self.rescale_surfaces(scale);
++        }
++    }
++
++    fn rescale_surfaces(&mut self, scale: f64) {
++        let was = std::mem::replace(&mut self.current_scale, scale);
++        self.global_offset_updated = true;
++        let mut windows = Vec::new();
++        for (entity, (its_scale, window, role)) in self.world.query_mut::<(
++            &mut SurfaceScaleFactor,
++            Option<&mut WindowData>,
++            Option<&mut SurfaceRole>,
++        )>() {
++            its_scale.0 = scale;
++            let Some(window) = window else {
++                continue;
++            };
++            match role {
++                Some(SurfaceRole::Toplevel(Some(_))) => {
++                    let logical = window.logical_size(was);
++                    window.attrs.dims.width = in_pixels(logical.0, scale);
++                    window.attrs.dims.height = in_pixels(logical.1, scale);
++                    window.is_told(logical, scale);
++                    windows.push((entity, true));
++                }
++                Some(SurfaceRole::Popup(Some(popup))) => {
++                    popup.asked = PopupPlace::rescaled(popup.placed, scale);
++                    window.stands_at(popup.asked.on(&window.output_offset));
++                    (window.attrs.dims.width, window.attrs.dims.height) = popup.asked.size;
++                    window.is_told((popup.placed.width, popup.placed.height), scale);
++                    windows.push((entity, true));
++                }
++                _ => windows.push((entity, false)),
++            }
++        }
++        for (window, resized) in windows {
++            if resized {
++                let dims = self.world.get::<&WindowData>(window).unwrap().attrs.dims;
++                let dims = PendingSurfaceState::from(dims);
++                self.world.insert_one(window, dims).unwrap();
++            }
++            update_surface_viewport(&self.world, self.world.query_one(window).unwrap());
++        }
++        let mut surfaces = self.world.query::<(
++            &client::wl_surface::WlSurface,
++            &Pictures,
++            Option<&SurfaceRole>,
++        )>();
++        for (_, (surface, pictures, role)) in surfaces.iter() {
++            if let Some(areas) = &pictures.listens {
++                self.telling().where_it_listens(surface, Some(areas));
++            }
++            if role
++                .and_then(|role| role.xdg())
++                .is_some_and(|xdg| xdg.configured)
++            {
++                surface.commit();
++            }
++        }
++        drop(surfaces);
++        self.rescale_pointers();
++    }
++
++    fn rescale_pointers(&self) {
++        let mut pictures = self.world.query::<(
++            &client::wl_surface::WlSurface,
++            &WpViewport,
++            &Pictures,
++            &mut PointerPicture,
++        )>();
++        for (_, (surface, viewport, pictures, shown)) in pictures.iter() {
++            if shown.fits(pictures, viewport, self.current_scale) {
++                surface.commit();
++            }
++        }
++        drop(pictures);
++        let mut pointers = self.world.query::<(
++            &ShownPointer,
++            Option<&client::wl_pointer::WlPointer>,
++            Option<&zwp_tablet_tool_v2::ZwpTabletToolV2>,
++        )>();
++        for (_, (shown, pointer, tool)) in pointers.iter() {
++            let surface = self
++                .world
++                .get::<&client::wl_surface::WlSurface>(shown.picture);
++            let Ok(surface) = surface.as_deref() else {
++                continue;
++            };
++            let (x, y) = self.scaled_down(shown.hotspot);
++            if let Some(pointer) = pointer {
++                pointer.set_cursor(shown.serial, Some(surface), x, y);
++            }
++            if let Some(tool) = tool {
++                tool.set_cursor(shown.serial, Some(surface), x, y);
++            }
++        }
++    }
++
++    fn scaled_down(&self, (x, y): (i32, i32)) -> (i32, i32) {
++        let scaled = |length: i32| (f64::from(length) / self.current_scale).round() as i32;
++        (scaled(x), scaled(y))
++    }
++
++    fn lay_screens_side_by_side(&mut self) {
++        let (from, scale) = (self.global_output_offset, self.current_scale);
++        let (screens, edges): (Vec<Entity>, Vec<_>) = event::known_outputs(&mut self.world)
++            .map(|(screen, (dimensions, its))| (screen, dimensions.lies(its, &from, scale)))
++            .unzip();
++        let laid = event::laid_side_by_side(&edges, scale);
++        for (screen, laid) in screens.into_iter().zip(laid) {
++            if let Ok(mut dimensions) = self.world.get::<&mut OutputDimensions>(screen) {
++                dimensions.laid = laid;
++            }
++        }
++    }
++
++    fn pointer_picture(
++        &mut self,
++        pointer: Entity,
++        serial: u32,
++        surface: Option<WlSurface>,
++        hotspot: (i32, i32),
++    ) -> (Option<client::wl_surface::WlSurface>, (i32, i32)) {
++        let entity = surface.and_then(|surface| surface.data::<Entity>().copied());
++        let _ = self.world.remove_one::<ShownPointer>(pointer);
++        if let Some(picture) = entity {
++            let shown = ShownPointer {
++                serial,
++                picture,
++                hotspot,
++            };
++            let _ = self.world.insert_one(pointer, shown);
++        }
++        let client = entity.and_then(|entity| {
++            if self.world.get::<&PointerPicture>(entity).is_err() {
++                let shown = PointerPicture::default();
++                self.world.insert_one(entity, shown).ok()?;
++            }
++            let mut query = self.world.query_one::<(
++                &client::wl_surface::WlSurface,
++                &WpViewport,
++                &Pictures,
++                &mut PointerPicture,
++            )>(entity);
++            let (client, viewport, pictures, shown) = query.as_mut().ok()?.get()?;
++            if shown.fits(pictures, viewport, self.current_scale) {
++                client.commit();
++            }
++            Some(client.clone())
++        });
++        (client, self.scaled_down(hotspot))
++    }
++
++    pub fn gives_every_window_one_size(&mut self) {
++        self.one_size = true;
++    }
++
+     pub fn new_global_scale(&mut self) -> Option<f64> {
+         self.new_scale.take()
+     }
+@@ -1567,7 +1877,7 @@ impl<S: X11Selection + 'static> InnerServerState<S> {
+     fn calc_global_output_offset(&mut self) {
+         self.global_output_offset.x.value = i32::MAX;
+         self.global_output_offset.y.value = i32::MAX;
+-        for (entity, dimensions) in self.world.query_mut::<&OutputDimensions>() {
++        for (entity, (dimensions, _)) in event::known_outputs(&mut self.world) {
+             if dimensions.x < self.global_output_offset.x.value {
+                 self.global_output_offset.x = GlobalOutputOffsetDimension {
+                     owner: Some(entity),
+@@ -1612,8 +1922,12 @@ impl<S: X11Selection + 'static> InnerServerState<S> {
+             splash = window_data.attrs.role == WindowRole::Splash;
+ 
+             let (width, height) = (window_data.attrs.dims.width, window_data.attrs.dims.height);
+-            for (_, dimensions) in self.world.query::<&OutputDimensions>().iter() {
+-                if dimensions.width == width as i32 && dimensions.height == height as i32 {
++            let mut outputs = self
++                .world
++                .query::<(&OutputDimensions, &OutputScaleFactor)>();
++            for (_, (dimensions, its_scale)) in outputs.iter() {
++                let size = dimensions.turned(dimensions.laid_out(its_scale, self.current_scale));
++                if size == (width.into(), height.into()) {
+                     fullscreen = true;
+                     popup_for = None;
+                     break;
+@@ -1804,9 +2118,10 @@ impl<S: X11Selection + 'static> InnerServerState<S> {
+             .unwrap();
+ 
+         let (window, scale) = query.get().unwrap();
++        let parent_entity = self.windows[&parent];
+         let mut parent_query = self
+             .world
+-            .query_one::<(&WindowData, &SurfaceScaleFactor, &SurfaceRole)>(self.windows[&parent])
++            .query_one::<(&WindowData, &SurfaceScaleFactor, &SurfaceRole)>(parent_entity)
+             .unwrap();
+         let (parent_window, parent_scale, parent_role) = parent_query.get().unwrap();
+         let parent_dims = parent_window.attrs.dims;
+@@ -1822,21 +2137,16 @@ impl<S: X11Selection + 'static> InnerServerState<S> {
+         );
+ 
+         let positioner = self.xdg_wm_base.create_positioner(&self.qh, ());
+-        let origin = (parent_dims.x, parent_dims.y);
+         window.output_offset = WindowOutputOffset {
+-            x: origin.0.into(),
+-            y: origin.1.into(),
++            x: parent_dims.x.into(),
++            y: parent_dims.y.into(),
+         };
+-        let asked = PopupPlace::new(window.attrs.dims, origin, initial_scale);
++        let asked = PopupPlace::new(window.attrs.dims, window.output_offset, initial_scale);
+         asked.put_on(&positioner);
+         positioner.set_anchor(Anchor::TopLeft);
+         positioner.set_gravity(Gravity::BottomRight);
+-        positioner.set_anchor_rect(
+-            0,
+-            0,
+-            (parent_window.attrs.dims.width as f64 / initial_scale).ceil() as i32,
+-            (parent_window.attrs.dims.height as f64 / initial_scale).ceil() as i32,
+-        );
++        let (width, height) = parent_window.logical_size(initial_scale);
++        positioner.set_anchor_rect(0, 0, width, height);
+         positioner
+             .set_constraint_adjustment(ConstraintAdjustment::SlideX | ConstraintAdjustment::SlideY);
+         let popup = xdg.get_popup(
+@@ -1847,8 +2157,10 @@ impl<S: X11Selection + 'static> InnerServerState<S> {
+         );
+ 
+         PopupData {
++            parent: parent_entity,
+             popup,
+             positioner,
++            placed: asked.place,
+             asked,
+             asks: 0,
+             answered: 0,
+diff --git a/src/server/tests.rs b/src/server/tests.rs
+index 3118327..67ad0f1 100644
+--- a/src/server/tests.rs
++++ b/src/server/tests.rs
+@@ -72,6 +72,7 @@ use wayland_protocols::{
+         xwayland_shell_v1::XwaylandShellV1, xwayland_surface_v1::XwaylandSurfaceV1,
+     },
+ };
++use wayland_server::protocol::wl_output::{Mode, Subpixel, Transform};
+ use wayland_server::{Display, Resource, protocol as s_proto};
+ use wl_drm::client::wl_drm::WlDrm;
+ use xcb::x::{self, Window};
+@@ -508,6 +509,20 @@ impl<C: XConnection> TestFixture<C> {
+ 
+         self.testwl.dispatch();
+ 
++        self.reads();
++    }
++
++    fn runs_before_an_answer(&mut self) {
++        self.xwls_connection.flush().unwrap();
++        self.xwls_display
++            .dispatch_clients(&mut *self.satellite)
++            .unwrap();
++        self.satellite.run();
++        self.xwls_display.flush_clients().unwrap();
++        self.reads();
++    }
++
++    fn reads(&mut self) {
+         // Get our events
+         let res = self.xwls_connection.prepare_read().unwrap().read();
+         if res.is_err()
+@@ -784,6 +799,17 @@ impl TestFixture<FakeXConnection> {
+     }
+ 
+     #[track_caller]
++    fn pointer_shown(&mut self) -> Option<(i32, i32)> {
++        self.run();
++        self.run();
++        self.testwl.hotspot().map(|hotspot| (hotspot.x, hotspot.y))
++    }
++
++    fn fitted_into(&self, surface: testwl::SurfaceId) -> (i32, i32) {
++        let surface = self.testwl.get_surface_data(surface).unwrap();
++        surface.viewport.as_ref().unwrap().shown
++    }
++
+     fn create_popup(
+         &mut self,
+         comp: &Compositor,
+@@ -1812,6 +1838,85 @@ fn an_input_region_and_a_scale_wait_for_the_commit_they_belong_to() {
+     assert_eq!(heard(&f, id).0.map(|areas| areas.len()), Some(65));
+ }
+ 
++#[test]
++fn a_window_with_a_shape_listens_at_the_same_spots_at_every_scale() {
++    let mut f = TestFixture::new_pre_connect(|testwl| testwl.enable_fractional_scale());
++    let comp = f.compositor();
++    let (_, output) = f.new_output(0, 0);
++    let (surface, id) = f.create_toplevel(&comp, Window::new(1));
++    let (plain, plain_id) = f.create_toplevel(&comp, Window::new(2));
++    f.testwl.move_surface_to_output(id, &output);
++    let prefers = |f: &mut TestFixture<FakeXConnection>, scale: u32| {
++        let shown = f.testwl.get_surface_data(id).unwrap();
++        shown.fractional.as_ref().unwrap().preferred_scale(scale);
++        f.run();
++        f.run();
++    };
++    let listens = |f: &TestFixture<FakeXConnection>, id| {
++        let shown = f.testwl.get_surface_data(id).unwrap();
++        shown.input_region.clone()
++    };
++    prefers(&mut f, 180);
++
++    let region = TestObject::<WlRegion>::from_request(
++        &comp.compositor.obj,
++        Req::<WlCompositor>::CreateRegion {},
++    );
++    region.add(40, 40, 310, 200);
++    region.subtract(100, 100, 50, 50);
++    surface.set_input_region(Some(&region.obj));
++    plain.set_input_region(None);
++    region.destroy();
++    surface.commit();
++    plain.commit();
++    f.run();
++    let parts = |with, without| Some(vec![With(with), Without(without)]);
++    let shrunk = parts([26, 26, 208, 134], [67, 67, 33, 33]);
++    assert_eq!(listens(&f, id), shrunk);
++    assert_eq!(listens(&f, plain_id), None);
++
++    prefers(&mut f, 240);
++    let shrunk = parts([20, 20, 155, 100], [50, 50, 25, 25]);
++    assert_eq!(listens(&f, id), shrunk);
++    assert_eq!(listens(&f, plain_id), None);
++
++    surface.set_input_region(None);
++    surface.commit();
++    f.run();
++    prefers(&mut f, 120);
++    assert_eq!(listens(&f, id), None);
++}
++
++#[test]
++fn a_new_scale_shows_nothing_of_a_window_that_waits_for_its_first_size() {
++    let (mut f, comp, fine, _) = two_screens();
++    let window = Window::new(1);
++    f.new_window(window, false, WindowData::default());
++    let surface = comp.named_surface(7);
++    let region = TestObject::<WlRegion>::from_request(
++        &comp.compositor.obj,
++        Req::<WlCompositor>::CreateRegion {},
++    );
++    region.add(0, 0, 3, 3);
++    paints(&surface, &comp.picture(10));
++    surface.set_input_region(Some(&region.obj));
++    surface.commit();
++    f.satellite.map_window(window);
++    f.satellite.set_window_serial(window, [7, 0]);
++    f.run();
++    let id = f.check_new_surface();
++    let size = (2560, 1440);
++    fine.changes(&mut f, (0, 0), size, size);
++    let listens = |f: &TestFixture<FakeXConnection>| {
++        let surface = f.testwl.get_surface_data(id).unwrap();
++        (surface.buffer.is_some(), surface.input_region.clone())
++    };
++    assert_eq!(listens(&f), (false, None));
++    f.testwl.configure_toplevel(id, 100, 100, vec![]);
++    f.run();
++    assert_eq!(listens(&f), (true, Some(vec![With([0, 0, 3, 3])])));
++}
++
+ #[test]
+ fn a_picture_that_waited_is_not_shown_after_a_newer_one() {
+     let (mut f, comp) = TestFixture::new_with_compositor();
+@@ -2603,7 +2708,7 @@ fn output_offset_multi_output_xdg() {
+     f.testwl.move_xdg_output(&output_1, 1000, 1000);
+     f.run();
+     f.run();
+-    check_output_position_event_xdg(&output_xdg_1, &output_obj_1, (1000, 0), false);
++    check_output_position_event_xdg(&output_xdg_1, &output_obj_1, (1000, 0), true);
+     assert!(output_xdg_2.data.events.lock().unwrap().is_empty());
+     assert!(output_obj_2.data.events.lock().unwrap().is_empty());
+ }
+@@ -3447,7 +3552,7 @@ fn fractional_scale_popup_stays_where_the_app_put_it() {
+                 .x(at.0)
+                 .y(at.1)
+                 .width(77)
+-                .height(112)
++                .height(113)
+                 .scale(f64::from(preferred) / 120.0);
+             let asked = builder.dims;
+             f.create_popup(&comp, builder);
+@@ -3484,13 +3589,13 @@ fn fractional_scale_popup_goes_where_the_compositor_moves_it() {
+     let (_, popup_id) = f.create_popup(&comp, builder);
+     f.run();
+ 
+-    let place = |f: &mut TestFixture<FakeXConnection>, x: i32| {
++    let place = |f: &mut TestFixture<FakeXConnection>, x: i32, (width, height)| {
+         let popup = f.testwl.get_surface_data(popup_id).unwrap().popup();
+-        popup.popup.configure(x, 34, 46, 64);
++        popup.popup.configure(x, 34, width, height);
+         popup.xdg.surface.configure(popup.xdg.last_configure_serial);
+         f.testwl.dispatch();
+     };
+-    place(&mut f, 33);
++    place(&mut f, 33, (46, 64));
+     f.run();
+     let dims = f.connection().window(popup).dims;
+     assert_eq!((dims.x, dims.y), (57, 61));
+@@ -3499,11 +3604,16 @@ fn fractional_scale_popup_goes_where_the_compositor_moves_it() {
+     let surface_data = f.testwl.get_surface_data(popup_id).unwrap();
+     let fractional = surface_data.fractional.as_ref().unwrap();
+     fractional.preferred_scale(120);
+-    place(&mut f, 34);
++    place(&mut f, 32, (46, 64));
++    f.run();
++    let dims = f.connection().window(popup).dims;
++    assert_eq!((dims.x, dims.y), (56, 61));
++    assert_eq!((dims.width, dims.height), (79, 112));
++
++    place(&mut f, 32, (40, 60));
+     f.run();
+     let dims = f.connection().window(popup).dims;
+-    assert_eq!((dims.x, dims.y), (34, 34));
+-    assert_eq!((dims.width, dims.height), (46, 64));
++    assert_eq!((dims.width, dims.height), (70, 105));
+ }
+ 
+ #[test]
+@@ -3629,12 +3739,12 @@ fn a_popup_left_of_its_window_stays_there_on_a_second_output() {
+     f.run();
+     f.run();
+     let parent = f.connection().window(toplevel).dims;
+-    assert_eq!((parent.x, parent.y), (500, 100));
++    assert_eq!((parent.x, parent.y), (750, 150));
+ 
+     let popup = Window::new(2);
+     let dims = WindowDims {
+-        x: 499,
+-        y: 80,
++        x: 749,
++        y: 130,
+         width: 77,
+         height: 112,
+     };
+@@ -3664,11 +3774,1093 @@ fn a_popup_left_of_its_window_stays_there_on_a_second_output() {
+ 
+     place(&mut f, -20, -13);
+     let moved = f.connection().window(popup).dims;
+-    assert_eq!((moved.x, moved.y), (470, 80));
++    assert_eq!((moved.x, moved.y), (720, 130));
+ 
+     place(&mut f, -20, -100);
+     let moved = f.connection().window(popup).dims;
+-    assert_eq!((moved.x, moved.y), (470, 0));
++    assert_eq!((moved.x, moved.y), (720, 0));
++}
++
++struct Screen {
++    server: wayland_server::protocol::wl_output::WlOutput,
++    seen: TestObject<WlOutput>,
++    seen_xdg: TestObject<ZxdgOutputV1>,
++}
++
++type Asked = ((i32, i32), (i32, i32), (i32, i32));
++type Laid = ((i32, i32), (i32, i32), (i32, i32), (i32, i32));
++
++impl Screen {
++    fn all(f: &mut TestFixture<FakeXConnection>, screens: &[Asked]) -> Vec<Self> {
++        let manager = f.enable_xdg_output();
++        let screens = screens.iter();
++        screens
++            .map(|(corner, mode, logical)| Self::new(f, &manager, *corner, *mode, *logical, false))
++            .collect()
++    }
++
++    fn new(
++        f: &mut TestFixture<FakeXConnection>,
++        manager: &TestObject<ZxdgOutputManagerV1>,
++        (x, y): (i32, i32),
++        mode: (i32, i32),
++        logical: (i32, i32),
++        turned: bool,
++    ) -> Self {
++        let (seen, server) = f.new_output(x, y);
++        let seen_xdg = f.create_xdg_output(manager, seen.obj.clone());
++        let screen = Self {
++            server,
++            seen,
++            seen_xdg,
++        };
++        if turned {
++            screen.turns(f, (x, y));
++        }
++        screen.changes(f, (x, y), mode, logical);
++        screen
++    }
++
++    fn turns(&self, f: &mut TestFixture<FakeXConnection>, (x, y): (i32, i32)) {
++        let (make, model) = ("xwls".to_string(), "fake monitor".to_string());
++        let turned = Transform::_90;
++        self.server
++            .geometry(x, y, 0, 0, Subpixel::None, make, model, turned);
++        f.testwl.dispatch();
++    }
++
++    fn changes(
++        &self,
++        f: &mut TestFixture<FakeXConnection>,
++        (x, y): (i32, i32),
++        mode: (i32, i32),
++        logical: (i32, i32),
++    ) {
++        let xdg = f.testwl.get_xdg_output(&self.server).unwrap();
++        self.server.mode(Mode::Current, mode.0, mode.1, 60);
++        xdg.logical_position(x, y);
++        xdg.logical_size(logical.0, logical.1);
++        self.server.done();
++        f.testwl.dispatch();
++        f.run();
++        f.run();
++    }
++
++    fn laid(&self) -> Laid {
++        let (mut geometry, mut mode) = (None, None);
++        for event in self.seen.data.events.lock().unwrap().iter() {
++            match *event {
++                wl_output::Event::Geometry { x, y, .. } => geometry = Some((x, y)),
++                wl_output::Event::Mode {
++                    flags: WEnum::Value(flags),
++                    width,
++                    height,
++                    ..
++                } if flags.contains(wl_output::Mode::Current) => mode = Some((width, height)),
++                _ => {}
++            }
++        }
++        let (mut position, mut size) = (None, None);
++        for event in self.seen_xdg.data.events.lock().unwrap().iter() {
++            match *event {
++                zxdg_output_v1::Event::LogicalPosition { x, y } => position = Some((x, y)),
++                zxdg_output_v1::Event::LogicalSize { width, height } => {
++                    size = Some((width, height));
++                }
++                _ => {}
++            }
++        }
++        (
++            geometry.unwrap(),
++            mode.unwrap(),
++            position.unwrap(),
++            size.unwrap(),
++        )
++    }
++}
++
++fn two_screens() -> (TestFixture<FakeXConnection>, Compositor, Screen, Screen) {
++    let mut f = TestFixture::new_pre_connect(|testwl| {
++        testwl.enable_fractional_scale();
++    });
++    let comp = f.compositor();
++    let manager = f.enable_xdg_output();
++    let fine = Screen::new(&mut f, &manager, (0, 0), (3840, 2160), (2560, 1440), false);
++    let right = (2560, 0);
++    let plain = Screen::new(&mut f, &manager, right, (1920, 1080), (1920, 1080), false);
++    (f, comp, fine, plain)
++}
++
++#[test]
++fn x11_screens_lie_side_by_side_in_the_scale_of_the_finest_one() {
++    let (mut f, _, fine, plain) = two_screens();
++    assert_eq!(f.satellite.new_global_scale(), Some(1.5));
++    let whole = (3840, 2160);
++    assert_eq!(fine.laid(), ((0, 0), whole, (0, 0), whole));
++    let (corner, size) = ((3840, 0), (2880, 1620));
++    assert_eq!(plain.laid().1, size);
++    assert_eq!((plain.laid().2, plain.laid().3), (corner, size));
++
++    assert_eq!(plain.laid().0, corner);
++
++    plain.changes(&mut f, (0, 1440), (1920, 1080), (1536, 864));
++    assert_eq!(f.satellite.new_global_scale(), Some(1.5));
++    let (corner, size) = ((0, 2160), (2304, 1296));
++    assert_eq!((plain.laid().2, plain.laid().3), (corner, size));
++    assert_eq!(plain.laid().0, corner);
++
++    fine.server.mode(Mode::Preferred, 1024, 768, 60);
++    f.testwl.dispatch();
++    f.run();
++    f.run();
++    assert_eq!(fine.laid(), ((0, 0), whole, (0, 0), whole));
++    f.remove_output(fine.server);
++    assert_eq!(f.satellite.new_global_scale(), Some(1.25));
++    let whole = (1920, 1080);
++    assert_eq!(plain.laid().1, whole);
++    assert_eq!((plain.laid().2, plain.laid().3), ((0, 0), whole));
++
++    plain.changes(&mut f, (0, 1440), (1920, 1080), (1371, 771));
++    assert_eq!(f.satellite.new_global_scale(), Some(1.4));
++    plain.changes(&mut f, (0, 1500), (1920, 1080), (1371, 771));
++    assert_eq!(f.satellite.new_global_scale(), None);
++}
++
++#[test]
++fn with_one_size_x11_screens_are_as_big_as_wayland_apps_see_them() {
++    let (mut f, comp, fine, plain) = two_screens();
++    f.satellite.gives_every_window_one_size();
++    plain.changes(&mut f, (0, 1440), (1920, 1080), (1536, 864));
++    assert_eq!(f.satellite.new_global_scale(), Some(1.0));
++    let whole = (2560, 1440);
++    assert_eq!(fine.laid(), ((0, 0), whole, (0, 0), whole));
++    let (corner, size) = ((0, 1440), (1536, 864));
++    assert_eq!((plain.laid().2, plain.laid().3), (corner, size));
++
++    let window = Window::new(1);
++    let (_, id) = f.create_toplevel(&comp, window);
++    let surface = f.testwl.get_surface_data(id).unwrap();
++    surface.fractional.as_ref().unwrap().preferred_scale(180);
++    f.testwl.move_surface_to_output(id, &fine.server);
++    f.testwl.configure_toplevel(id, 400, 300, vec![]);
++    f.run();
++    f.run();
++    let dims = f.satellite.connection.windows[&window].dims;
++    assert_eq!((dims.width, dims.height), (400, 300));
++    let surface = f.testwl.get_surface_data(id).unwrap();
++    let viewport = surface.viewport.as_ref().unwrap();
++    assert_eq!((viewport.width, viewport.height), (400, 300));
++}
++
++#[test]
++fn a_turned_x11_screen_is_laid_out_like_any_other() {
++    let mut f = TestFixture::new_pre_connect(|testwl| {
++        testwl.enable_fractional_scale();
++    });
++    f.compositor();
++    let manager = f.enable_xdg_output();
++    let up = Screen::new(&mut f, &manager, (0, 0), (1920, 1200), (1200, 1920), true);
++    let right = (1200, 0);
++    let fine = Screen::new(&mut f, &manager, right, (2560, 1440), (1280, 720), false);
++    assert_eq!(f.satellite.new_global_scale(), Some(2.0));
++    assert_eq!(up.laid().1, (3840, 2400));
++    assert_eq!((up.laid().2, up.laid().3), ((0, 0), (2400, 3840)));
++    assert_eq!(fine.laid().1, (2560, 1440));
++    assert_eq!((fine.laid().2, fine.laid().3), ((2400, 0), (2560, 1440)));
++
++    f.remove_output(fine.server);
++    f.run();
++    assert_eq!(up.laid().1, (1920, 1200));
++    assert_eq!((up.laid().2, up.laid().3), ((0, 0), (1200, 1920)));
++}
++
++#[test]
++fn an_x11_window_keeps_its_scale_on_every_screen() {
++    let (mut f, comp, fine, plain) = two_screens();
++    let window = Window::new(1);
++    let (_, id) = f.create_toplevel(&comp, window);
++    let told = |f: &TestFixture<FakeXConnection>, scale: u32| {
++        let surface = f.testwl.get_surface_data(id).unwrap();
++        surface.fractional.as_ref().unwrap().preferred_scale(scale);
++    };
++    let shown = |f: &TestFixture<FakeXConnection>| {
++        let surface = f.testwl.get_surface_data(id).unwrap();
++        let viewport = surface.viewport.as_ref().unwrap();
++        let dims = f.satellite.connection.windows[&window].dims;
++        let size = (dims.width, dims.height);
++        ((dims.x, dims.y), size, (viewport.width, viewport.height))
++    };
++    let placed = |f: &mut TestFixture<FakeXConnection>, scale: u32, on: &Screen| {
++        told(f, scale);
++        f.testwl.move_surface_to_output(id, &on.server);
++        f.testwl.configure_toplevel(id, 401, 301, vec![]);
++        f.run();
++        f.run();
++        shown(f)
++    };
++    let smallest = |f: &TestFixture<FakeXConnection>| {
++        let surface = f.testwl.get_surface_data(id).unwrap();
++        surface.toplevel().min_size.map(|size| (size.x, size.y))
++    };
++    let hints = super::WmNormalHints {
++        min_size: Some(WinSize {
++            width: 60,
++            height: 90,
++        }),
++        max_size: None,
++    };
++    f.satellite.set_size_hints(window, hints);
++    let here = placed(&mut f, 180, &fine);
++    assert_eq!(smallest(&f), Some((40, 60)));
++    assert_eq!(here, ((0, 0), (601, 451), (401, 301)));
++    let there = placed(&mut f, 120, &plain);
++    assert_eq!(there, ((3840, 0), (601, 451), (401, 301)));
++
++    let menu = PopupBuilder::new(Window::new(2), window, id);
++    let menu = menu.x(3870).y(30).width(60).height(90).scale(1.5);
++    let (_, menu) = f.create_popup(&comp, menu);
++    let menu_shown = |f: &TestFixture<FakeXConnection>| {
++        let surface = f.testwl.get_surface_data(menu).unwrap();
++        let viewport = surface.viewport.as_ref().unwrap();
++        (viewport.width, viewport.height)
++    };
++    assert_eq!(menu_shown(&f), (40, 60));
++
++    let size = (2560, 1440);
++    fine.changes(&mut f, (0, 0), size, size);
++    assert_eq!(shown(&f), ((2560, 0), (401, 301), (401, 301)));
++    assert_eq!(smallest(&f), Some((60, 90)));
++    assert_eq!(menu_shown(&f), (40, 60));
++
++    placed(&mut f, 120, &fine);
++    fine.changes(&mut f, (0, 0), (3840, 2160), size);
++    assert_eq!(shown(&f), here);
++}
++
++#[test]
++fn open_menus_keep_their_size_and_their_place_when_the_scale_changes() {
++    let (mut f, comp, fine, plain) = two_screens();
++    let window = Window::new(1);
++    let (_, id) = f.create_toplevel(&comp, window);
++    f.testwl.move_surface_to_output(id, &plain.server);
++    f.run();
++    let builder = PopupBuilder::new(Window::new(2), window, id);
++    let builder = builder.x(3870).y(32).width(60).height(91).scale(1.5);
++    let (_, menu) = f.create_popup(&comp, builder);
++    let builder = PopupBuilder::new(Window::new(3), window, id);
++    let builder = builder.x(3810).y(-3).width(1).height(10).scale(1.5);
++    let (_, tip) = f.create_popup(&comp, builder);
++    f.testwl.move_surface_to_output(menu, &plain.server);
++    f.testwl.move_surface_to_output(tip, &fine.server);
++    f.run();
++
++    let stands = |f: &TestFixture<FakeXConnection>, window| {
++        let dims = f.connection().window(Window::new(window)).dims;
++        ((dims.x, dims.y), (dims.width, dims.height))
++    };
++    let shown = |f: &TestFixture<FakeXConnection>| {
++        [menu, tip].map(|id| {
++            let surface = f.testwl.get_surface_data(id).unwrap();
++            surface.viewport.as_ref().unwrap().shown
++        })
++    };
++    assert_eq!(stands(&f, 2), ((3870, 32), (60, 91)));
++    assert_eq!(stands(&f, 3), ((3810, -3), (1, 10)));
++
++    let size = (2560, 1440);
++    fine.changes(&mut f, (0, 0), size, size);
++    assert_eq!(stands(&f, 2), ((2580, 21), (40, 61)));
++    assert_eq!(stands(&f, 3), ((2540, -2), (1, 7)));
++    assert_eq!(shown(&f), [(40, 61), (1, 7)]);
++
++    f.testwl.configure_popup(menu);
++    f.run();
++    assert_eq!(stands(&f, 2), ((2580, 21), (40, 61)));
++
++    fine.changes(&mut f, (0, 0), (3840, 2160), size);
++    assert_eq!(stands(&f, 2), ((3870, 32), (60, 91)));
++    assert_eq!(stands(&f, 3), ((3810, -3), (1, 10)));
++    assert_eq!(shown(&f), [(40, 61), (1, 7)]);
++
++    let slides = f.testwl.get_surface_data(menu).unwrap().popup();
++    slides.popup.configure(-6, 21, 40, 61);
++    let xdg = &slides.xdg;
++    xdg.surface.configure(xdg.last_configure_serial);
++    f.testwl.dispatch();
++    f.run();
++    assert_eq!(stands(&f, 2), ((3831, 32), (60, 91)));
++
++    let other = Window::new(4);
++    let (_, id) = f.create_toplevel(&comp, other);
++    f.testwl.move_surface_to_output(id, &fine.server);
++    f.run();
++    let builder = PopupBuilder::new(Window::new(5), other, id);
++    let builder = builder.x(30).y(30).scale(1.5);
++    f.create_popup(&comp, builder);
++    plain.changes(&mut f, (2560, 100), (1920, 1080), (1920, 1080));
++    assert_eq!(stands(&f, 2).0, (3831, 182));
++    assert_eq!(stands(&f, 3).0, (3810, 147));
++    assert_eq!(stands(&f, 5).0, (30, 30));
++
++    fine.changes(&mut f, (0, 0), size, size);
++    assert_eq!(stands(&f, 2), ((2554, 121), (40, 61)));
++    assert_eq!(stands(&f, 5).0, (20, 20));
++}
++
++#[test]
++fn a_screen_counts_only_once_all_of_it_is_told() {
++    let (mut f, comp, fine, plain) = two_screens();
++    let window = Window::new(1);
++    let (_, id) = f.create_toplevel(&comp, window);
++    f.testwl.move_surface_to_output(id, &fine.server);
++    f.testwl.configure_toplevel(id, 1, 401, vec![]);
++    f.run();
++    f.run();
++    let stands = |f: &TestFixture<FakeXConnection>| {
++        let dims = f.connection().window(window).dims;
++        (dims.width, dims.height)
++    };
++    assert_eq!(stands(&f), (1, 601));
++    let dot = PopupBuilder::new(Window::new(2), window, id);
++    f.create_popup(&comp, dot.width(1).height(1).scale(1.5));
++    f.satellite.new_global_scale();
++    f.remove_output(plain.server);
++    f.run();
++    let was = fine.laid();
++    let told = |f: &mut TestFixture<FakeXConnection>| {
++        f.testwl.dispatch();
++        f.run();
++        f.run();
++    };
++
++    fine.server.mode(Mode::Current, 1280, 720, 60);
++    told(&mut f);
++    let xdg = f.testwl.get_xdg_output(&fine.server).unwrap();
++    xdg.logical_size(1280, 720);
++    told(&mut f);
++    assert_eq!(f.satellite.new_global_scale(), Some(1.5));
++    assert_eq!(stands(&f), (1, 601));
++    assert_eq!(fine.laid(), was);
++
++    fine.server.done();
++    told(&mut f);
++    assert_eq!(f.satellite.new_global_scale(), Some(1.0));
++    assert_eq!(stands(&f), (1, 401));
++    assert_eq!(fine.laid().1, (1280, 720));
++
++    fine.changes(&mut f, (0, 0), (1280, 720), (2560, 1440));
++    assert_eq!(f.satellite.new_global_scale(), Some(0.5));
++    assert_eq!(stands(&f), (1, 200));
++    let dot = f.connection().window(Window::new(2)).dims;
++    assert_eq!((dot.width, dot.height), (1, 1));
++}
++
++#[test]
++fn an_older_xdg_output_is_told_whole_with_its_own_done() {
++    let (mut f, _) = TestFixture::new_with_compositor();
++    f.testwl.enable_xdg_output_manager_version(2);
++    f.run();
++    f.run();
++    let mut events = std::mem::take(&mut *f.registry.data.events.lock().unwrap());
++    let Some(Ev::<WlRegistry>::Global { name, version, .. }) = events.pop() else {
++        panic!("{events:?}");
++    };
++    assert_eq!(version, 2);
++    let manager = TestObject::<ZxdgOutputManagerV1>::from_request(
++        &f.registry.obj,
++        Req::<WlRegistry>::Bind {
++            name,
++            id: (ZxdgOutputManagerV1::interface(), version),
++        },
++    );
++    f.new_output(0, 0);
++    f.run();
++    assert_eq!(f.satellite.new_global_scale(), Some(1.0));
++    let (seen, output) = f.new_output(500, 0);
++    let seen_xdg = f.create_xdg_output(&manager, seen.obj.clone());
++    f.testwl.move_xdg_output(&output, 700, 0);
++    f.run();
++    f.run();
++    let events = seen_xdg.data.events.lock().unwrap();
++    let place = events.iter().rev().find_map(|event| match event {
++        zxdg_output_v1::Event::LogicalPosition { x, y } => Some((*x, *y)),
++        _ => None,
++    });
++    assert_eq!(place, Some((700, 0)));
++}
++
++#[test]
++fn a_screen_that_never_ends_what_it_tells_is_heard_after_1024_words() {
++    let (mut f, _, fine, _) = two_screens();
++    let mut tells = |times: usize| {
++        for _ in 0..times {
++            fine.server.mode(Mode::Current, 1280, 720, 60);
++        }
++        f.testwl.dispatch();
++        f.run();
++        f.run();
++        fine.laid().1
++    };
++    assert_eq!(tells(1023), (3840, 2160));
++    assert_ne!(tells(1), (3840, 2160));
++}
++
++#[test]
++fn a_new_screen_changes_no_scale_before_it_is_measured() {
++    let (mut f, _, _, plain) = two_screens();
++    f.remove_output(plain.server);
++    f.satellite.new_global_scale();
++    let (_, output) = f.new_output(2560, 0);
++    output.scale(2);
++    output.done();
++    f.testwl.dispatch();
++    f.run();
++    f.run();
++    assert!(
++        f.satellite
++            .new_global_scale()
++            .is_none_or(|scale| scale == 1.5)
++    );
++    assert_eq!(f.satellite.current_scale, 1.5);
++}
++
++#[test]
++fn x11_screens_that_touch_share_no_column_and_leave_none_out() {
++    let mut f = TestFixture::new_pre_connect(|testwl| testwl.enable_fractional_scale());
++    f.compositor();
++    let manager = f.enable_xdg_output();
++    let mode = (3840, 2160);
++    let first = Screen::new(&mut f, &manager, (0, 0), mode, (2194, 1234), false);
++    let below = Screen::new(&mut f, &manager, (0, 1234), mode, (2194, 1234), false);
++    let next = Screen::new(&mut f, &manager, (2194, 0), mode, (1920, 1080), false);
++    let last = Screen::new(&mut f, &manager, (4115, 0), mode, (1920, 1080), false);
++    assert_eq!(f.satellite.new_global_scale(), Some(2.0));
++    let lies = |screen: &Screen| (screen.laid().2, screen.laid().3);
++    let large = (4389, 2469);
++    assert_eq!(lies(&first), ((0, 0), large));
++    assert_eq!(lies(&below), ((0, 2469), large));
++    assert_eq!(lies(&next), ((4389, 0), mode));
++    assert_eq!(lies(&last), ((8230, 0), mode));
++
++    let smaller = (2560, 1440);
++    first.changes(&mut f, (0, 0), smaller, (1829, 1029));
++    next.changes(&mut f, (1829, 0), mode, (1920, 1080));
++    assert_eq!(lies(&first), ((0, 0), (3657, 2057)));
++    assert_eq!(lies(&next), ((3657, 0), mode));
++
++    first.changes(&mut f, (0, 0), mode, (2844, 1600));
++    next.changes(&mut f, (2844, 0), mode, (2844, 1600));
++    f.remove_output(below.server);
++    f.remove_output(last.server);
++    f.run();
++    assert_eq!(f.satellite.new_global_scale(), Some(1.35));
++    assert_eq!(lies(&first), ((0, 0), mode));
++    assert_eq!(lies(&next), ((3840, 0), mode));
++}
++
++#[test]
++fn x11_screens_close_the_gap_that_an_unplugged_one_left() {
++    let mut f = TestFixture::new_pre_connect(|testwl| testwl.enable_fractional_scale());
++    let comp = f.compositor();
++    let (uhd, hd) = ((3840, 2160), (1920, 1080));
++    let small = (1280, 720);
++    let mut screens = Screen::all(
++        &mut f,
++        &[
++            ((0, 0), (2560, 1440), (1707, 960)),
++            ((1707, 0), uhd, hd),
++            ((427, 960), small, small),
++        ],
++    );
++    let window = Window::new(1);
++    let (_, id) = f.create_toplevel(&comp, window);
++    f.testwl.move_surface_to_output(id, &screens[1].server);
++    f.run();
++    let right = |f: &TestFixture<FakeXConnection>, screen: &Screen| {
++        let at = f.connection().window(window).dims.x;
++        (screen.laid().2, at)
++    };
++    assert_eq!(f.satellite.current_scale, 2.0);
++    assert_eq!(right(&f, &screens[1]), ((3414, 0), 3414));
++
++    f.remove_output(screens.pop().unwrap().server);
++    assert_eq!(f.satellite.current_scale, 2.0);
++    assert_eq!(right(&f, &screens[1]), ((3413, 0), 3413));
++}
++
++#[test]
++fn an_x11_screen_whose_scale_only_a_window_tells_follows_what_it_tells() {
++    let mut f = TestFixture::new_pre_connect(|testwl| testwl.enable_fractional_scale());
++    let comp = f.compositor();
++    let (_, fine) = f.new_output(0, 0);
++    let (seen, other) = f.new_output(1000, 0);
++    let tells = |f: &mut TestFixture<FakeXConnection>, id, scale| {
++        let surface = f.testwl.get_surface_data(id).unwrap();
++        surface.fractional.as_ref().unwrap().preferred_scale(scale);
++        f.testwl.dispatch();
++        f.run();
++        f.run();
++    };
++    let (_, first) = f.create_toplevel(&comp, Window::new(1));
++    f.testwl.move_surface_to_output(first, &fine);
++    tells(&mut f, first, 240);
++    let (_, second) = f.create_toplevel(&comp, Window::new(2));
++    f.testwl.move_surface_to_output(second, &other);
++    for (scale, width) in [(120, 2000), (180, 1333)] {
++        tells(&mut f, second, scale);
++        assert_eq!(f.satellite.current_scale, 2.0);
++        let events = seen.data.events.lock().unwrap();
++        let mode = events.iter().rev().find_map(|event| match event {
++            wl_output::Event::Mode { width, .. } => Some(*width),
++            _ => None,
++        });
++        assert_eq!(mode, Some(width));
++    }
++}
++
++#[test]
++fn an_x11_screen_starts_where_the_one_beside_it_ends_and_not_one_at_its_corner() {
++    let mut f = TestFixture::new_pre_connect(|testwl| testwl.enable_fractional_scale());
++    f.compositor();
++    let (uhd, hd) = ((3840, 2160), (1920, 1080));
++    let screens = Screen::all(
++        &mut f,
++        &[
++            ((274, 0), hd, hd),
++            ((2194, 0), uhd, hd),
++            ((0, 1080), uhd, (2194, 1234)),
++        ],
++    );
++    assert_eq!(f.satellite.new_global_scale(), Some(2.0));
++    let lies = |screen: &Screen| (screen.laid().2, screen.laid().3);
++    assert_eq!(lies(&screens[0]), ((548, 0), uhd));
++    assert_eq!(lies(&screens[1]), ((4388, 0), uhd));
++    assert_eq!(lies(&screens[2]), ((0, 2160), (4389, 2469)));
++}
++
++#[test]
++fn x11_screens_that_meet_at_a_corner_share_no_pixel() {
++    let mut f = TestFixture::new_pre_connect(|testwl| testwl.enable_fractional_scale());
++    f.compositor();
++    let (uhd, hd) = ((3840, 2160), (1920, 1080));
++    let screens = Screen::all(
++        &mut f,
++        &[
++            ((0, 0), uhd, (2194, 1234)),
++            ((2194, 1234), uhd, hd),
++            ((4114, 0), uhd, hd),
++        ],
++    );
++    assert_eq!(f.satellite.new_global_scale(), Some(2.0));
++    let lies = |screen: &Screen| (screen.laid().2, screen.laid().3);
++    assert_eq!(lies(&screens[0]), ((0, 0), (4389, 2469)));
++    assert_eq!(lies(&screens[1]), ((4388, 2469), uhd));
++    assert_eq!(lies(&screens[2]), ((8228, 0), uhd));
++}
++
++#[test]
++fn a_desktop_wider_than_x11_can_count_gets_a_smaller_scale() {
++    let mut f = TestFixture::new_pre_connect(|testwl| testwl.enable_fractional_scale());
++    let comp = f.compositor();
++    let uhd = (3840, 2160);
++    let screens = Screen::all(
++        &mut f,
++        &[
++            ((0, 0), uhd, uhd),
++            ((3840, 0), uhd, uhd),
++            ((7680, 0), uhd, uhd),
++            ((11520, 0), uhd, (1280, 720)),
++        ],
++    );
++    assert_eq!(f.satellite.current_scale, 2.5);
++    let last = screens[3].laid();
++    assert_eq!((last.2, last.3), ((28800, 0), (3200, 1800)));
++
++    let window = Window::new(1);
++    let (_, id) = f.create_toplevel(&comp, window);
++    f.testwl.move_surface_to_output(id, &screens[0].server);
++    f.run();
++    let parked = PopupBuilder::new(Window::new(3), window, id);
++    f.create_popup(&comp, parked.x(32000).y(40).scale(2.5));
++    f.testwl.move_surface_to_output(id, &screens[3].server);
++    f.run();
++    let menu = PopupBuilder::new(Window::new(2), window, id);
++    let (_, menu) = f.create_popup(&comp, menu.x(28830).y(40).scale(2.5));
++    let place = |f: &TestFixture<FakeXConnection>, window| {
++        let dims = f.connection().window(Window::new(window)).dims;
++        (dims.x, dims.y)
++    };
++    assert_eq!(place(&f, 1), (28800, 0));
++    assert_eq!(place(&f, 2), (28830, 40));
++    assert_eq!(place(&f, 3), (32767, 40));
++    let asked = f.testwl.get_surface_data(menu).unwrap().popup();
++    let rect = asked.positioner_state.anchor_rect.as_ref();
++    let rect = rect.map(|rect| (rect.offset.x, rect.offset.y));
++    let offset = asked.positioner_state.offset;
++    assert_eq!((rect, (offset.x, offset.y)), (Some((0, 0)), (12, 16)));
++
++    f.remove_output(screens[2].server.clone());
++    screens[3].changes(&mut f, (7680, 0), uhd, (1280, 720));
++    assert_eq!(f.satellite.new_global_scale(), Some(3.0));
++    assert_eq!(place(&f, 1), (23040, 0));
++
++    screens[3].changes(&mut f, (20000, 0), uhd, (1280, 720));
++    f.satellite.gives_every_window_one_size();
++    screens[3].changes(&mut f, (60000, 0), uhd, (1280, 720));
++    assert!(f.satellite.current_scale < 0.53);
++    let last = screens[3].laid();
++    assert!(last.2.0 + last.3.0 <= 32767, "{last:?}");
++    screens[3].changes(&mut f, (0, 60000), uhd, (1280, 720));
++    let last = screens[3].laid();
++    assert!(last.2.1 + last.3.1 <= 32767, "{last:?}");
++}
++
++#[test]
++fn a_new_screen_is_no_part_of_the_desktop_before_it_is_told_whole() {
++    let mut f = TestFixture::new_pre_connect(|testwl| testwl.enable_fractional_scale());
++    let comp = f.compositor();
++    let manager = f.enable_xdg_output();
++    let fine = Screen::new(&mut f, &manager, (0, 0), (3840, 2160), (2560, 1440), false);
++    let right = (2560, 0);
++    let plain = Screen::new(&mut f, &manager, right, (1920, 1080), (1920, 1080), false);
++    let window = Window::new(1);
++    let (_, id) = f.create_toplevel(&comp, window);
++    f.testwl.move_surface_to_output(id, &fine.server);
++    f.testwl.configure_toplevel(id, 400, 300, vec![]);
++    f.run();
++    f.run();
++    let size = |f: &TestFixture<FakeXConnection>| {
++        let dims = f.connection().window(window).dims;
++        (dims.width, dims.height)
++    };
++    assert_eq!(size(&f), (600, 450));
++    let tells = |f: &mut TestFixture<FakeXConnection>| {
++        f.testwl.dispatch();
++        f.run();
++        f.run();
++    };
++    let binds = |f: &mut TestFixture<FakeXConnection>| {
++        f.testwl.new_output();
++        f.run();
++        f.run();
++        let events = std::mem::take(&mut *f.registry.data.events.lock().unwrap());
++        let Some(&Ev::<WlRegistry>::Global { name, version, .. }) = events.last() else {
++            panic!("{events:?}");
++        };
++        let output = TestObject::<WlOutput>::from_request(
++            &f.registry.obj,
++            Req::<WlRegistry>::Bind {
++                name,
++                id: (WlOutput::interface(), version),
++            },
++        );
++        let asked = zxdg_output_manager_v1::Request::GetXdgOutput {
++            output: output.obj.clone(),
++        };
++        TestObject::<ZxdgOutputV1>::from_request(&manager.obj, asked);
++        f.runs_before_an_answer();
++        output
++    };
++
++    f.remove_output(fine.server);
++    let (hd, logical) = ((1920, 1080), (1280, 720));
++    plain.changes(&mut f, (2500, 0), hd, logical);
++    assert_eq!(f.satellite.new_global_scale(), Some(1.5));
++    plain.seen.data.events.lock().unwrap().clear();
++    let untold = binds(&mut f);
++    f.testwl.move_xdg_output(&plain.server, 2600, 0);
++    f.runs_before_an_answer();
++    assert_eq!(plain.laid().2, (0, 0));
++    assert_eq!(untold.data.events.lock().unwrap().len(), 0);
++    tells(&mut f);
++    let told = f.testwl.finalize_output(3880, 0);
++    f.remove_output(told);
++
++    f.remove_output(plain.server);
++    let before = size(&f);
++    let scale = f.satellite.current_scale;
++    f.satellite.new_global_scale();
++    binds(&mut f);
++    assert_eq!(f.satellite.new_global_scale(), None);
++    assert_eq!((f.satellite.current_scale, size(&f)), (scale, before));
++    tells(&mut f);
++    let output = f.testwl.finalize_output(0, 0);
++    output.scale(2);
++    output.mode(Mode::Current, 3840, 2160, 60);
++    output.done();
++    tells(&mut f);
++    assert_eq!((f.satellite.current_scale, size(&f)), (scale, before));
++
++    let xdg = f.testwl.get_xdg_output(&output).unwrap();
++    xdg.logical_position(0, 0);
++    xdg.logical_size(2560, 1440);
++    output.done();
++    tells(&mut f);
++    assert_eq!(f.satellite.new_global_scale(), Some(1.5));
++    assert_eq!(size(&f), (600, 450));
++}
++
++#[test]
++fn a_row_of_x11_screens_lies_in_order_and_free_of_each_other() {
++    let mut f = TestFixture::new_pre_connect(|testwl| testwl.enable_fractional_scale());
++    f.compositor();
++    let manager = f.enable_xdg_output();
++    let mode = (3840, 2160);
++    let mut screen = |x: i32| Screen::new(&mut f, &manager, (x, 0), mode, (2194, 1234), false);
++    let row = [6583, 4388, 2194, 0].map(&mut screen);
++    let twice = Screen::new(&mut f, &manager, (0, 1234), mode, (1920, 1080), false);
++    assert_eq!(f.satellite.new_global_scale(), Some(2.0));
++    let lies = |screen: &Screen| screen.laid().2;
++    assert_eq!(
++        row.each_ref().map(lies),
++        [13167, 8778, 4389, 0].map(|x| (x, 0))
++    );
++    assert_eq!(lies(&twice), (0, 2469));
++}
++
++#[test]
++fn the_pointer_keeps_its_size_over_an_x11_window() {
++    let (mut f, comp, fine, _plain) = two_screens();
++    let pointer =
++        TestObject::<WlPointer>::from_request(&comp.seat.obj, wl_seat::Request::GetPointer {});
++    let (_buffer, picture) = comp.create_surface();
++    let shows = |pointer: &WlPointer| pointer.set_cursor(0, Some(&picture.obj), 6, 9);
++    shows(&pointer.obj);
++    picture.obj.commit();
++    assert_eq!(f.pointer_shown(), Some((4, 6)));
++    let shown = f.testwl.last_created_surface_id().unwrap();
++    assert_eq!(f.fitted_into(shown), (7, 7));
++
++    let size = (2560, 1440);
++    fine.changes(&mut f, (0, 0), size, size);
++    assert_eq!(f.pointer_shown(), Some((6, 9)));
++    assert_eq!(f.fitted_into(shown), (10, 10));
++
++    pointer.obj.set_cursor(0, None, 0, 0);
++    assert_eq!(f.pointer_shown(), Some((0, 0)));
++    fine.changes(&mut f, (0, 0), (3840, 2160), size);
++    assert_eq!(f.pointer_shown(), Some((0, 0)));
++    shows(&pointer.obj);
++    assert_eq!(f.pointer_shown(), Some((4, 6)));
++    picture.obj.destroy();
++    fine.changes(&mut f, (0, 0), size, size);
++    assert_eq!(f.pointer_shown(), Some((4, 6)));
++
++    fine.changes(&mut f, (0, 0), (3840, 2160), size);
++    let (buffer, drawn_before) = comp.create_surface();
++    drawn_before.obj.commit();
++    f.run();
++    let shown = f.testwl.last_created_surface_id().unwrap();
++    assert_eq!(f.fitted_into(shown), (-1, -1));
++    pointer.obj.set_cursor(0, Some(&drawn_before.obj), 6, 9);
++    assert_eq!(f.pointer_shown(), Some((4, 6)));
++    assert_eq!(f.fitted_into(shown), (7, 7));
++
++    buffer.obj.destroy();
++    fine.changes(&mut f, (0, 0), size, size);
++    assert_eq!(f.pointer_shown(), Some((6, 9)));
++    assert_eq!(f.fitted_into(shown), (10, 10));
++    drawn_before.obj.attach(None, 0, 0);
++    drawn_before.obj.commit();
++    f.run();
++    assert_eq!(f.fitted_into(shown), (-1, -1));
++}
++
++#[test]
++fn an_x11_window_as_big_as_an_x11_screen_is_fullscreen() {
++    for (size, whole, turned) in [
++        ((2880, 1620), true, false),
++        ((1920, 1080), false, false),
++        ((1620, 2880), true, true),
++        ((2880, 1620), false, true),
++    ] {
++        let (mut f, comp, _, plain) = two_screens();
++        if turned {
++            plain.turns(&mut f, (2560, 0));
++            plain.changes(&mut f, (2560, 0), (1920, 1080), (1080, 1920));
++        }
++        let window = Window::new(1);
++        let (buffer, surface) = comp.create_surface();
++        let data = WindowData {
++            mapped: true,
++            dims: WindowDims {
++                x: 3840,
++                y: 0,
++                width: size.0,
++                height: size.1,
++            },
++            fullscreen: false,
++        };
++        f.new_window(window, false, data);
++        f.map_window(&comp, window, &surface.obj, &buffer);
++        f.run();
++        let id = f.check_new_surface();
++        let surface = f.testwl.get_surface_data(id).unwrap();
++        let Some(testwl::SurfaceRole::Toplevel(toplevel)) = &surface.role else {
++            panic!("{:?}", surface.role);
++        };
++        let fullscreen = toplevel.states.contains(&xdg_toplevel::State::Fullscreen);
++        assert_eq!(fullscreen, whole, "{size:?} {turned}");
++    }
++}
++
++#[test]
++fn a_fullscreen_x11_window_has_the_size_its_screen_is_said_to_have() {
++    let mut f = TestFixture::new_pre_connect(|testwl| testwl.enable_fractional_scale());
++    let comp = f.compositor();
++    let logical = (2194, 1234);
++    let screens = Screen::all(
++        &mut f,
++        &[
++            ((0, 0), (3840, 2160), logical),
++            ((2194, 0), (4388, 2468), logical),
++        ],
++    );
++    let [odd, even] = &screens[..] else {
++        unreachable!()
++    };
++    assert_eq!(f.satellite.current_scale, 2.0);
++    assert_eq!((odd.laid().1, even.laid().1), ((4389, 2469), (4388, 2468)));
++
++    let window = Window::new(1);
++    let (surface, id) = f.create_toplevel(&comp, window);
++    let configured = |f: &mut TestFixture<FakeXConnection>, (width, height), states| {
++        f.testwl.configure_toplevel(id, width, height, states);
++        f.run();
++        f.run();
++        stands(f)
++    };
++    fn stands(f: &TestFixture<FakeXConnection>) -> ((u16, u16), (i32, i32)) {
++        let dims = f.connection().window(Window::new(1)).dims;
++        let id = f.testwl.last_created_surface_id().unwrap();
++        ((dims.width, dims.height), f.fitted_into(id))
++    }
++    let fullscreen = || vec![xdg_toplevel::State::Fullscreen];
++    assert_eq!(configured(&mut f, logical, vec![]), ((4388, 2468), logical));
++    f.testwl.move_surface_to_output(id, &odd.server);
++    f.run();
++    assert_eq!(stands(&f), ((4388, 2468), logical));
++    let (finer, coarser) = ((4389, 2469), (4388, 2468));
++    assert_eq!(configured(&mut f, logical, fullscreen()), (finer, logical));
++    for (screen, size) in [(even, coarser), (odd, finer)] {
++        f.testwl.move_surface_to_output(id, &screen.server);
++        f.run();
++        assert_eq!(stands(&f), (size, logical));
++        assert_eq!(configured(&mut f, logical, fullscreen()), (size, logical));
++    }
++    odd.changes(&mut f, (0, 0), (4388, 2468), logical);
++    assert_eq!(stands(&f), (coarser, logical));
++    odd.changes(&mut f, (0, 0), (3840, 2160), logical);
++    assert_eq!(stands(&f), (finer, logical));
++    let part = (1000, 600);
++    assert_eq!(configured(&mut f, part, fullscreen()), ((2000, 1200), part));
++    assert_eq!(configured(&mut f, logical, vec![]), ((4388, 2468), logical));
++    assert_eq!(
++        configured(&mut f, logical, fullscreen()),
++        ((4389, 2469), logical)
++    );
++
++    f.reconfigure_window(
++        window,
++        WindowDims {
++            x: 0,
++            y: 0,
++            width: 1920,
++            height: 1080,
++        },
++        false,
++    );
++    surface.obj.commit();
++    f.run();
++    assert_eq!(f.fitted_into(id), (960, 540));
++    f.reconfigure_window(
++        window,
++        WindowDims {
++            x: 0,
++            y: 0,
++            width: 4389,
++            height: 2469,
++        },
++        false,
++    );
++    surface.obj.commit();
++    f.run();
++    assert_eq!(f.fitted_into(id), logical);
++
++    even.changes(&mut f, (2194, 0), (2194, 1234), logical);
++    assert_eq!(f.satellite.current_scale, 1.75);
++    assert_eq!(stands(&f), ((3840, 2160), logical));
++}
++
++#[test]
++fn a_fullscreen_window_smaller_than_its_screen_takes_no_other_screens_size() {
++    let mut f = TestFixture::new_pre_connect(|testwl| testwl.enable_fractional_scale());
++    let comp = f.compositor();
++    let part = (1707, 960);
++    let screens = Screen::all(
++        &mut f,
++        &[
++            ((0, 0), (3840, 2160), (1920, 1080)),
++            ((1920, 0), (2560, 1440), part),
++        ],
++    );
++    let window = Window::new(1);
++    let (_, id) = f.create_toplevel(&comp, window);
++    let size = |f: &TestFixture<FakeXConnection>| {
++        let dims = f.connection().window(window).dims;
++        ((dims.width, dims.height), f.fitted_into(id))
++    };
++    let tells = |f: &mut TestFixture<FakeXConnection>| {
++        let fullscreen = vec![xdg_toplevel::State::Fullscreen];
++        f.testwl.configure_toplevel(id, part.0, part.1, fullscreen);
++        f.run();
++        f.run();
++    };
++    tells(&mut f);
++    assert_eq!(f.satellite.current_scale, 2.0);
++    assert_eq!(size(&f), ((3413, 1920), part));
++    for (screen, pixels) in [(0, (3414, 1920)), (1, (3413, 1920)), (0, (3414, 1920))] {
++        f.testwl.move_surface_to_output(id, &screens[screen].server);
++        f.run();
++        assert_eq!(size(&f), (pixels, part));
++        tells(&mut f);
++        assert_eq!(size(&f), (pixels, part));
++    }
++
++    f.testwl.move_surface_to_output(id, &screens[1].server);
++    f.run();
++    let its_own = WindowDims {
++        x: 0,
++        y: 0,
++        width: 3001,
++        height: 1801,
++    };
++    f.reconfigure_window(window, its_own, false);
++    let own_size = |f: &TestFixture<FakeXConnection>| {
++        let mut windows = f.satellite.world.query::<&super::WindowData>();
++        let dims = windows.iter().next().unwrap().1.attrs.dims;
++        (dims.width, dims.height)
++    };
++    f.testwl.move_surface_to_output(id, &screens[0].server);
++    f.run();
++    assert_eq!(own_size(&f), (3001, 1801));
++    let fullscreen = vec![xdg_toplevel::State::Fullscreen];
++    f.testwl.configure_toplevel(id, 0, 0, fullscreen);
++    f.run();
++    f.testwl.move_surface_to_output(id, &screens[1].server);
++    f.run();
++    assert_eq!(own_size(&f), (3001, 1801));
++}
++
++#[test]
++fn windows_and_menus_keep_their_size_when_a_wide_desktop_comes_and_goes() {
++    let mut f = TestFixture::new_pre_connect(|testwl| testwl.enable_fractional_scale());
++    let comp = f.compositor();
++    let wide = (7680, 4320);
++    let row: Vec<_> = (0..5).map(|nth| ((nth * 7680, 0), wide, wide)).collect();
++    let screens = Screen::all(&mut f, &row[..4]);
++    let last = screens.last().unwrap();
++    let window = Window::new(1);
++    let (_, id) = f.create_toplevel(&comp, window);
++    f.testwl.move_surface_to_output(id, &screens[0].server);
++    f.testwl.configure_toplevel(id, 403, 301, vec![]);
++    f.run();
++    f.run();
++    let menu = PopupBuilder::new(Window::new(2), window, id);
++    let (_, menu) = f.create_popup(&comp, menu.x(5).y(7).width(43).height(61));
++    let sizes = |f: &TestFixture<FakeXConnection>| {
++        [(1, id), (2, menu)].map(|(window, surface)| {
++            let dims = f.connection().window(Window::new(window)).dims;
++            ((dims.width, dims.height), f.fitted_into(surface))
++        })
++    };
++    let far = Window::new(3);
++    let (_, far_id) = f.create_toplevel(&comp, far);
++    f.testwl.move_surface_to_output(far_id, &last.server);
++    f.run();
++    let far_menu = PopupBuilder::new(Window::new(4), far, far_id);
++    f.create_popup(&comp, far_menu.x(30640).y(7).check_size_and_pos(false));
++    let places = |f: &TestFixture<FakeXConnection>| {
++        [far, Window::new(4)].map(|window| f.connection().window(window).dims.x)
++    };
++    assert_eq!(places(&f), [23040, 30640]);
++    let before = [((403, 301), (403, 301)), ((43, 61), (43, 61))];
++    assert_eq!(f.satellite.current_scale, 1.0);
++    assert_eq!(sizes(&f), before);
++
++    last.changes(&mut f, (30720, 0), wide, wide);
++    assert_eq!(f.satellite.current_scale, 100.0 / 120.0);
++    let small = [((335, 250), (403, 301)), ((35, 50), (43, 61))];
++    assert_eq!(sizes(&f), small);
++    assert_eq!(places(&f), [25600, 31934]);
++    f.testwl.configure_toplevel(id, 0, 0, vec![]);
++    f.testwl.configure_popup(menu);
++    f.run();
++    f.run();
++    assert_eq!(sizes(&f), small);
++    for (size, pixels) in [((409, 307), (340, 255)), ((403, 301), (335, 250))] {
++        f.testwl.configure_toplevel(id, size.0, size.1, vec![]);
++        f.run();
++        f.run();
++        assert_eq!(sizes(&f)[0], (pixels, size));
++    }
++
++    last.changes(&mut f, (23040, 0), wide, wide);
++    assert_eq!(sizes(&f), before);
++    assert_eq!(places(&f), [23040, 30640]);
++}
++
++#[test]
++fn a_size_told_in_another_scale_says_nothing_of_a_window_that_was_hidden() {
++    let (mut f, comp, fine, _) = two_screens();
++    let window = Window::new(1);
++    let (surface, _) = f.create_toplevel(&comp, window);
++    f.satellite.unmap_window(window);
++    surface.obj.destroy();
++    f.run();
++    let size = (2560, 1440);
++    fine.changes(&mut f, (0, 0), size, size);
++    assert_eq!(f.satellite.current_scale, 1.0);
++
++    let (buffer, surface) = comp.create_surface();
++    f.map_window(&comp, window, &surface.obj, &buffer);
++    f.run();
++    let id = f.testwl.last_created_surface_id().unwrap();
++    f.testwl.configure_toplevel(id, 0, 0, vec![]);
++    f.run();
++    f.run();
++    let dims = f.connection().window(window).dims;
++    assert_eq!((dims.width, dims.height), (150, 150));
++    assert_eq!(f.fitted_into(id), (150, 150));
++}
++
++#[test]
++fn a_window_keeps_the_place_it_asked_for_on_the_screen_it_opens_on() {
++    let (mut f, comp) = TestFixture::new_with_compositor();
++    f.new_output(0, 0);
++    let (_, output) = f.new_output(500, 100);
++    f.run();
++    let window = Window::new(1);
++    let dims = WindowDims {
++        x: 40,
++        y: 30,
++        width: 50,
++        height: 50,
++    };
++    let (buffer, surface) = comp.create_surface();
++    let data = WindowData {
++        mapped: true,
++        dims,
++        fullscreen: false,
++    };
++    f.new_window(window, false, data);
++    f.map_window(&comp, window, &surface.obj, &buffer);
++    f.run();
++    let id = f.check_new_surface();
++    f.testwl.move_surface_to_output(id, &output);
++    f.run();
++    let dims = f.connection().window(window).dims;
++    assert_eq!((dims.x, dims.y), (540, 130));
+ }
+ 
+ #[test]
+@@ -3758,8 +4950,8 @@ fn fractional_scale_small_popup() {
+     {
+         let data = f.testwl.get_surface_data(toplevel_id).unwrap();
+         let viewport = data.viewport.as_ref().expect("Missing viewport");
+-        assert_eq!(viewport.width, 67);
+-        assert_eq!(viewport.height, 67);
++        assert_eq!(viewport.width, 100);
++        assert_eq!(viewport.height, 100);
+     }
+ 
+     f.reconfigure_window(
+@@ -4076,7 +5268,7 @@ fn tablet_tool_fractional_scale() {
+     let seat = TestObject::<ZwpTabletSeatV2>::from_request(
+         &comp.tablet_man.obj,
+         zwp_tablet_manager_v2::Request::GetTabletSeat {
+-            seat: comp.seat.obj,
++            seat: comp.seat.obj.clone(),
+         },
+     );
+     // Not sure why exactly this requires 4 runs but it works so idk
+@@ -4126,6 +5318,18 @@ fn tablet_tool_fractional_scale() {
+     let (x, y) = get_motion();
+     assert_eq!(x, 20.0 * 1.5);
+     assert_eq!(y, 40.0 * 1.5);
++
++    let (_buffer, picture) = comp.create_surface();
++    client_tool.set_cursor(0, Some(&picture.obj), 6, 9);
++    picture.obj.commit();
++    assert_eq!(f.pointer_shown(), Some((4, 6)));
++    let shown = f.testwl.last_created_surface_id().unwrap();
++    assert_eq!(f.fitted_into(shown), (7, 7));
++
++    fractional.preferred_scale(120);
++    f.run();
++    assert_eq!(f.pointer_shown(), Some((6, 9)));
++    assert_eq!(f.fitted_into(shown), (10, 10));
+ }
+ 
+ #[test]
+@@ -4261,7 +5465,7 @@ fn scaled_pointer_lock_position_hint() {
+         lock_data.cursor_hint,
+         Some(testwl::Vec2f { x: 50.0, y: 50.0 })
+     );
+-    assert_eq!(lock_data.region, Some(vec![With([1, 2, 3, 4])]));
++    assert_eq!(lock_data.region, Some(vec![With([0, 1, 3, 3])]));
+ }
+ 
+ #[test]
+@@ -4332,7 +5536,6 @@ fn disconnected_output_rescaling() {
+     fractional.preferred_scale(180); // 1.5 scale
+     f.testwl.move_surface_to_output(id, &output_ext);
+     f.run();
+-    // Multiple monitors with different scaling will select the lowest scale across monitors
+     assert_eq!(f.satellite.inner.new_scale, Some(1.5));
+ 
+     f.remove_output(output_ext);
+diff --git a/src/xstate/settings.rs b/src/xstate/settings.rs
+index afdafbd..7f1ed0c 100644
+--- a/src/xstate/settings.rs
++++ b/src/xstate/settings.rs
+@@ -165,7 +165,7 @@ impl Settings {
+     fn set_scale(&mut self, scale: f64) {
+         self.serial += 1;
+ 
+-        let scale = scale.max(1.0);
++        let window_scale = 1.max(scale as i32);
+         let setting = IntSetting {
+             value: (scale * DEFAULT_DPI as f64 * DPI_SCALE_FACTOR as f64).round() as i32,
+             last_change_serial: self.serial,
+@@ -176,13 +176,13 @@ impl Settings {
+         self.settings
+             .entry(GDK_UNSCALED_DPI)
+             .insert_entry(IntSetting {
+-                value: setting.value / scale as i32,
++                value: setting.value / window_scale,
+                 last_change_serial: self.serial,
+             });
+         self.settings
+             .entry(GDK_WINDOW_SCALE)
+             .insert_entry(IntSetting {
+-                value: scale as i32,
++                value: window_scale,
+                 last_change_serial: self.serial,
+             });
+     }
+diff --git a/tests/integration.rs b/tests/integration.rs
+index ae09c71..2298b20 100644
+--- a/tests/integration.rs
++++ b/tests/integration.rs
+@@ -23,6 +23,7 @@ use xwls::timespec_from_millis;
+ 
+ #[derive(Default)]
+ struct TestDataInner {
++    one_size: AtomicBool,
+     server_created: AtomicBool,
+     server_connected: AtomicBool,
+     display: Mutex<Option<String>>,
+@@ -86,6 +87,10 @@ impl xwls::RunData for TestData {
+     fn max_req_len_bytes(&self) -> Option<usize> {
+         Some(500)
+     }
++
++    fn one_size(&self) -> bool {
++        self.one_size.load(Ordering::Relaxed)
++    }
+ }
+ 
+ struct Fixture {
+@@ -123,6 +128,10 @@ impl Drop for Fixture {
+ 
+ impl Fixture {
+     fn new_preset(pre_connect: impl FnOnce(&mut testwl::Server)) -> Self {
++        Self::new_of(false, pre_connect)
++    }
++
++    fn new_of(one_size: bool, pre_connect: impl FnOnce(&mut testwl::Server)) -> Self {
+         static INIT: Once = Once::new();
+         INIT.call_once(|| {
+             pretty_env_logger::formatted_timed_builder()
+@@ -139,6 +148,7 @@ impl Fixture {
+         pre_connect(&mut testwl);
+         testwl.connect(a);
+         let our_data = TestData::new(b, quit_rx);
++        our_data.one_size.store(one_size, Ordering::Relaxed);
+         let data = our_data.clone();
+         let thread = std::thread::spawn(move || xwls::main(data));
+ 
+@@ -3495,6 +3505,7 @@ fn mode_resends_logical_size() {
+         connection.get_crtc_change_events();
+ 
+         f.create_output(0, 0);
++        f.wait_and_dispatch();
+         let output = f.testwl.get_output("WL-1").unwrap();
+         output.mode(wl_output::Mode::Current, 1600, 900, 60);
+         output.done();
+@@ -3574,13 +3585,15 @@ fn output_offset_xdg_matches_crtcs() {
+         let out_xdg = f.testwl.get_xdg_output(&out).unwrap();
+         out_xdg.logical_position(info.x, info.y);
+         out_xdg.logical_size(info.width, info.height);
+-        out_xdg.done();
++        out.done();
+         f.testwl.dispatch();
+     }
+ 
+-    // 7 events: 2 for each CRTC 0-initialization, 4 for setting each size (2 each for `wl_output`
+-    // and `xdg_output, 1 for the output offset adjustment
+-    connection.await_crtc_change_events(7);
++    let start = Instant::now();
++    let there = [(0, 0, 2560, 1440), (2560, 0, 1920, 1080)];
++    while screens_of(&connection) != there && start.elapsed() < Duration::from_secs(5) {
++        f.wait_and_dispatch();
++    }
+ 
+     // If the required wl_output::geometry event on binding is not sent, Xwayland will leave the
+     // cathode-ray tube controller (CRTC; a representation of the area to be sent to output(s) in
+@@ -3820,20 +3833,82 @@ fn xsettings_scale() {
+     let reply = connection.await_property_notify();
+     assert_eq!(reply.atom(), connection.atoms.xsettings_setting);
+     let settings = connection.get_xsettings();
+-    assert_eq!(settings.data["Xft/DPI"].value, 96 * 1024);
+-    assert_eq!(settings.data["Gdk/WindowScalingFactor"].value, 1);
++    assert_eq!(settings.data["Xft/DPI"].value, 2 * 96 * 1024);
++    assert_eq!(settings.data["Gdk/WindowScalingFactor"].value, 2);
+     assert_eq!(settings.data["Gdk/UnscaledDPI"].value, 96 * 1024);
+ 
+-    output2.scale(2);
++    output2.scale(3);
+     output2.done();
+     f.testwl.dispatch();
+     let reply = connection.await_property_notify();
+     assert_eq!(reply.atom(), connection.atoms.xsettings_setting);
+ 
+     let settings = connection.get_xsettings();
+-    assert_eq!(settings.data["Xft/DPI"].value, 2 * 96 * 1024);
+-    assert_eq!(settings.data["Gdk/WindowScalingFactor"].value, 2);
++    assert_eq!(settings.data["Xft/DPI"].value, 3 * 96 * 1024);
++    assert_eq!(settings.data["Gdk/WindowScalingFactor"].value, 3);
+     assert_eq!(settings.data["Gdk/UnscaledDPI"].value, 96 * 1024);
++
++    f.testwl.remove_output(output2);
++    f.testwl.dispatch();
++    let reply = connection.await_property_notify();
++    assert_eq!(reply.atom(), connection.atoms.xsettings_setting);
++    let settings = connection.get_xsettings();
++    assert_eq!(settings.data["Gdk/WindowScalingFactor"].value, 2);
++}
++
++fn screens_of(connection: &Connection) -> Vec<(i16, i16, u16, u16)> {
++    let window = connection.root;
++    let screens = connection.get_reply(&xcb::randr::GetScreenResources { window });
++    let config_timestamp = screens.config_timestamp();
++    let mut screens: Vec<_> = (screens.crtcs().iter())
++        .map(|&crtc| {
++            let screen = connection.get_reply(&xcb::randr::GetCrtcInfo {
++                crtc,
++                config_timestamp,
++            });
++            (screen.x(), screen.y(), screen.width(), screen.height())
++        })
++        .collect();
++    screens.sort_unstable();
++    screens
++}
++
++fn x11_apps_see(one_size: bool, scale: i32, screens: [(i16, i16, u16, u16); 2]) {
++    let mut f = Fixture::new_of(one_size, |testwl| {
++        testwl.enable_fractional_scale();
++        testwl.enable_xdg_output_manager();
++    });
++    let connection = Connection::new(&f.display);
++    for (x, mode, logical) in [
++        (0, (3840, 2160), (2560, 1440)),
++        (2560, (1920, 1080), (1920, 1080)),
++    ] {
++        let output = f.create_output(x, 0);
++        f.wait_and_dispatch();
++        let xdg = f.testwl.get_xdg_output(&output).unwrap();
++        output.mode(wl_output::Mode::Current, mode.0, mode.1, 60000);
++        xdg.logical_position(x, 0);
++        xdg.logical_size(logical.0, logical.1);
++        output.done();
++        f.wait_and_dispatch();
++    }
++    let start = Instant::now();
++    while screens_of(&connection) != screens && start.elapsed() < Duration::from_secs(5) {
++        f.wait_and_dispatch();
++    }
++    assert_eq!(screens_of(&connection), screens);
++    let settings = connection.get_xsettings();
++    assert_eq!(settings.data["Xft/DPI"].value, scale * 96 * 1024 / 120);
++}
++
++#[test]
++fn x11_apps_see_screens_side_by_side_in_the_scale_of_the_finest_one() {
++    x11_apps_see(false, 180, [(0, 0, 3840, 2160), (3840, 0, 2880, 1620)]);
++}
++
++#[test]
++fn with_one_size_x11_apps_see_the_screens_of_the_desktop() {
++    x11_apps_see(true, 120, [(0, 0, 2560, 1440), (2560, 0, 1920, 1080)]);
+ }
+ 
+ #[test]
+@@ -3900,6 +3975,18 @@ fn xsettings_fractional_scale() {
+         settings.data["Gdk/UnscaledDPI"].value,
+         (2.5 / 2.0 * 96_f64 * 1024_f64).round() as i32
+     );
++
++    let data = f.testwl.get_surface_data(surface).unwrap();
++    let fractional = data.fractional.as_ref().unwrap();
++    fractional.preferred_scale(100);
++    f.testwl.dispatch();
++    let reply = connection.await_property_notify();
++    assert_eq!(reply.atom(), connection.atoms.xsettings_setting);
++
++    let settings = connection.get_xsettings();
++    assert_eq!(settings.data["Xft/DPI"].value, 80 * 1024);
++    assert_eq!(settings.data["Gdk/WindowScalingFactor"].value, 1);
++    assert_eq!(settings.data["Gdk/UnscaledDPI"].value, 80 * 1024);
+ }
+ 
+ #[test]
+@@ -3940,6 +4027,15 @@ fn resource_manager_scale() {
+         connection.get_resource_manager(),
+         b"Xcursor.theme:\tAdwaita\nXft.dpi:\t240\n"
+     );
++
++    let data = f.testwl.get_surface_data(surface).unwrap();
++    let fractional = data.fractional.as_ref().unwrap();
++    fractional.preferred_scale(100);
++    f.wait_and_dispatch();
++    assert_eq!(
++        connection.get_resource_manager(),
++        b"Xcursor.theme:\tAdwaita\nXft.dpi:\t80\n"
++    );
+ }
+ 
+ #[test]
+diff --git a/testwl/src/lib.rs b/testwl/src/lib.rs
+index 83990fb..cefb53e 100644
+--- a/testwl/src/lib.rs
++++ b/testwl/src/lib.rs
+@@ -103,6 +103,7 @@ pub struct BufferDamage {
+ pub struct Viewport {
+     pub width: i32,
+     pub height: i32,
++    pub shown: (i32, i32),
+     viewport: WpViewport,
+ }
+ 
+@@ -129,6 +130,7 @@ pub struct SurfaceData {
+     pub offset: (i32, i32),
+     pub last_damage: Option<BufferDamage>,
+     pub input_region: Option<Vec<Part>>,
++    input_region_asked: Option<Vec<Part>>,
+     pub buffer_scale: i32,
+     frames_asked: usize,
+     pub frames_in_commit: usize,
+@@ -300,6 +302,7 @@ struct State {
+     touch: Option<WlTouch>,
+     tablet: Option<ZwpTabletV2>,
+     tablet_tool: Option<ZwpTabletToolV2>,
++    hotspot: Option<Vec2>,
+     configure_serial: u32,
+     clipboard: Option<WlDataSource>,
+     primary: Option<ZwpPrimarySelectionSourceV1>,
+@@ -338,6 +341,7 @@ impl Default for State {
+             touch: None,
+             tablet: None,
+             tablet_tool: None,
++            hotspot: None,
+             configure_serial: 0,
+             clipboard: None,
+             primary: None,
+@@ -1105,7 +1109,11 @@ impl Server {
+             .as_ref()
+             .expect("Output doesn't have an xdg output");
+         xdg.logical_position(x, y);
+-        xdg.done();
++        if xdg.version() < 3 {
++            xdg.done();
++        } else {
++            output.done();
++        }
+         self.display.flush_clients().unwrap();
+     }
+ 
+@@ -1121,6 +1129,10 @@ impl Server {
+     }
+ 
+     #[track_caller]
++    pub fn hotspot(&self) -> Option<Vec2> {
++        self.state.hotspot
++    }
++
+     pub fn tablet_tool(&mut self) -> &ZwpTabletToolV2 {
+         self.state
+             .tablet_tool
+@@ -1247,7 +1259,27 @@ macro_rules! unhandled {
+ 
+ unhandled!(ZwpTabletSeatV2);
+ unhandled!(ZwpTabletV2);
+-unhandled!(ZwpTabletToolV2);
++
++impl Dispatch<ZwpTabletToolV2, ()> for State {
++    fn request(
++        state: &mut Self,
++        _: &Client,
++        _: &ZwpTabletToolV2,
++        request: <ZwpTabletToolV2 as Resource>::Request,
++        _: &(),
++        _: &DisplayHandle,
++        _: &mut wayland_server::DataInit<'_, Self>,
++    ) {
++        match request {
++            zwp_tablet_tool_v2::Request::SetCursor {
++                hotspot_x: x,
++                hotspot_y: y,
++                ..
++            } => state.hotspot = Some(Vec2 { x, y }),
++            other => todo!("unhandled tablet tool request: {other:?}"),
++        }
++    }
++}
+ unhandled!(ZwpTabletPadV2);
+ unhandled!(ZwpTabletPadGroupV2);
+ unhandled!(ZwpTabletPadRingV2);
+@@ -1637,7 +1669,13 @@ impl Dispatch<WlPointer, ()> for State {
+         _: &mut wayland_server::DataInit<'_, Self>,
+     ) {
+         match request {
+-            wl_pointer::Request::SetCursor { surface, .. } => {
++            wl_pointer::Request::SetCursor {
++                surface,
++                hotspot_x: x,
++                hotspot_y: y,
++                ..
++            } => {
++                state.hotspot = Some(Vec2 { x, y });
+                 if let Some(surface) = surface {
+                     let data = state.surfaces.get_mut(&SurfaceId::from(&surface)).unwrap();
+ 
+@@ -2151,6 +2189,7 @@ impl Dispatch<WlCompositor, ()> for State {
+                         offset: (0, 0),
+                         last_damage: None,
+                         input_region: None,
++                        input_region_asked: None,
+                         buffer_scale: 1,
+                         frames_asked: 0,
+                         frames_in_commit: 0,
+@@ -2285,6 +2324,10 @@ impl Dispatch<WlSurface, ()> for State {
+             }
+             Commit => {
+                 data.frames_in_commit = std::mem::take(&mut data.frames_asked);
++                data.input_region.clone_from(&data.input_region_asked);
++                if let Some(viewport) = &mut data.viewport {
++                    viewport.shown = (viewport.width, viewport.height);
++                }
+             }
+             Destroy => {
+                 let id = SurfaceId(resource.id().protocol_id());
+@@ -2298,7 +2341,7 @@ impl Dispatch<WlSurface, ()> for State {
+                 }
+                 state.surfaces.remove(&id);
+             }
+-            SetInputRegion { region } => data.input_region = parts(region),
++            SetInputRegion { region } => data.input_region_asked = parts(region),
+             SetBufferScale { scale } => data.buffer_scale = scale,
+             other => todo!("unhandled request {other:?}"),
+         }
+@@ -2594,6 +2637,7 @@ impl Dispatch<WpViewporter, ()> for State {
+                     viewport,
+                     width: -1,
+                     height: -1,
++                    shown: (-1, -1),
+                 })
+             }
+             wp_viewporter::Request::Destroy => {}

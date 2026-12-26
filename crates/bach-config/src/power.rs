@@ -1,0 +1,136 @@
+use std::collections::BTreeMap;
+use std::ops::RangeInclusive;
+
+use crate::syntax::Node;
+use crate::{Error, Errors, MAX_ERRORS, examine_as, version_first, whole};
+
+pub const MINUTES: RangeInclusive<u64> = 0..=1440;
+pub const PERCENT: RangeInclusive<u64> = 0..=99;
+
+const ON_BATTERY: &str = "sleep-on-battery-after-minutes";
+const ON_THE_CHARGER: &str = "sleep-on-charger-after-minutes";
+const LOW: &str = "battery-low";
+const VERY_LOW: &str = "battery-very-low";
+const SLEEPS_AT: &str = "sleep-at-battery";
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Power {
+    pub on_battery_after_minutes: u64,
+    pub on_the_charger_after_minutes: u64,
+    pub low: u64,
+    pub very_low: u64,
+    pub sleeps_at: u64,
+}
+
+impl Default for Power {
+    fn default() -> Power {
+        Power {
+            on_battery_after_minutes: 15,
+            on_the_charger_after_minutes: 0,
+            low: 15,
+            very_low: 5,
+            sleeps_at: 3,
+        }
+    }
+}
+
+pub fn read(bytes: &[u8]) -> Result<Power, Vec<Error>> {
+    examine_as(bytes, power).0
+}
+
+fn power(nodes: &[Node], errors: &mut Errors<'_>) -> Power {
+    let mut power = Power::default();
+    let mut seen: BTreeMap<&str, usize> = BTreeMap::new();
+    for node in version_first(nodes, errors) {
+        if errors.count >= MAX_ERRORS {
+            break;
+        }
+        let name = node.name.as_str();
+        if let Some(first) = seen.get(name) {
+            errors.again(node.at, *first, |earlier| {
+                format!("`{name}` is given twice; the first time is on line {earlier}")
+            });
+            continue;
+        }
+        let (slot, range, unit) = match name {
+            ON_BATTERY => (&mut power.on_battery_after_minutes, MINUTES, "minutes"),
+            ON_THE_CHARGER => (&mut power.on_the_charger_after_minutes, MINUTES, "minutes"),
+            LOW => (&mut power.low, PERCENT, "percent"),
+            VERY_LOW => (&mut power.very_low, PERCENT, "percent"),
+            SLEEPS_AT => (&mut power.sleeps_at, PERCENT, "percent"),
+            _ => {
+                errors.add(
+                    node.at,
+                    format!(
+                        "`power.kdl` knows no setting `{name}`; it holds `{ON_BATTERY}`, `{ON_THE_CHARGER}`, `{LOW}`, `{VERY_LOW}` and `{SLEEPS_AT}`"
+                    ),
+                );
+                continue;
+            }
+        };
+        seen.insert(name, node.at);
+        let expects = format!(
+            "`{name}` takes one whole number of {unit} from 0 to {}, where 0 means never",
+            range.end()
+        );
+        if let Some(number) = whole(node, &range, &expects, errors) {
+            *slot = number;
+        }
+    }
+    power
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn refused(text: &str) -> Vec<String> {
+        let read = read(format!("version 1\n{text}\n").as_bytes());
+        read.unwrap_err().iter().map(ToString::to_string).collect()
+    }
+
+    #[test]
+    fn a_file_with_nothing_but_its_version_keeps_what_is_built_in() {
+        assert_eq!(read(b"version 1\n"), Ok(Power::default()));
+        assert!(read(b"").is_err());
+    }
+
+    #[test]
+    fn every_setting_is_read() {
+        let file = "version 1\nsleep-on-battery-after-minutes 20\nsleep-on-charger-after-minutes 90\nbattery-low 30\nbattery-very-low 10\nsleep-at-battery 0\n";
+        let wanted = Power {
+            on_battery_after_minutes: 20,
+            on_the_charger_after_minutes: 90,
+            low: 30,
+            very_low: 10,
+            sleeps_at: 0,
+        };
+        assert_eq!(read(file.as_bytes()), Ok(wanted));
+    }
+
+    #[test]
+    fn what_cannot_be_used_is_said_with_its_place() {
+        assert_eq!(
+            refused("sleep-on-battery-after-minutes 1441"),
+            [
+                "2:32: `sleep-on-battery-after-minutes` takes one whole number of minutes from 0 to 1440, where 0 means never"
+            ]
+        );
+        assert_eq!(
+            refused("battery-low 100"),
+            [
+                "2:13: `battery-low` takes one whole number of percent from 0 to 99, where 0 means never"
+            ]
+        );
+        assert_eq!(
+            refused("battery-low 10\nbattery-low 10"),
+            ["3:1: `battery-low` is given twice; the first time is on line 2"]
+        );
+        assert_eq!(
+            refused("hibernate yes"),
+            [
+                "2:1: `power.kdl` knows no setting `hibernate`; it holds `sleep-on-battery-after-minutes`, `sleep-on-charger-after-minutes`, `battery-low`, `battery-very-low` and `sleep-at-battery`"
+            ]
+        );
+    }
+}

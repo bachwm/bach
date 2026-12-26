@@ -1,0 +1,16 @@
+#!/bin/sh
+
+names() {
+    [ -n "$1" ] && [ -e "$1/kitty.conf" ] && echo "include $1/kitty.conf"
+}
+
+if [ -n "${KITTY_CONFIG_DIRECTORY-}" ]; then
+    names "$KITTY_CONFIG_DIRECTORY"
+    exit 0
+fi
+IFS=:
+set -f
+for folder in "${XDG_CONFIG_HOME-}" "$HOME/.config" ${XDG_CONFIG_DIRS-}; do
+    names "${folder:+$folder/kitty}" && exit 0
+done
+exit 0

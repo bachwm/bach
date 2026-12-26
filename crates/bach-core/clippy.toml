@@ -1,0 +1,7 @@
+allow-unwrap-in-tests = true
+allow-expect-in-tests = true
+allow-panic-in-tests = true
+allow-indexing-slicing-in-tests = true
+disallowed-methods = [
+    { path = "std::process::Command::new", reason = "Bach starts programs only through the starter, which holds no handle they could keep (ADR 0191)" },
+]

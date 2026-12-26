@@ -1,0 +1,45 @@
+// Bach's workspaces for Waybar, one box for each with the icons of its windows.
+//
+// To have them in your own bar, add two things to Waybar's own settings:
+//   this file to its list "include":
+//     "include": ["/usr/share/bach/waybar/widget.jsonc"]
+//   and the name of the module to one of its lists of modules:
+//     "modules-left": ["cffi/bach-workspaces", "clock"]
+//
+// Change nothing here, because the next update brings this file anew. A line in
+// your own settings counts before one of this file:
+//     "cffi/bach-workspaces": { "radius": 4, "spacing": 2 }
+//
+// Colours come from your style.css, for example
+//     @define-color bach_focused_icon red;
+// with the names bach_workspace, bach_workspace_text, bach_edge, bach_window,
+// bach_icon, bach_focused, bach_focused_icon, bach_urgent and bach_view.
+{
+    "cffi/bach-workspaces": {
+        "module_path": "/usr/lib/bach/libbach_map.so",
+        "shows": "workspaces"
+
+        // How round the corners of a box are, from 0 to 50. 0 is square.
+        // "radius": 8,
+
+        // The space between two boxes, from 0 to 50.
+        // "spacing": 6,
+
+        // The size of the icons, from 8 to 64.
+        // "icon-size": 16,
+
+        // The height of a box, from 16 to 100. Without it a box is 8 lower than
+        // the bar, but at least 16 and at most 30. A bar grows for a box that is
+        // higher than the bar.
+        // "height": 30,
+
+        // How thick the line around the box in focus is, from 0 to 8. 0 is no
+        // line. The frame in a scrolling row is as thick, from 1 to 2. In a low
+        // box the line takes at most a quarter of the height.
+        // "edge": 1.5
+
+        // An icon of your own choice for an app, by a pattern for its app id:
+        // the name of an icon or up to four letters.
+        // "icons": { "org.gimp*": "drawing", "kitty": "λ" }
+    }
+}

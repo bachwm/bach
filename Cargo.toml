@@ -1,0 +1,87 @@
+[workspace]
+resolver = "3"
+members = ["crates/*", "xtask", "vendor/drm-ffi"]
+exclude = ["vendor/libseat", "vendor/wayland-backend"]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.97"
+publish = false
+license = "GPL-3.0-or-later"
+
+[workspace.dependencies]
+bach-config = { path = "crates/bach-config" }
+bach-core = { path = "crates/bach-core" }
+bach-file = { path = "crates/bach-file" }
+bach-locale = { path = "crates/bach-locale" }
+bach-model = { path = "crates/bach-model" }
+bach-lock = { path = "crates/bach-lock" }
+bach-keys = { path = "crates/bach-keys" }
+bach-logout = { path = "crates/bach-logout" }
+bach-look = { path = "crates/bach-look" }
+bach-signs = { path = "crates/bach-signs" }
+bach-screenshot = { path = "crates/bach-screenshot" }
+bach-secret = { path = "crates/bach-secret" }
+bach-status = { path = "crates/bach-status" }
+bach-theme = { path = "crates/bach-theme" }
+bach-version = { path = "crates/bach-version" }
+bach-window = { path = "crates/bach-window" }
+bach-wm-model = { path = "crates/bach-wm-model" }
+calloop = { version = "0.14.5", features = ["signals"] }
+harfrust = "0.16.2"
+libloading = "0.8.9"
+png = "0.18.1"
+kdl = { version = "6.7.1", default-features = false, features = ["span"] }
+rustix = { version = "1.1.6", features = ["event", "fs", "net", "pipe", "process", "termios", "thread", "time"] }
+skrifa = { version = "0.50.0", default-features = false, features = ["std"] }
+serde = { version = "1.0.230", features = ["derive"] }
+serde_json = "1.0.157"
+smithay = { git = "https://github.com/Smithay/smithay", rev = "96e0fa2652a075a8b83691d8e0ff12faeebf1f14", default-features = false, features = ["backend_drm", "backend_gbm", "backend_libinput", "backend_session_libseat", "backend_udev", "backend_winit", "renderer_gl", "renderer_pixman", "wayland_frontend"] }
+tiny-skia = { version = "0.12.0", default-features = false, features = ["std"] }
+wayland-scanner = "0.31.11"
+wayland-server = { version = "0.31.14", features = ["libwayland_1_23"] }
+xcursor = "0.3.12"
+zbus = { version = "6.6.0", default-features = false, features = ["default-rt"] }
+zune-jpeg = { version = "0.5.19", default-features = false, features = ["std"] }
+
+[workspace.lints.rust]
+unsafe_code = "deny"
+
+[workspace.lints.clippy]
+unwrap_used = "deny"
+expect_used = "deny"
+panic = "deny"
+todo = "deny"
+unimplemented = "deny"
+dbg_macro = "deny"
+indexing_slicing = "deny"
+
+[profile.dev.package.bach-crab]
+opt-level = 2
+
+[profile.dev.package.bach-lock]
+opt-level = 2
+
+[profile.dev.package.bach-logout]
+opt-level = 2
+
+[profile.dev.package.bach-look]
+opt-level = 2
+
+[profile.dev.package.bach-screenshot]
+opt-level = 2
+
+[profile.dev.package.bach-settings]
+opt-level = 2
+
+[profile.dev.package.tiny-skia]
+opt-level = 2
+
+[profile.release]
+panic = "abort"
+
+[patch.crates-io]
+drm-ffi = { path = "vendor/drm-ffi" }
+libseat = { path = "vendor/libseat" }
+wayland-backend = { path = "vendor/wayland-backend" }

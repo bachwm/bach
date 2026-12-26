@@ -1,0 +1,42 @@
+// Bach's desktop: a bar, a launcher, notifications, a wallpaper and the keys.
+//
+// These are the settings of everybody who has none of their own. An update may
+// bring this file anew, so do not change it here. To have your own, run
+//
+//     bach-wm own-settings
+//
+// and change ~/.config/bach/wm.kdl. From then on this file no longer counts for
+// you. /usr/share/bach/templates/wm.kdl explains every setting there is.
+
+version 1
+
+terminal "kitty" "--config" "/usr/share/bach/desktop/kitty.conf"
+focus click
+
+gaps inner=4 outer=8
+corners radius=10
+shadow size=18 color="#000000" strength=25 x=0 y=4
+
+autostart "bach-power"
+autostart "bach-theme"
+autostart "/usr/share/bach/desktop/themed" "waybar" "--config" "/usr/share/bach/desktop/bar.jsonc" "--style" "@bar.css"
+autostart "/usr/share/bach/desktop/themed" "mako" "--config" "@mako.conf"
+autostart "swaybg" "--mode" "fill" "--image" "/usr/share/bach/desktop/wallpaper.jpg"
+autostart "/usr/lib/mate-polkit/polkit-mate-authentication-agent-1"
+autostart "/usr/share/bach/desktop/keys" "--once"
+
+keys {
+    bind "Mod+d" run "/usr/share/bach/desktop/themed" "fuzzel" "--config" "@fuzzel.ini"
+    bind "Mod+F1" run "/usr/share/bach/desktop/keys"
+    bind "Mod+F2" run "bach-theme" "toggle"
+
+    bind "XF86AudioRaiseVolume" run "wpctl" "set-volume" "--limit" "1" "@DEFAULT_AUDIO_SINK@" "5%+" repeat=yes while-locked=yes
+    bind "XF86AudioLowerVolume" run "wpctl" "set-volume" "@DEFAULT_AUDIO_SINK@" "5%-" repeat=yes while-locked=yes
+    bind "XF86AudioMute" run "wpctl" "set-mute" "@DEFAULT_AUDIO_SINK@" "toggle" while-locked=yes
+    bind "XF86AudioMicMute" run "wpctl" "set-mute" "@DEFAULT_AUDIO_SOURCE@" "toggle" while-locked=yes
+    bind "XF86AudioPlay" run "playerctl" "play-pause" while-locked=yes
+    bind "XF86AudioNext" run "playerctl" "next" while-locked=yes
+    bind "XF86AudioPrev" run "playerctl" "previous" while-locked=yes
+    bind "XF86MonBrightnessUp" run "brightnessctl" "set" "+5%" repeat=yes while-locked=yes
+    bind "XF86MonBrightnessDown" run "brightnessctl" "set" "5%-" repeat=yes while-locked=yes
+}

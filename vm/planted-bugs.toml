@@ -1,0 +1,1702 @@
+# Bugs that `cargo xtask plant-vm-bugs` plants in bach, one at a time, to
+# check that the VM test still catches them (ADR 0024). `find` must occur
+# exactly once in `file`. `says` is a piece of the failure the VM test has to
+# report; failing in any other way does not count. `first` may name the part of
+# the VM test that finds the bug, as in `first = "--locked"`: it runs before the
+# others, which saves the time of theirs (ADR 0383).
+
+[[bug]]
+name = "no switch-off before a sleep"
+file = "crates/bach-core/src/adapter/driver.rs"
+says = "when bach let the sleep go ahead"
+find = '''
+        self.requested = true;
+        if !self.away
+            && !self.stopped
+            && let Err(error) = self.darkens(display)'''
+replace = '''
+        self.requested = true;
+        if self.stopped
+            && let Err(error) = self.darkens(display)'''
+
+[[bug]]
+name = "no new lock after the wake-up"
+file = "crates/bach-core/src/backend/logind.rs"
+says = "did not ask logind to wait for it after the wake-up"
+find = '''
+                    if wanted
+                        && lock.is_none()
+                        && let Some(known) = owner.as_deref()'''
+replace = '''
+                    if wanted
+                        && lock.is_some()
+                        && let Some(known) = owner.as_deref()'''
+
+[[bug]]
+name = "no fresh start at the wake-up notice"
+file = "crates/bach-core/src/adapter/driver.rs"
+says = "bach did not light its screen again after the sleep that never came"
+find = '''
+            self.start_afresh(now);
+        }
+    }
+
+    pub fn deaf'''
+replace = '''
+            let _ = now;
+        }
+    }
+
+    pub fn deaf'''
+
+[[bug]]
+name = "the first lock is let go at once"
+file = "crates/bach-core/src/backend/logind.rs"
+says = "let go of its lock before any sleep was announced"
+find = '''
+        return End::Unwanted;
+    };
+    loop {
+        let wanted = match next(connection, &mut signals, &mut owners).await {'''
+replace = '''
+        return End::Unwanted;
+    };
+    drop(lock.take());
+    loop {
+        let wanted = match next(connection, &mut signals, &mut owners).await {'''
+
+[[bug]]
+name = "a new lock is taken at the sleep notice"
+file = "crates/bach-core/src/backend/logind.rs"
+says = "between the sleep notice and the wake-up notice"
+find = '''
+                Some(true) => tell(Notice::Sleeping(lock.take())),'''
+replace = '''
+                Some(true) => {
+                    let wanted = tell(Notice::Sleeping(lock.take()));
+                    if let Some(known) = owner.as_deref() {
+                        lock = match delay(connection, known, tell).await {
+                            Ok(lock) => lock,
+                            Err(end) => return end,
+                        };
+                    }
+                    wanted
+                }'''
+
+[[bug]]
+name = "the right to take the display is kept"
+file = "crates/bach-core/src/backend/tty.rs"
+says = "kept the rights of an administrator"
+find = '''
+    rights::leave_the_display_to_the_seat()?;
+'''
+replace = '''
+    let _ = rights::leave_the_display_to_the_seat;
+'''
+
+[[bug]]
+name = "a sleep of a few seconds does not show on the clocks"
+file = "crates/bach-core/src/adapter.rs"
+says = "did not notice that the machine slept"
+find = '''
+            before.is_some_and(|before| asleep_total.saturating_sub(before) >= SHORTEST_SLEEP);'''
+replace = '''
+            before.is_some_and(|before| asleep_total.saturating_sub(before) >= WAKE_UP_OVERDUE);'''
+
+[[bug]]
+name = "the seat is believed about a display that the kernel denies"
+file = "crates/bach-core/src/adapter/driver.rs"
+says = "bach did not say that the kernel denied a display the seat gave back"
+find = '''
+    pub fn resumed(&mut self, display: &mut D, now: Instant) -> bool {
+        if display.owned() {'''
+replace = '''
+    pub fn resumed(&mut self, display: &mut D, now: Instant) -> bool {
+        if display.owned() || !self.stopped {'''
+
+[[bug]]
+name = "a monitor's place is given up at once"
+file = "crates/bach-core/src/adapter/driver.rs"
+says = 'the example program that watches did not say "that one of'
+find = '''
+            places: Places::new(grace),'''
+replace = '''
+            places: Places::new(Grace::Set(0)),'''
+
+[[bug]]
+name = "the grace period in the settings file is ignored"
+file = "crates/bach-core/src/backend/tty.rs"
+says = "bach did not report places given: 1 2, so it did not use the settings it kept"
+find = '''
+        driver: Driver::new(config, settings::grace(settings), layouts, Instant::now()),'''
+replace = '''
+        driver: Driver::new(config, bach_model::Grace::Set(3_000), layouts, Instant::now()),'''
+
+[[bug]]
+name = "a graphics card that went away is never let go"
+file = "crates/bach-core/src/backend/tty.rs"
+says = "when the graphics card goes away, the status does not say"
+find = '''
+        if self.card.drives(device) {
+            self.card_removed();
+        }'''
+replace = '''
+        let _ = device;'''
+
+[[bug]]
+name = "Wayland clients are answered only while Bach draws"
+file = "crates/bach-core/src/backend/tty.rs"
+says = "the Wayland client got no frame callback"
+find = '''
+        if let Some(server) = self.server.as_mut() {
+            server.tick_beside_screens(now);
+        }'''
+replace = '''
+        if self.driver.draws()
+            && let Some(server) = self.server.as_mut()
+        {
+            server.tick_beside_screens(now);
+        }'''
+
+[[bug]]
+name = "no screen tells the apps it shows when to draw"
+file = "crates/bach-core/src/backend/tty.rs"
+says = "the Wayland client on a lit screen was asked to draw only"
+find = '''
+            if let Some(own) = windows.as_ref().and_then(|windows| windows.own)
+                && let Some(server) = self.server.as_mut()
+            {
+                server.drew(own);'''
+replace = '''
+            if let Some(own) = windows.as_ref().and_then(|windows| windows.own)
+                && let Some(server) = self.server.as_mut()
+            {'''
+
+[[bug]]
+name = "apps that no screen shows are asked to draw at every tick"
+file = "crates/bach-core/src/wayland/frames.rs"
+says = "with every screen off the Wayland client was asked to draw"
+find = '''
+            waited >= UNSEEN_PACE'''
+replace = '''
+            waited >= Duration::ZERO'''
+
+[[bug]]
+name = "Wayland clients are let go with the graphics card"
+file = "crates/bach-core/src/backend/tty.rs"
+says = "the Wayland client lost bach when the graphics card goes away"
+find = '''
+        drop(gpu.fd);
+        self.card.screens.clear();'''
+replace = '''
+        drop(gpu.fd);
+        self.server = None;
+        self.card.screens.clear();'''
+
+[[bug]]
+name = "the black box hears no model events"
+file = "crates/bach-core/src/adapter/driver.rs"
+says = "the black box has no record of the graphics card being replaced"
+find = '''
+            self.write_down("event", &format!("{event:?}"));'''
+replace = '''
+            let _ = &event;'''
+
+[[bug]]
+name = "the first copy of the settings that worked is never kept"
+file = "crates/bach-core/src/settings.rs"
+says = "kept no copy of the settings it read at its first start"
+find = "    if kept(paths).as_deref() == Some(settings) {"
+replace = "    if kept(paths).as_deref() != Some(settings) {"
+
+[[bug]]
+name = "a settings file with a mistake does not bring back the last settings that worked"
+file = "crates/bach-core/src/settings.rs"
+says = "did not go back to the last settings that worked"
+find = "    let worked = kept(paths).and_then(|bytes| bach_config::read(&bytes).ok());"
+replace = "    let worked = kept(paths).and_then(|bytes| bach_config::read(&bytes).ok()).filter(|_| false);"
+
+[[bug]]
+name = "the last settings that worked are said to be used, but the built-in ones are"
+file = "crates/bach-core/src/settings.rs"
+says = "so it did not use the settings it kept"
+find = '''
+        Some(settings) => {
+            notes.push("using the last settings that worked".to_string());'''
+replace = '''
+        Some(_) => {
+            let settings = Settings::default();
+            notes.push("using the last settings that worked".to_string());'''
+
+[[bug]]
+name = "a stop signal can hit the thread that keeps the settings"
+file = "crates/bach-core/src/lib.rs"
+says = "bach exited with signal: 1"
+find = '''
+    let stop = backend::tty::stop_signals()?;
+    says::start();
+    let starter = starter
+        .map_err(|error| {
+            says::line(&format!(
+                "{error}; no window manager or emergency terminal can be started"
+            ));
+        })
+        .ok();
+    let loaded = settings::start(
+        paths.clone(),
+        safe_mode,
+        settings::PATIENCE,
+        later.clone(),
+        |note| says::line(&note),
+    );'''
+replace = '''
+    says::start();
+    let starter = starter
+        .map_err(|error| {
+            says::line(&format!(
+                "{error}; no window manager or emergency terminal can be started"
+            ));
+        })
+        .ok();
+    let loaded = settings::start(
+        paths.clone(),
+        safe_mode,
+        settings::PATIENCE,
+        later.clone(),
+        |note| says::line(&note),
+    );
+    let stop = backend::tty::stop_signals()?;'''
+
+[[bug]]
+name = "a copy of the settings that is not written in time is not reported"
+file = "crates/bach-core/src/settings.rs"
+says = "did not say that the copy of its settings is not written"
+find = '''
+    let (outcome, late) = match done.recv_timeout(patience) {'''
+replace = '''
+    let (outcome, late) = match done.recv_timeout(patience.saturating_mul(1_000)) {'''
+
+[[bug]]
+name = "Bach gives up when it starts without a graphics card"
+file = "crates/bach-core/src/backend/tty.rs"
+says = "bach stopped when bach starts with no graphics card"
+find = '''
+    if !state.take_a_card() {
+        state
+            .card
+            .remark("there is no graphics card yet; waiting for one");
+    }'''
+replace = '''
+    if !state.take_a_card() {
+        return Err(NO_CARD.to_string());
+    }'''
+
+[[bug]]
+name = "a start that failed claims success"
+file = "crates/bach-core/src/lib.rs"
+says = "bach claimed success where no seat answers"
+find = '''
+        Ok(_) => ExitCode::SUCCESS,
+        Err(_) => ExitCode::FAILURE,
+    };
+    ended_as(outcome, code)'''
+replace = '''
+        Ok(_) => ExitCode::SUCCESS,
+        Err(_) => ExitCode::SUCCESS,
+    };
+    ended_as(outcome, code)'''
+
+[[bug]]
+name = "the Wayland socket stays behind when Bach ends"
+file = "crates/bach-core/src/backend/tty.rs"
+says = "bach left its sockets behind"
+find = '''
+    state.driver.finish(&mut state.card);'''
+replace = '''
+    state.driver.finish(&mut state.card);
+    std::mem::forget(event_loop);'''
+
+[[bug]]
+name = "a screen that is plugged in later is arranged afresh with the one that stood"
+file = "crates/bach-core/src/adapter/driver.rs"
+says = "did not put the screen that was plugged in later to the right of the one that stood"
+find = '''
+                self.layouts.arrange(&self.desk)
+'''
+replace = '''
+                {
+                    self.layouts.arrange(&[]);
+                    self.layouts.arrange(&self.desk)
+                }
+'''
+
+[[bug]]
+name = "where the screens sit is written down empty"
+file = "crates/bach-core/src/backend/tty.rs"
+says = "did not write where the two screens stand into its memory"
+find = '''
+            keeper.keep(known);'''
+replace = '''
+            keeper.keep(known.get(..0).unwrap_or_default());'''
+
+[[bug]]
+name = "where the screens sat is not read at the start"
+file = "crates/bach-core/src/settings.rs"
+says = "did not put the two screens where they sat before it was started again"
+find = '''
+        Some(Ok(layouts)) => loaded.layouts = Some(layouts),'''
+replace = '''
+        Some(Ok(_)) => loaded.layouts = Some(Vec::new()),'''
+
+[[bug]]
+name = "the test before a new screen asks about a picture stretched over the screen"
+file = "crates/bach-core/src/backend/trial.rs"
+says = "only 0 of 2 screens were lit"
+find = '''
+            ("SRC_W", width << 16),'''
+replace = '''
+            ("SRC_W", width),'''
+
+[[bug]]
+name = "the black box is not told which settings were used"
+file = "crates/bach-core/src/backend/tty.rs"
+says = "the black box does not say which settings bach used"
+find = '''
+                for (kind, text) in told {
+                    journal.record(kind, text);
+                }'''
+replace = '''
+                let _ = told;'''
+
+[[bug]]
+name = "a plug change while asleep is taken for the wake-up"
+file = "crates/bach-core/src/adapter/driver.rs"
+says = "when a screen was unplugged after bach let the sleep go ahead"
+find = '''
+    pub fn hotplug(&mut self, now: Instant) {
+        self.probing.something_changed();'''
+replace = '''
+    pub fn hotplug(&mut self, now: Instant) {
+        if self.asleep {
+            self.start_afresh(now);
+        }
+        self.probing.something_changed();'''
+
+[[bug]]
+name = "a block's scale is not used"
+file = "crates/bach-core/src/adapter.rs"
+says = 'bachctl state did not say 200 at /monitors/0/shows/scale_percent'
+find = '''
+    let asked = wish.and_then(|wish| wish.scale);'''
+replace = '''
+    let asked = wish.and_then(|wish| wish.scale).filter(|_| false);'''
+
+[[bug]]
+name = "a block's flip is dropped when the settings are read"
+file = "crates/bach-core/src/settings.rs"
+says = "did not give the two screens the scale, the turn and the flip its settings file asks for"
+find = '''
+            flipped: output.flipped,'''
+replace = '''
+            flipped: output.flipped.filter(|_| false),'''
+
+[[bug]]
+name = "a turned screen keeps its width and height on the desktop"
+file = "crates/bach-core/src/adapter/driver.rs"
+says = "did not give the two screens the scale, the turn and the flip its settings file asks for"
+find = '''
+            let size = on_the_desktop(pixels, look.scale, look.turn);'''
+replace = '''
+            let size = on_the_desktop(pixels, look.scale, Turn::Upright);'''
+
+[[bug]]
+name = "the first block is taken for every monitor"
+file = "crates/bach-core/src/adapter.rs"
+says = "did not give the two screens the scale, the turn and the flip its settings file asks for"
+find = '''
+    wishes.iter().find(|wish| wish.name == called.name)
+'''
+replace = '''
+    wishes
+        .iter()
+        .find(|wish| !wish.name.is_empty() || wish.name == called.name)
+'''
+
+[[bug]]
+name = "the name of a monitor is not told"
+file = "crates/bach-core/src/adapter/driver.rs"
+says = "did not say what the monitor it scaled is called"
+find = '''
+                display.tell(&said(place, &name, given.as_deref(), look));'''
+replace = ''
+
+[[bug]]
+name = "the black box is told what a monitor is called"
+file = "crates/bach-core/src/adapter/driver.rs"
+says = "the black box records the name of a monitor"
+find = '''
+                self.write_down("look", &written_down(place, look));'''
+replace = '''
+                self.write_down("look", &written_down(place, look));
+                self.write_down("look", &said(place, &name, given.as_deref(), look));'''
+
+[[bug]]
+name = "a monitor that mirrors keeps its spot on the desktop"
+file = "crates/bach-core/src/adapter/driver.rs"
+says = "the Wayland client's window was told a room of 768x1024"
+find = """
+        self.lit
+            .retain(|(place, _)| !copies.iter().any(|(mirror, _)| mirror == place));"""
+replace = ''
+
+[[bug]]
+name = "a mirror is said to copy itself"
+file = "crates/bach-core/src/adapter/driver.rs"
+says = "did not say that the screen mirrors once the other screen was there"
+find = 'Shows::Copy(copied) => format!("mirrors place {}", copied.0),'
+replace = 'Shows::Copy(_) => format!("mirrors place {}", place.0),'
+
+[[bug]]
+name = "a screen that is switched off leaves its mode with the kernel"
+file = "crates/bach-core/src/backend/kms.rs"
+says = "bach leaves modes behind in the kernel"
+find = 'let _ = self.free(shown.blob);'
+replace = 'let _ = shown;'
+
+[[bug]]
+name = "a monitor the settings switch off is lit all the same"
+file = "crates/bach-core/src/adapter/driver.rs"
+says = "three screens, the first switched off by its settings"
+find = 'report.monitor = None;'
+replace = ''
+
+[[bug]]
+name = "the mode the settings want is not the one the monitor is lit with"
+file = "crates/bach-core/src/adapter/driver.rs"
+says = "did not give the screen the mode bachctl asked for"
+find = '*modes = preferred_first(modes, |mode| D::describe(mode) == chosen.mode);'
+replace = ''
+
+[[bug]]
+name = "the positions of the settings do not reach the arrangement"
+file = "crates/bach-core/src/adapter/driver.rs"
+says = "did not give the screens the mode and the positions its settings file asks for"
+find = '.and_then(|name| position_wished(&self.wishes, name)),'
+replace = '.and_then(|name| position_wished(&[], name)),'
+
+[[bug]]
+name = "Bach keeps quiet about a monitor that gets another mode than was wanted"
+file = "crates/bach-core/src/adapter/driver.rs"
+says = "did not say that a monitor gets another mode than its settings ask for"
+find = 'display.tell(&other_mode(place, &name, wanted, chosen));'
+replace = ''
+
+[[bug]]
+name = "the settings file is not watched while Bach runs"
+file = "crates/bach-core/src/lib.rs"
+says = "the settings file is saved anew and switches the first screen off"
+find = """    if safe_mode {
+        return None;
+    }
+    let file = paths.file.clone()?;"""
+replace = """    if !safe_mode {
+        return None;
+    }
+    let file = paths.file.clone()?;"""
+
+[[bug]]
+name = "settings that were read again do not reach the screens"
+file = "crates/bach-core/src/adapter/driver.rs"
+says = "the settings file is saved anew and switches the first screen off"
+find = """        self.file = wishes;
+        self.drop_what_the_file_gives();"""
+replace = """        drop(wishes);
+        self.drop_what_the_file_gives();"""
+
+[[bug]]
+name = "a broken save takes the place of the settings that run"
+file = "crates/bach-core/src/settings/watch.rs"
+says = "did not write into its black box that it left a broken settings file alone"
+find = '    match bach_config::read(bytes) {'
+replace = '    match bach_config::read(bytes).or_else(|_| Ok::<_, Vec<bach_config::Error>>(Settings::default())) {'
+
+[[bug]]
+name = "the copy of the settings that worked does not follow a file that is read again"
+file = "crates/bach-core/src/backend/tty.rs"
+says = "did not keep a copy of the settings it read again"
+find = '                    copies.accepted(bytes);'
+replace = '                    let _ = (copies, bytes);'
+
+[[bug]]
+name = "Bach keeps quiet about a broken save"
+file = "crates/bach-core/src/settings/watch.rs"
+says = "did not say where the mistake in the saved settings file is"
+find = '        for note in &notes {'
+replace = '        for note in notes.iter().filter(|_| matches!(taken, Taken::Accepted { .. })) {'
+
+[[bug]]
+name = "the black box is not told that the settings were read again"
+file = "crates/bach-core/src/backend/tty.rs"
+says = "the black box does not say that the settings were read again"
+find = '                    journal.record("settings", &settings::read_again_told(&settings));'
+replace = '                    let _ = journal;'
+
+[[bug]]
+name = "a question that comes a moment after its asker is never read"
+file = "crates/bach-core/src/backend/tty.rs"
+says = "bach did not answer a status question that came a moment after its asker connected"
+find = '''
+            if state.asking > 0 {
+                state.questions = true;
+            }'''
+replace = ''
+
+[[bug]]
+name = "Bach does not know the request to try again"
+file = "crates/bach-core/src/control.rs"
+says = "bachctl output retry failed"
+find = 'b"output retry" => Some(Request::OutputRetry),'
+replace = 'b"output-retry" => Some(Request::OutputRetry),'
+
+[[bug]]
+name = "a lit screen that is asked another mode is switched off and lit anew"
+file = "crates/bach-core/src/adapter.rs"
+says = "did not change the mode of the lit screen in place"
+find = '                            && (before == told || lit.contains(&ConnectorId(port.id))) =>'
+replace = '                            && (before == told || lit.is_empty()) =>'
+
+[[bug]]
+name = "a lit screen keeps the mode it has when the settings ask another"
+file = "crates/bach-core/src/backend/tty.rs"
+says = "did not give the screen the mode bachctl asked for"
+find = '                return self.another_mode(index, mode);'
+replace = '                let _ = index;'
+
+[[bug]]
+name = "the screens stay lit after Bach ends"
+file = "crates/bach-core/src/backend/tty.rs"
+says = "stayed lit"
+find = "    state.card.dark_at_the_end();\n    report.errors = state.card.errors;"
+replace = "    let _ = &state.card;\n    report.errors = state.card.errors;"
+
+[[bug]]
+name = "the check of the model finds a fault as soon as a screen is lit"
+file = "crates/bach-core/src/adapter/driver.rs"
+says = "bach exited with exit status: 1"
+find = 'check: Model::broken,'
+replace = 'check: |model| (!model.published().is_empty()).then(|| "a screen is lit".to_string()),'
+
+[[bug]]
+name = "nobody counts how long the main loop stands still"
+file = "crates/bach-core/src/watchdog.rs"
+says = "bach did not notice that its main loop stood still while the seat did not answer"
+find = 'let Some(finding) = watch.look(pulse.beats(), started.elapsed()) else {'
+replace = 'let Some(finding) = watch.look(pulse.beats(), started.elapsed().min(Duration::ZERO)) else {'
+
+[[bug]]
+name = "the wait for the seat is not named as such"
+file = "crates/bach-core/src/backend/tty.rs"
+says = "bach did not say that its main loop stood still while asking the seat"
+find = 'let asking = pulse.busy(Doing::Seat);'
+replace = 'let asking = pulse.busy(Doing::Waiting);'
+
+[[bug]]
+name = "screens asked off stay lit"
+file = "crates/bach-core/src/adapter/driver.rs"
+says = "bach did not switch its screens off"
+find = 'self.handle(Event::Standby, self.time(now));'
+replace = 'let _ = self.time(now);'
+
+[[bug]]
+name = "screens asked off are lit again when the session comes back"
+file = "crates/bach-core/src/adapter/driver.rs"
+says = "bach lit a screen although its screens were asked off"
+find = 'self.handle(Event::Resumed, self.time(now));'
+replace = 'self.handle(Event::Roused, self.time(now)); self.handle(Event::Resumed, self.time(now));'
+
+[[bug]]
+name = "screens asked on again stay dark"
+file = "crates/bach-core/src/adapter/driver.rs"
+says = "bach did not light its screens again"
+find = 'self.handle(Event::Roused, self.time(now));'
+replace = 'let _ = self.time(now);'
+
+[[bug]]
+name = "Bach never asks the graphics card for GPU drawing"
+file = "crates/bach-core/src/backend/tty.rs"
+says = "bach did not say that it draws with the GPU"
+find = 'gpu::Wish::Auto | gpu::Wish::Gpu => {'
+replace = 'gpu::Wish::Auto | gpu::Wish::Gpu => if true { Err::<Gl, String>("planted".to_string()) } else {'
+
+[[bug]]
+name = "a new screen never gets buffers the GPU draws into"
+file = "crates/bach-core/src/backend/tty.rs"
+says = "bach drew a screen with the CPU although the GPU's drawing was there"
+find = '|plane| dumb::shared(plane, &drawn),'
+replace = '|_| Err("planted".to_string()),'
+
+[[bug]]
+name = "a frame the GPU has finished is taken for one it has not"
+file = "crates/bach-core/src/backend/gpu.rs"
+says = "bach gave up drawing with the GPU"
+find = '    sync.is_reached()'
+replace = '    sync.is_reached() && false'
+
+[[bug]]
+name = "the status does not tell how Bach draws"
+file = "crates/bach-core/src/backend/tty.rs"
+says = "bachctl status does not say that bach draws with the GPU"
+find = 'drawing: self.card.gpu.as_ref().map(|gpu| {'
+replace = 'drawing: self.card.gpu.as_ref().filter(|_| false).map(|gpu| {'
+
+[[bug]]
+name = "a change made with bachctl that is not kept is never put back"
+file = "crates/bach-core/src/adapter/driver.rs"
+says = "bach did not put back the change that was not kept"
+find = """        if self.commanded.ran_out(time) {
+            self.write_down("command", TRIAL_RAN_OUT);"""
+replace = """        if false && self.commanded.ran_out(time) {
+            self.write_down("command", TRIAL_RAN_OUT);"""
+
+[[bug]]
+name = "a new window gets no first answer"
+file = "crates/bach-core/src/wayland/shell.rs"
+says = "window got no answer"
+find = '''
+            } else if !role.is_initial_configure_sent() {
+                self.first(id);'''
+replace = '''
+            } else if !role.is_initial_configure_sent() {'''
+
+[[bug]]
+name = "a change kept with bachctl does not come back after a restart"
+file = "crates/bach-core/src/backend/tty.rs"
+says = "did not bring back the change kept with bachctl after a restart"
+find = "    state.driver.restore(&mut state.card, changes);"
+replace = "    let _ = changes;"
+
+[[bug]]
+name = "a change kept with bachctl is never written down"
+file = "crates/bach-core/src/adapter/driver.rs"
+says = "did not write the change kept with bachctl"
+find = "            display.changes_kept(&kept);"
+replace = "            let _ = &kept;"
+
+[[bug]]
+name = "app windows never hear about the real screens"
+file = "crates/bach-core/src/backend/tty.rs"
+says = "window was told a room of 1280x720"
+find = "        self.arranged = Some(spots.to_vec());"
+replace = "        let _ = spots;"
+
+[[bug]]
+name = "a window is not told that the room of its screen changed"
+file = "crates/bach-core/src/wayland/shell.rs"
+says = "the Wayland client's window was told a room of 1024x768, not the 800x600 of the screen in its trial mode"
+find = """
+        let room = self.shell.windows.room(id);
+        let mut asked"""
+replace = """
+        let top = self.shell.tops.iter().find(|top| top.id == id);
+        let room = top.and_then(|top| top.told);
+        let room = room.or(self.shell.windows.room(id));
+        let mut asked"""
+
+[[bug]]
+name = "a lit screen draws no app window"
+file = "crates/bach-core/src/backend/tty.rs"
+says = "no lit screen drew the Wayland client's window"
+find = "        let server = self.server.as_mut()?;"
+replace = "        let server = self.server.as_mut().filter(|_| false)?;"
+
+[[bug]]
+name = "a mirror draws no app window"
+file = "crates/bach-core/src/backend/tty.rs"
+says = "the screen and its mirror did not both draw the Wayland client's window"
+find = "        let onto = match shown.copied {"
+replace = "        if shown.copied.is_some() { return None; }\n        let onto = match shown.copied {"
+
+[[bug]]
+name = "a keymap is built without asking whether libxkbcommon can start"
+file = "crates/bach-core/src/wayland/seat.rs"
+says = "bach exited with signal: 11 (SIGSEGV)"
+find = '''
+    !xkb::Context::new(xkb::CONTEXT_NO_FLAGS)
+        .get_raw_ptr()
+        .is_null()'''
+replace = '''
+    xkb::Context::new(xkb::CONTEXT_NO_FLAGS)
+        .get_raw_ptr()
+        .is_null()
+        || true'''
+
+[[bug]]
+name = "config show leaves the monitors out"
+file = "crates/bach-core/src/backend/tty.rs"
+says = "bachctl config show does not show the mode on trial"
+find = '''
+                &self.driver.settings_shown(),'''
+replace = '''
+                &[],'''
+
+[[bug]]
+name = "a scale that was only tried is told as Bach's guess"
+file = "crates/bach-core/src/adapter/driver.rs"
+says = "bachctl config show tells a scale that was only tried"
+find = "called == name && look.guessed && look.shows == Shows::Own"
+replace = "called == name && look.shows == Shows::Own"
+
+[[bug]]
+name = "bachctl config reload reads the file only when it changed"
+file = "crates/bach-core/src/settings/watch.rs"
+says = "did not say that it read its settings file again when bachctl asked"
+find = "                saved.reads();"
+replace = "                if !saved.looks() { continue; }"
+
+[[bug]]
+name = "apps are told no output for the lit screens"
+file = "crates/bach-core/src/backend/tty.rs"
+says = "the Wayland client was told the outputs "
+find = "        let changed = (lit != self.card.outputs).then_some(lit);"
+replace = "        let changed = (lit != self.card.outputs).then_some(Vec::new());"
+
+[[bug]]
+name = "a locked screen draws the app windows instead of the lock"
+file = "crates/bach-core/src/wayland/lock.rs"
+says = "locked with app pictures"
+find = '''
+        if !self.locked() {
+            return self.pictures_beside(spot.at);
+        }'''
+replace = '''
+        if true {
+            return self.pictures_beside(spot.at);
+        }'''
+
+[[bug]]
+name = "a locked screen with no lock surface draws the app windows"
+file = "crates/bach-core/src/wayland/lock.rs"
+says = "locked with app pictures"
+find = '''
+        if !self.locked() {
+            return self.pictures_beside(spot.at);
+        }'''
+replace = '''
+        if !self.locked() || self.lock.faces.is_empty() {
+            return self.pictures_beside(spot.at);
+        }'''
+
+[[bug]]
+name = "the session opens when its lock program goes away"
+file = "crates/bach-core/src/wayland/lock.rs"
+says = "its lock program went away, the next one takes over"
+find = '''
+        } else if left {
+            self.lock.shut = Shut::Left;'''
+replace = '''
+        } else if left {
+            self.lock.shut = Shut::Open;'''
+
+[[bug]]
+name = "the session opens when the lock program that Bach keeps goes away"
+file = "crates/bach-core/src/wayland/lock.rs"
+first = "--locked"
+says = "drew a frame that was not locked"
+find = '''
+        if left && self.lock_is_kept() {
+            self.lock.shut = Shut::Alone;'''
+replace = '''
+        if left && self.lock_is_kept() {
+            self.lock.shut = Shut::Open;'''
+
+[[bug]]
+name = "a lock program that Bach did not start gets the lock"
+file = "crates/bach-core/src/wayland/lock.rs"
+first = "--locked"
+says = "seconds after Bach gave up on its lock program"
+find = "            MayLock::Only(only) => only.is_none() || *only != asks.map(|client| client.id()),"
+replace = "            MayLock::Only(only) => only.is_some() && *only != asks.map(|client| client.id()),"
+
+[[bug]]
+name = "a lock program that crashed is not started again after its pause"
+file = "crates/bach-core/src/wayland/life.rs"
+first = "--locked"
+says = "the lock program was killed: the lock program that Bach starts did not hold the lock"
+find = "        self.tick_the_lock(server, now);"
+replace = "        let _ = now;"
+
+[[bug]]
+name = "the emergency key is typed into the lock program that Bach keeps"
+file = "crates/bach-core/src/wayland/gripped.rs"
+first = "--locked"
+says = "the emergency key was pressed at the lock: the lock program that Bach starts did not hold the lock"
+find = "            Bound::Emergency => !self.locked() || self.lock_is_kept(),"
+replace = "            Bound::Emergency => !self.locked(),"
+
+[[bug]]
+name = "the modifier that changes the layout does not count for Bach's own keys"
+file = "crates/bach-core/src/wayland/gripped.rs"
+first = "--locked"
+says = "the emergency key was pressed at the lock: the lock program that Bach starts did not hold the lock"
+find = "        let own = self.hands.grip.own(code).filter(|own| match own {"
+replace = '''
+        let typed = self.modifiers();
+        let typed = typed.ctrl && typed.alt && typed.shift;
+        let own = self.hands.grip.own(code).filter(|_| typed).filter(|own| match own {'''
+
+[[bug]]
+name = "a key that Bach takes for itself is typed into the lock program as well"
+file = "crates/bach-core/src/wayland/seat.rs"
+first = "--locked"
+says = "the lock program that Bach started heard the keys"
+find = "        if !self.gripped(device, code, down) {"
+replace = "        self.gripped(device, code, down);\n        {"
+
+[[bug]]
+name = "the lock key is typed into the lock program that has the lock"
+file = "crates/bach-core/src/wayland/gripped.rs"
+first = "--locked"
+says = "the lock program that Bach started heard the keys"
+find = "            Bound::Lock => self.lock_key_counts(),"
+replace = "            Bound::Lock => !self.locked(),"
+
+[[bug]]
+name = "the next lock program starts while the one before still runs"
+file = "crates/bach-core/src/wayland/life/lock.rs"
+first = "--locked"
+says = "still ran when the next one was started"
+find = "        if !self.lock.ending.is_empty() || self.lock.leaving.is_some() {"
+replace = "        if self.lock.ending.len() > usize::MAX - 1 || self.lock.leaving.is_some() {"
+
+[[bug]]
+name = "a lock program opens the session while another console is shown"
+file = "crates/bach-core/src/backend/tty.rs"
+first = "--locked"
+says = "the lock program unlocked while another console was shown: the lock program that Bach starts did not hold the lock"
+find = "        self.life_with(|life, _, _| life.display_away(true));"
+replace = "        self.life_with(|life, _, _| life.display_away(false));"
+
+[[bug]]
+name = "bachctl never gets the lock that a program run by hand is to take"
+file = "crates/bach-core/src/backend/tty.rs"
+first = "--locked"
+says = "a program run by hand took the lock without Bach's starter"
+find = """
+            self.answer_questions();
+        }
+        self.answer_who_takes_the_lock();"""
+replace = """
+            self.answer_questions();
+        }"""
+
+[[bug]]
+name = "a lock program run by hand that stands still is left running"
+file = "crates/bach-core/src/wayland/life/lock.rs"
+first = "--locked"
+says = "a lock program run by hand that stands still was replaced: that program still ran"
+find = "            self.lock.leaving = Leaving::after(runner, now);"
+replace = "            self.lock.leaving = Leaving::after(runner, now).filter(|_| false);"
+
+[[bug]]
+name = "the black frame of a mode change at the lock counts as one of the desktop"
+file = "crates/bach-core/src/backend/tty.rs"
+first = "--locked"
+says = "a lit screen got another mode while the session is locked"
+find = "                screen.drew(Cover::of(lock, 0, Mark::None), false);"
+replace = "                screen.drew(Cover::of(lock.filter(|_| false), 0, Mark::None), false);"
+
+[[bug]]
+name = "a locked screen whose lock program went away stays black"
+file = "crates/bach-core/src/flip.rs"
+says = "shows no padlock over 0 pictures of a lock program"
+find = "        self.bare = self.sent.bare.then(|| since.unwrap_or(now));"
+replace = "        self.bare = self.sent.bare.then(|| since.map_or(now, |_| now));"
+
+[[bug]]
+name = "the padlock never says what brings a lock program back"
+file = "crates/bach-core/src/backend/tty.rs"
+first = "--locked"
+says = "does not say under its padlock what brings a lock program back"
+find = "            .and_then(|(life, server)| life.lock_help(server, asks));"
+replace = "            .and_then(|(life, server)| life.lock_help(server, asks).filter(|_| false));"
+
+[[bug]]
+name = "a lock asked while the screens are off for a sleep is never confirmed"
+file = "crates/bach-core/src/backend/tty.rs"
+says = "with the screens off for a sleep"
+find = "        let sure = card.active() && (self.driver.certain() || self.driver.dark_while_asleep());"
+replace = "        let sure = card.active() && self.driver.certain();"
+
+[[bug]]
+name = "the starter is never let go while the loop still holds its connection"
+file = "crates/bach-core/src/starter.rs"
+says = "was still running 10 seconds after it should have stopped"
+find = '''
+        let _ = shutdown(&self.socket, Shutdown::Both);
+        drop(self.socket);
+        self.child.wait()'''
+replace = '''
+        let _ = &self.socket;
+        drop(self.socket);
+        self.child.wait()'''
+
+[[bug]]
+name = "the window manager is started without its own connection"
+file = "crates/bach-core/src/wayland/life.rs"
+says = "the test window manager was not in control"
+find = '''
+            Some((
+                HandedAs::Variable("WAYLAND_SOCKET".to_string()),
+                theirs.as_fd(),
+            )),'''
+replace = '            None,'
+
+[[bug]]
+name = "a window manager that crashes is taken for one that stopped and is not started again"
+file = "crates/bach-core/src/wayland/life.rs"
+says = "the test window manager was not in control"
+find = "        Why::Gone => Ending::Crashed,\n"
+replace = "        Why::Gone => Ending::Stopped,\n"
+
+[[bug]]
+name = "a window manager started anew is not told the sizes the windows drew"
+file = "crates/bach-core/src/wayland/wm.rs"
+says = "the test window manager was told windows"
+find = "        self.wm.told_sizes.clear();\n"
+replace = "        let _ = &self.wm.told_sizes;\n"
+
+[[bug]]
+name = "a window manager that asks an empty size is not let go and its round is applied"
+file = "crates/bach-core/src/wayland/wm.rs"
+says = "Bach did not give up on a window manager that breaks a rule"
+find = "                state.wm_wishes(Wish::Size(id, size));\n"
+replace = "                if size.width > 0 && size.height > 0 {\n                    state.wm_wishes(Wish::Size(id, size));\n                }\n"
+
+[[bug]]
+name = "a screen that comes or goes is told to the window manager at once, in the middle of its round"
+file = "crates/bach-core/src/wayland/wm.rs"
+says = "Bach changed what the window manager sees while its round was open"
+find = "        self.wm.rounds.stand_on(lit);\n"
+replace = "        if let Some(manager) = self.wm.manager.clone() {\n            self.wm_outputs(&manager, lit, &[]);\n        }\n        self.wm.rounds.stand_on(lit);\n"
+
+[[bug]]
+name = "the window manager is not told that a bar took room"
+file = "crates/bach-core/src/wayland/wm.rs"
+says = "bach-wm did not tile the two windows side by side"
+find = "        if self.wm_hears_free() {\n            self.wm_settles();\n        }\n"
+replace = "        let _ = self.wm.rounds.settle(self.wm_now());\n"
+
+[[bug]]
+name = "a window manager that never finishes its round is never let go"
+file = "crates/bach-core/src/wayland/wm.rs"
+says = "the window manager was still process"
+find = "        let said = self.wm.rounds.tick(now);\n"
+replace = "        let _ = now;\n        let said: Vec<Said> = Vec::new();\n"
+
+[[bug]]
+name = "Bach keeps the window manager's end of its connection open after starting it"
+file = "crates/bach-core/src/wayland/life.rs"
+says = "bach held"
+find = "            Ok(id) => {\n                self.say_named(\n                    format!(\"starting the window manager `{}`\", command.program),\n"
+replace = "            Ok(id) => {\n                std::mem::forget(theirs);\n                self.say_named(\n                    format!(\"starting the window manager `{}`\", command.program),\n"
+
+[[bug]]
+name = "the window manager never hears that a screen is held through its grace period"
+file = "crates/bach-core/src/backend/tty.rs"
+says = "was told the screen"
+find = "            server.monitors(&monitors.0, &monitors.1);\n"
+replace = "            server.monitors(&monitors.0, &[]);\n"
+
+[[bug]]
+name = "the configured window manager never comes back after one taken by hand ends"
+file = "crates/bach-core/src/wayland/life.rs"
+says = "was not in control within"
+find = "        let in_control = taken.in_control && ended;\n"
+replace = "        let in_control = false && taken.in_control && ended;\n"
+
+[[bug]]
+name = "a screenshot taken while the session is locked"
+file = "crates/bach-core/src/backend/tty.rs"
+says = "bachctl screenshot failed while the session is locked, but not for the lock"
+find = '''
+        if server.lock_now().is_some() {
+            return Some(control::SHOT_LOCKED);
+        }'''
+replace = '''
+        if server.lock_now().is_none() && server.lock_now().is_some() {
+            return Some(control::SHOT_LOCKED);
+        }'''
+
+[[bug]]
+name = "programs are told that they run on a text console"
+file = "crates/bach-core/src/starter.rs"
+says = "the window manager was started with XDG_SESSION_TYPE"
+find = '    ("XDG_SESSION_TYPE", "wayland"),'
+replace = '    ("XDG_SESSION_TYPE", "tty"),'
+
+[[bug]]
+name = "a picture of the graphics card is never drawn"
+file = "crates/bach-core/src/wayland/drawn.rs"
+says = "no lit screen drew an app's picture of the graphics card"
+find = '''
+    if let Ok(picture) = get_dmabuf(buffer) {
+        return renderer.taken_over(picture);
+    }'''
+replace = '''
+    if get_dmabuf(buffer).is_ok() {
+        return Err("planted".to_string());
+    }'''
+
+[[bug]]
+name = "after the X11 program ended no X11 app starts it again"
+file = "crates/bach-core/src/wayland/life.rs"
+says = "no xwayland-satellite ran within 10 s after an X11 app asked"
+find = '''
+        let waits = self.programs.is_some() && x11.demand.standby() == Standby::Waiting;
+'''
+replace = '''
+        let waits = self.programs.is_some()
+            && x11.demand.standby() == Standby::Waiting
+            && x11.demand.failures() == 0;
+'''
+
+[[bug]]
+name = "no blur, shadow or glow is ever drawn"
+file = "crates/bach-core/src/wayland.rs"
+says = "the shadow beside the window at"
+find = "        self.effects = effects;"
+replace = "        self.effects = effects && false;"
+
+[[bug]]
+name = "each screen lets go of the pictures the other screens show"
+file = "crates/bach-core/src/wayland/drawn.rs"
+says = "bach loaded the picture of a bar that never changed"
+find = "            pictures: shown.collect(),"
+replace = "            pictures: shown.take(0).collect(),"
+
+[[bug]]
+name = "Bach shows its own numbers once the window manager is in control"
+file = "crates/bach-core/src/backend/tty.rs"
+says = "while nothing on it changed"
+first = "--managed"
+find = "        self.card.plain = life.expects_a_manager();"
+replace = "        self.card.plain = life.expects_a_manager() && life.due().is_some();"
+
+[[bug]]
+name = "Bach shows its own numbers until the window manager is in control"
+file = "crates/bach-core/src/wayland/life.rs"
+says = "the picture of the screen does not show an empty screen while a window manager starts"
+find = "        self.keeper.expects_one()"
+replace = "        self.keeper.expects_one() && self.keeper.due().is_none()"
+
+[[bug]]
+name = "a workspace switch goes on when the window manager is gone"
+file = "crates/bach-core/src/wayland.rs"
+says = "a window went on sliding after bach-wm was killed"
+find = "        let jumps = jumps || !self.glides || self.locked() || self.wm.dragging();"
+replace = """
+        if self.shell.windows.laid().is_none() {
+            return;
+        }
+        let jumps = jumps || !self.glides || self.locked() || self.wm.dragging();"""
+
+[[bug]]
+name = "a recorder gets the lock's picture of a locked session"
+file = "crates/bach-core/src/backend/tty.rs"
+says = "a recorder gets a black picture once locked"
+find = '''
+        if self.locked {
+            return frame'''
+replace = '''
+        if self.locked && self.frames == 0 {
+            return frame'''
+
+[[bug]]
+name = "a recorder is not told that its screen went away"
+file = "crates/bach-core/src/wayland/capture.rs"
+says = "a recorder is told that the screen it recorded went away"
+find = '''
+            self.of = None;
+            self.object.stopped();'''
+replace = '''
+            self.of = None;'''
+
+[[bug]]
+name = "a recorder of a window sees it while the session is locked"
+file = "crates/bach-core/src/wayland/capture.rs"
+says = "a recorder of a window gets a black picture once locked"
+find = "let black = self.locked() || self.shell.windows.unseen(of.id);"
+replace = "let black = self.shell.windows.unseen(of.id);"
+
+[[bug]]
+name = "lines about captures take the room of other remarks"
+file = "crates/bach-core/src/backend/tty.rs"
+says = "bach did not say that the kernel denied a display the seat gave back"
+find = "self.shares = self.shares.saturating_add(1);"
+replace = "self.shares = self.shares.saturating_add(1); self.remarks = self.remarks.saturating_add(1);"
+
+[[bug]]
+name = "a captured window is drawn while the screens are off"
+file = "crates/bach-core/src/backend/tty.rs"
+says = "pictures of a window while the screens were off"
+find = "if !self.card.active() || self.card.screens.is_empty() {"
+replace = "if !self.card.active() {"
+
+[[bug]]
+name = "no captured window is ever drawn"
+file = "crates/bach-core/src/backend/tty.rs"
+says = "a recorder gets pictures of a window"
+find = '''
+        }
+        self.captures_windows();
+    }'''
+replace = '''
+        }
+    }'''
+
+[[bug]]
+name = "no recorder is offered pictures of the graphics card"
+file = "crates/bach-core/src/backend/tty.rs"
+says = "no recorder got the screen in a picture of the graphics card"
+find = "server.captures_by_the_card(Some(captures));"
+replace = "server.captures_by_the_card(Some(captures).filter(|_| false));"
+
+[[bug]]
+name = "nobody hears why an app was let go"
+file = "crates/bach-core/src/backend/tty.rs"
+says = "bach did not say which app it let go for sending nonsense"
+find = "for app in server.farewells() {"
+replace = "for app in server.farewells().into_iter().filter(|_| false) {"
+
+[[bug]]
+name = "the black box gets the name of an app's program"
+file = "crates/bach-core/src/backend/tty.rs"
+says = "the black box does not say why an app was let go"
+find = "self.card.remark_shown_as(&app.recorded, &app.shown);"
+replace = "self.card.remark_shown_as(&app.shown, &app.shown);"
+
+[[bug]]
+name = "the quit keys end Bach while the session is locked"
+file = "crates/bach-core/src/backend/tty.rs"
+says = "bach stopped when Ctrl+Alt+Backspace was pressed while the session is locked"
+find = "        if !action.works(self.locked(), self.leaves_the_console_keys()) {"
+replace = "        if action != Action::Quit && !action.works(self.locked(), self.leaves_the_console_keys()) {"
+
+[[bug]]
+name = "the restart key starts the window manager anew while the session is locked"
+file = "crates/bach-core/src/wayland/gripped.rs"
+says = "bach-wm was started anew when Ctrl+Alt+Shift+R was pressed while the session is locked"
+find = "            _ => !self.locked(),"
+replace = "            _ => true,"
+
+[[bug]]
+name = "a screen is drawn at every refresh although nothing on it changed"
+file = "crates/bach-core/src/backend/tty.rs"
+says = "while nothing on it changed"
+first = "--managed"
+find = "        let strained = !card.strain.effects();"
+replace = "        let strained = card.strain.effects();"
+
+[[bug]]
+name = "a resting screen is not drawn for an app that asks when it was seen"
+file = "crates/bach-core/src/backend/tty.rs"
+says = "an app on a screen that rested was not told within 2 s that it was seen"
+first = "--managed"
+find = "            resting::Next::Rest if !screen.rest.has_tried(waiting) => resting::Next::Again,"
+replace = "            resting::Next::Rest if !screen.rest.has_tried(None) => resting::Next::Again,"
+
+[[bug]]
+name = "the whole screen is drawn for a small change"
+file = "crates/bach-core/src/backend/tty.rs"
+says = "of the screen was drawn for each step of a small square"
+first = "--managed"
+find = "        let earlier = earlier.filter(|_| next == resting::Next::Draw)?;"
+replace = "        let earlier = earlier.filter(|_| next == resting::Next::Again)?;"
+
+[[bug]]
+name = "the count of wrong passwords goes with the guard that is killed"
+file = "crates/bach-core/src/wayland/life/lock.rs"
+says = "the guard was killed: the guard told the lock program"
+first = "--locked"
+find = "                News::Says(Says::Note(note)) => self.lock.note = Some(note),"
+replace = "                News::Says(Says::Note(note)) => drop(note),"
+
+[[bug]]
+name = "a guarded lock program that stands still is never ended"
+file = "crates/bach-core/src/wayland/life/guarded.rs"
+says = "the lock program stood still: the lock program that Bach starts did not hold the lock"
+first = "--locked"
+find = "        if self.due().is_none_or(|due| now < due) {"
+replace = "        if self.speaks || self.due().is_none_or(|due| now < due) {"
+
+[[bug]]
+name = "the lock program is asked to prepare only at Bach's start"
+file = "crates/bach-core/src/wayland/life/lock.rs"
+says = "the right password opened the session: the lock program prepared 1 times and not 2 times"
+first = "--locked"
+find = "        self.lock.preparation.wanted = true;\n        self.lock.kept.clone_from(&self.lock.settings);"
+replace = "        self.lock.preparation.wanted = false;\n        self.lock.kept.clone_from(&self.lock.settings);"
+
+[[bug]]
+name = "Bach asks everybody but its guard whether the next lock would work"
+file = "crates/bach-core/src/wayland/life/prepared.rs"
+says = "the service file of the lock was gone: `bachctl status` does not say"
+first = "--locked"
+find = "            (ours_may_come(named), Asked::Guard),"
+replace = "            (false, Asked::Guard),"
+
+[[bug]]
+name = "the screens go dark and leave the session open"
+file = "crates/bach-core/src/wayland/life/lock.rs"
+says = "the screens were switched off while the session was open: the lock program that Bach starts did not hold the lock"
+first = "--unused"
+find = "        if self.locks_after().is_some() {"
+replace = "        if self.locks_after().is_some_and(|after| after.is_zero()) {"
+
+[[bug]]
+name = "the time without use is not looked at while another console is shown"
+file = "crates/bach-core/src/backend/tty.rs"
+says = "nobody used the machine for a minute while another console was shown: the lock program that Bach starts did not hold the lock"
+first = "--unused"
+find = """    fn idle_check(&mut self, now: Instant) {
+        self.looks_at_the_clocks(now);"""
+replace = """    fn idle_check(&mut self, now: Instant) {
+        if self.card.seat_active {
+            self.looks_at_the_clocks(now);
+        }"""
+
+[[bug]]
+name = "coming back from another console counts as use"
+file = "crates/bach-core/src/backend/tty.rs"
+says = "nobody used the machine for a minute while another console was shown: the lock program that Bach starts did not hold the lock"
+first = "--unused"
+find = """
+        self.looks_at_the_clocks(now);
+        self.in_use.screens_begin_anew(now);"""
+replace = """
+        self.looks_at_the_clocks(now);
+        self.in_use.held_on(moment(now));"""
+
+[[bug]]
+name = "the status does not say which app holds the lock off"
+file = "crates/bach-core/src/backend/tty.rs"
+says = "an app asked to keep the screens on, the status does not say"
+first = "--unused"
+find = "            held: held.map(|(server, what)| (what, server.holding(&self.shown_spots()))),"
+replace = """
+            held: held
+                .map(|(server, what)| (what, server.holding(&self.shown_spots())))
+                .filter(|_| false),"""
+
+[[bug]]
+name = "Bach does not note that the lock was due while an app held it off"
+file = "crates/bach-core/src/backend/tty.rs"
+says = "the app that kept the screens on is gone, the status does not say"
+first = "--unused"
+find = """
+        self.locks_when_unused(now);
+        self.says_what_was_held_off(now);
+"""
+replace = """
+        self.locks_when_unused(now);
+"""
+
+[[bug]]
+name = "an app holds the lock off although the settings say that nothing does"
+file = "crates/bach-core/src/backend/tty.rs"
+says = "the settings say that nothing holds the lock off: the lock program that Bach starts did not hold the lock"
+first = "--unused"
+find = "        let unused = self.in_use.unused(self.apps_hold_the_lock_off(), at);"
+replace = "        let unused = self.in_use.unused(true, at);"
+
+[[bug]]
+name = "Bach does not hear the apps that ask over D-Bus"
+file = "crates/bach-core/src/backend/tty.rs"
+says = "asked over D-Bus to keep the screens on: "
+first = "--unused"
+find = "            life.hears_askers(now);"
+replace = "            let _ = now;"
+
+[[bug]]
+name = "the status keeps quiet about who hears the apps when Bach does nothing by time"
+file = "crates/bach-core/src/backend/tty.rs"
+says = "another program hears the apps that ask over D-Bus, and Bach does nothing by time, the status does not say"
+first = "--unused"
+find = "            unheard: self.life.as_ref().and_then(Life::unheard).cloned(),"
+replace = "            unheard: (self.life.as_ref().and_then(Life::unheard)).filter(|_| held.is_some()).cloned(),"
+
+[[bug]]
+name = "an ask over D-Bus outlives the app that made it"
+file = "crates/bach-core/src/listener.rs"
+says = "the app that asked over D-Bus is gone, the status still says"
+first = "--unused"
+find = "            true => self.asks.end_with(&name),"
+replace = "            true => self.asks.end_with(\"\"),"
+
+[[bug]]
+name = "the lock program hears the key that lights the screens being let go"
+file = "crates/bach-core/src/wayland/seat.rs"
+says = 'heard the keys ["30 down", "30 up", "28 up", "30 down", "30 up"] and not'
+first = "--unused"
+find = "        let unheard = self.locked() && focus.is_none();"
+replace = "        let unheard = false;"
+
+[[bug]]
+name = "the machine goes to sleep with the session open"
+file = "crates/bach-core/src/wayland/life/lock.rs"
+says = "a sleep was announced twice while the session was open: Bach does not hold the lock by itself until the wake-up"
+first = "--unused"
+find = '        self.locks_at_a_sleep("the machine goes to sleep", server, now);'
+replace = "        let _ = (server, now);"
+
+[[bug]]
+name = "a lock program from before a sleep keeps the lock over it"
+file = "crates/bach-core/src/wayland/life/lock.rs"
+says = "a sleep was announced while a lock program held the lock: lock program "
+first = "--unused"
+find = "        let acts = self.lock.locker.sleeps(self.time(now));"
+replace = """
+        let _ = self.lock.locker.sleeps(self.time(now));
+        let acts = Vec::new();"""
+
+[[bug]]
+name = "a sleep that Bach finds leaves the session open"
+file = "crates/bach-core/src/wayland/life/lock.rs"
+says = "the lock program that Bach starts did not hold the lock"
+first = "--sleep"
+find = '        self.locks_at_a_sleep("the machine slept", server, now);'
+replace = '        let _ = "the machine slept";'
+
+[[bug]]
+name = "a sleep between the login and the start of Bach leaves the session open"
+file = "crates/bach-core/src/adapter/driver.rs"
+says = "bach started after a login and a sleep: the lock program that Bach starts did not hold the lock"
+first = "--sleep"
+find = "        self.naps = asleep_total.map_or_else(Naps::default, Naps::since);"
+replace = "        let _ = asleep_total;"
+
+[[bug]]
+name = "a second notice of a sleep lets the machine sleep with its screens lit"
+file = "crates/bach-core/src/backend/falling.rs"
+says = "a sleep was announced twice while the session was open, when Bach let the sleep go ahead: lit"
+first = "--unused"
+find = "    falls.get_or_insert_with(|| Falling::new(now));"
+replace = "    *falls = falls.is_none().then(|| Falling::new(now));"
+
+[[bug]]
+name = "nobody says that a found sleep may have shown the open session"
+file = "crates/bach-core/src/backend/tty.rs"
+says = "should say that the screens may have shown the open session"
+first = "--sleep"
+find = "        if bared || overtaken {"
+replace = "        if bared && overtaken {"
+
+[[bug]]
+name = "logind's word to lock is not heard"
+file = "crates/bach-core/src/backend/logins.rs"
+says = "logind asked to lock the session: the lock program that Bach starts did not hold the lock"
+first = "--unused"
+find = '        Some("Lock") if ours => Some(Notice::Lock),'
+replace = '        Some("Lock") if ours => None,'
+
+[[bug]]
+name = "nobody asks the person's other logins to lock"
+file = "crates/bach-core/src/wayland/life/elsewhere.rs"
+says = "a sleep was announced twice while the session was open: bach told logind [Hint(true)] and not"
+first = "--unused"
+find = "        self.locks = !self.away;"
+replace = "        self.locks = false;"
+
+[[bug]]
+name = "a lock starts in the keyboard layout that was used last"
+file = "crates/bach-core/src/wayland/layouts.rs"
+says = "the right password did not open the session within"
+first = "--locked"
+find = """
+        self.hands.layouts.before_the_lock = Some(before);
+        self.starts_in_the_first_layout();
+"""
+replace = """
+        self.hands.layouts.before_the_lock = Some(before);
+"""
+
+[[bug]]
+name = "an app that does not listen is never killed"
+file = "crates/bach-core/src/wayland/ending.rs"
+says = "a frozen app was still there"
+first = "--managed"
+find = "                    process.is_killed();"
+replace = "                    process.is_to_end();"
+
+[[bug]]
+name = "the lid is never given back to logind"
+file = "crates/bach-core/src/backend/lid.rs"
+says = "the only monitor is gone for good and bach did not give the lid back to logind"
+first = "--unused"
+find = "        self.told.is(docked);"
+replace = "        self.told.is(true);"
+
+[[bug]]
+name = "opening the lid is no use of the machine"
+file = "crates/bach-core/src/backend/tty.rs"
+says = "opening the lid did not light the screens again"
+first = "--unused"
+find = "            let opened = lid && event.state() == SwitchState::Off;"
+replace = "            let opened = lid && event.state() == SwitchState::On;"
+
+[[bug]]
+name = "a volume key does nothing at the lock"
+file = "crates/bach-core/src/wayland/wm/bindings.rs"
+says = "the volume key was pressed at the lock"
+first = "--managed"
+find = "                *slot = types.filter(|_| layout == struck.layout);"
+replace = "                *slot = types.filter(|_| layout > struck.layout);"
+
+[[bug]]
+name = "a volume key does nothing on dark, locked screens"
+file = "crates/bach-core/src/wayland/seat.rs"
+says = "the volume key was pressed on dark, locked screens"
+first = "--managed"
+find = "        if heard == Heard::App {"
+replace = "        if heard != Heard::Swallowed {"
+
+[[bug]]
+name = "Bach's own lock is started from the file that lies beside Bach now"
+file = "crates/bach-core/src/starter/serve.rs"
+says = "other files were in the places of Bach's own lock and the lock key was pressed: "
+first = "--locked"
+find = "        own.as_ref().map(beside::path_of).map_err(Clone::clone)"
+replace = """
+        own.as_ref().map_err(Clone::clone).and_then(|_| {
+            std::env::current_exe()
+                .map(|bach| bach.with_file_name("bach-lock").display().to_string())
+                .map_err(|error| error.to_string())
+        })"""
+
+[[bug]]
+name = "the lock program that is missing is started in the place of Bach's own lock"
+file = "crates/bach-core/src/wayland/life/lock.rs"
+says = "the lock program of the settings is not there: "
+first = "--locked"
+find = "        let named = theirs.filter(|_| who != Who::Own);"
+replace = "        let named = theirs.filter(|_| who != Who::Named(Contract::Plain));"
+
+[[bug]]
+name = "Bach's own lock never stands in for a plain lock program that allows it"
+file = "crates/bach-core/src/wayland/life/lock.rs"
+says = "the lock program was killed a second time: "
+first = "--locked"
+find = "        fallback: named.fallback,"
+replace = "        fallback: named.fallback && named.contract == LockContract::Guarded,"
+
+[[bug]]
+name = "a lock program whose guard is missing is offered again when nothing is left"
+file = "crates/bach-core/src/wayland/life/lock.rs"
+says = "without its guard Bach gave up on the lock at once: `bachctl status` does not say"
+first = "--locked"
+find = "            Some((Some(_), LockContract::Guarded)) => self.lock.locker.guard_works(),"
+replace = "            Some((Some(_), LockContract::Guarded)) => true,"
+
+[[bug]]
+name = "a lock program run by hand makes Bach forget that its guard could not start"
+file = "crates/bach-core/src/wayland/life/lock.rs"
+says = "without its guard a lock program run by hand took the lock: `bachctl status` does not say"
+first = "--locked"
+find = "        self.lock.kept.clone_from(&self.lock.settings);\n        self.lock_is_over(server);"
+replace = "        self.lock.kept.clone_from(&self.lock.settings);\n        self.lock.failed.guard = None;\n        self.lock_is_over(server);"
+
+[[bug]]
+name = "a lock program run by hand hides why Bach's own lock failed"
+file = "crates/bach-core/src/wayland/life/lock.rs"
+says = "without its own lock a lock program run by hand took the lock: bachctl status does not say"
+first = "--locked"
+find = "                _ => lock.told_misfits(),"
+replace = "                _ if by_hand => Vec::new(),\n                _ => lock.told_misfits(),"
+
+[[bug]]
+name = "settings saved during a lock make Bach forget that its guard could not start"
+file = "crates/bach-core/src/wayland/life/lock.rs"
+says = "without its guard the settings were saved during the lock: `bachctl status` does not say"
+first = "--locked"
+find = "            self.lock.names(says.block());\n            self.lock_prepares_no_more(now);"
+replace = "            self.lock.names(says.block());\n            self.lock.failed.guard = None;\n            self.lock_prepares_no_more(now);"
+
+[[bug]]
+name = "settings saved during a lock take away why its lock program did not fit"
+file = "crates/bach-core/src/wayland/life/lock.rs"
+says = "the settings of a lock program that is not there were saved during the lock: `bachctl status` does not say"
+first = "--locked"
+find = "find_map(|found| found.clone())"
+replace = "filter_map(Option::take).last()"
+
+[[bug]]
+name = "a lock program that the settings name again counts as one that Bach never saw"
+file = "crates/bach-core/src/wayland/life/lock.rs"
+says = "`bachctl lock take` came after settings that name the missing lock program again: `bachctl status` does not say"
+first = "--locked"
+find = "Known { named, found });"
+replace = "Known {\n            named,\n            found: found.filter(|_| false),\n        });"
+
+[[bug]]
+name = "the screen profile is not looked for when monitors come"
+file = "crates/bach-core/src/adapter/driver.rs"
+first = "--settings"
+says = "`bachctl config show` does not say \"screen profile: "
+find = '''
+        self.forget_gone(display, before, self.time(now));
+        self.follow_the_monitors(display);'''
+replace = '''
+        self.forget_gone(display, before, self.time(now));'''
+
+[[bug]]
+name = "putting a switch of the screen profile back leaves the new one in use"
+file = "crates/bach-core/src/adapter/driver/saving.rs"
+first = "--settings"
+says = "`bachctl config show` does not say \"screen profile: "
+find = "        if self.trying.take().is_none() {"
+replace = "        if self.trying.is_some() || self.trying.take().is_none() {"
+
+[[bug]]
+name = "`bachctl lock check` asks nobody and tells what was found before"
+file = "crates/bach-core/src/wayland/life/lock.rs"
+first = "--locked"
+says = "the service file of the lock was gone: bachctl lock check failed"
+find = """
+        self.lock.preparation.wanted = true;
+        self.lock_prepares(server, now);
+        Ok(())"""
+replace = """
+        self.lock_prepares(server, now);
+        Ok(())"""
+
+[[bug]]
+name = "the lock is not told that a modifier from before it came up is let go"
+file = "crates/bach-core/src/wayland/seat.rs"
+first = "--locked"
+says = "Ctrl lit the dark screens and was let go once they showed the lock: the right password did not open the session"
+find = """
+                if changes {
+                    keyboard.advertise_modifier_state(self);
+                }"""
+replace = """
+                let _ = changes;"""
+
+[[bug]]
+name = "a login that stands still never ends"
+file = "crates/bach-core/src/lib.rs"
+first = "--login"
+says = "the login that stood still did not end"
+find = "kill_process(getpid(), Signal::KILL);"
+replace = "kill_process(getpid(), Signal::CONT);"
+
+[[bug]]
+name = "the emergency key does nothing at the login"
+file = "crates/bach-core/src/wayland/life/greeting.rs"
+first = "--login"
+says = "the emergency key was pressed at the login screen: the console does not ask"
+find = "        if news.emergency {"
+replace = "        if news.emergency && self.programs.is_none() {"
+
+[[bug]]
+name = "a guard of the login that ended is not started again"
+file = "crates/bach-core/src/wayland/life/greeting.rs"
+first = "--login"
+says = "the guard was killed while the password was asked for: no login screen with a guard"
+find = "Act::StartGuard(run) => self.launching_guard = Some(run),"
+replace = "Act::StartGuard(run) => self.launching_guard = Some(run).filter(|_| self.time(now).0 < 2_000),"
+
+[[bug]]
+name = "nobody says that a sleep is why the login begins anew"
+file = "crates/bach-core/src/wayland/life/greeting.rs"
+first = "--login"
+says = "another login program came, but not because of the sleep"
+find = "const SLEPT: &str = \"the computer slept: the login begins anew\";"
+replace = "const SLEPT: &str = \"the login begins anew\";"
+
+[[bug]]
+name = "the window manager is never told the main screen"
+file = "crates/bach-core/src/wayland/wm.rs"
+first = "--managed"
+says = "it was not true that the first window opened on the main screen"
+find = "news.main.filter(|_| manager.version() >= TELLS_MAIN)"
+replace = "news.main.filter(|_| manager.version() < TELLS_MAIN)"
+
+[[bug]]
+name = "the text console beneath Bach shows what is typed"
+file = "crates/bach-core/src/backend/beneath.rs"
+first = "--announced"
+says = "the text console beneath Bach still has [\"echo\"] on"
+find = """
+const SHOWS_OR_SIGNALS: LocalModes = LocalModes::ECHO
+    .union(LocalModes::ECHONL)
+    .union(LocalModes::ISIG);"""
+replace = """
+const SHOWS_OR_SIGNALS: LocalModes = LocalModes::ECHONL.union(LocalModes::ISIG);"""
+
+[[bug]]
+name = "what is typed at the lock stays on the text console beneath Bach"
+file = "crates/bach-core/src/backend/beneath.rs"
+first = "--announced"
+says = "what was typed still waits on the text console beneath Bach"
+find = """
+        let quieted = self.quiets();
+        tcflush(&self.console, QueueSelector::IFlush)?;
+        quieted"""
+replace = """
+        self.quiets()"""
+
+[[bug]]
+name = "INT and QUIT end a locked Bach"
+file = "crates/bach-core/src/backend/tty.rs"
+first = "--announced"
+says = "Bach ended at the lock"
+find = "        Signal::SIGINT | Signal::SIGQUIT => !locked,"
+replace = "        Signal::SIGINT | Signal::SIGQUIT => locked || !locked,"
+
+[[bug]]
+name = "TSTP makes a locked Bach stand still"
+file = "crates/bach-core/src/backend/tty.rs"
+first = "--announced"
+says = "Bach stands still at the lock"
+find = "        Signal::SIGTSTP,\n"
+replace = ""
+
+[[bug]]
+name = "a crash of a locked Bach leaves a memory file"
+file = "crates/bach-core/src/backend/rights.rs"
+first = "--announced"
+says = "a Bach that crashed while it was locked left a memory file"
+find = "            (true, _) => DumpableBehavior::NotDumpable,"
+replace = "            (true, _) => DumpableBehavior::Dumpable,"
+
+[[bug]]
+name = "Bach writes each key into its log when WAYLAND_DEBUG asks for it"
+file = "crates/bach-core/src/lib.rs"
+first = "--announced"
+says = "Bach wrote each key into its log"
+find = "    if std::env::var_os(KEY_LOG).is_none() {"
+replace = "    if std::env::var_os(KEY_LOG).is_none() || !KEY_LOG.is_empty() {"
+
+[[bug]]
+name = "the keys for another console work at a lock whose block closes the consoles"
+file = "crates/bach-core/src/backend/tty.rs"
+first = "--locked"
+says = "although the `lock` block closes the consoles"
+find = "        if !action.works(self.locked(), self.leaves_the_console_keys()) {"
+replace = "        if !action.works(self.locked(), true) {"
+
+[[bug]]
+name = "without a lock line Bach locks although the password cannot open its lock"
+file = "crates/bach-core/src/wayland/life/unasked.rs"
+first = "--locked"
+says = "Bach was not to lock by itself"
+find = "            Some(Password::Missing(why)) => return Opens::No(locks_all_the_same(why)),"
+replace = "            Some(Password::Missing(_)) => None,"
+
+[[bug]]
+name = "emergency terminals take the places that are kept for the lock"
+file = "crates/bach-core/src/starter/serve.rs"
+first = "--locked"
+says = "the lock found no place beside the emergency terminals"
+find = "    if !run.bound && loose() >= LOOSE_MOST {"
+replace = "    if !run.bound && loose() >= CHILDREN_MOST {"

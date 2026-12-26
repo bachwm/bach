@@ -1,0 +1,28 @@
+// Bach's own lock screen, bach-lock.
+//
+// Copy this file to ~/.config/bach/lock.kdl and change what you like. A line
+// with two slashes in front is only text. A setting with /- in front is
+// switched off: take the /- away to switch it on. Where the text above it says
+// "Example", it shows something that Bach does not do by itself.
+//
+// When and how Bach locks is said in the `lock` block of config.kdl.
+//
+// The colours are those of your theme, always the dark ones; see theme.kdl.
+//
+// Bach makes the picture and the colours ready beforehand: when it starts and
+// each time you unlock. So after a change here or of the theme, lock and unlock
+// once, and the lock after that shows it. After a mistake in this file it is the plain background, and
+// `bachctl status` says what is wrong.
+
+
+// The version of these settings. It has to be the first line, and it is 1.
+
+version 1
+
+
+// The picture behind the clock and the password, a PNG or JPEG file. Bach
+// blurs it and darkens it until the text can be read. The path begins with /
+// or with ~/ for your home folder. Without it the background is a dark one
+// with a little light in the colours of your theme. Example:
+
+/-background "~/pictures/lake.jpg"

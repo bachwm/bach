@@ -1,0 +1,30 @@
+# 0240: bachctl screenshot
+
+Status: Accepted
+
+## Context
+
+The first run of bach-wm on real screens (Dec 21, 2026) showed a blurry terminal and a title bar drawn badly. Nobody but the person at the screens could see that: neither Claude nor the tests can look at what Bach draws. Screen capture for apps (`ext-image-copy-capture`, the portal) belongs to M8 and needs its own rules on who may capture. A command of Bach's own comes first, then pictures from the VM test. `bachctl` uses the `png` crate for it.
+
+## Decision
+
+1. `bachctl screenshot [FOLDER]` asks Bach over its control socket (ADR 0047) with the one line `screenshot`. Bach copies the last picture it handed to each lit screen, from the buffer it drew into, with the renderer that drew it: the CPU's for a screen drawn with the CPU, the GPU's for one drawn with the GPU. So the picture is what was sent to the monitor, before the monitor's own scaling.
+2. A screenshot is of every lit screen or of none. Bach refuses the whole request, and says which screen and why, when a lit screen has not handed over a picture yet, when its picture may not be copied (rule 5), or when the pictures together are bigger than 512 MiB.
+3. The copies go into one memory file (`memfd`) of at most 512 MiB, in RGBA, one after the other. Bach hands that file to `bachctl` with its answer, as it hands over a connection for `bachctl wm take` (ADR 0205); the answer lists each screen's number, place and size. Bach does not encode or write files.
+4. Bach never waits for the graphics card (ADR 0111 rule 5 holds for the copies too). For a screen drawn with the GPU it asks the card for the copy, puts a fence after the request, and looks at that fence from a timer, as it does for a frame the card still draws. Until the fence is reached the client's connection is kept, one at a time, for at most 3 seconds; a second request in that time is refused. When the fence is reached within 1 second of the request Bach reads the copies, which then needs no waiting, and answers. When that second has passed, whether the fence is reached or not, or the GPU drawing went away meanwhile, Bach answers that no screenshot could be taken. Both limits are asked where the answer is given: the clock is read after the copies are read and the answer is made, and an answer that would come 3 seconds or more after the request is not sent and the file is not handed over, also when Bach's loop itself stood still meanwhile. A screen drawn with the CPU is copied at once, from memory. The request to the card ends with a `glFlush`, one more `unsafe` call in `backend/gpu.rs`, the file ADR 0111 allows it in.
+5. Bach refuses while the session is locked, and while a window that the window manager hides from capture (ADR 0210) is shown. That is asked twice: when the request comes and again just before the file is handed over. It is also asked of each picture: every buffer keeps, from the moment it is drawn until it is drawn anew, whether the session was locked or such a window was shown when it was drawn, through a frame the GPU still draws, the frame waiting for the screen and the frame on the screen. A picture drawn then is never copied, also after the unlock or after the window was closed or hidden, until a frame drawn without either has been handed to the screen. So neither the lock program's last frame nor a hidden window's reaches a screenshot. A buffer nobody drew into, as the one a screen is tested with, counts as no picture.
+6. The control socket only answers its own user (ADR 0047), so the command shows nothing to another user. Each time Bach has copied the screens for a screenshot it records that in the black box, without what they showed; the record is made before the answer is sent, so it says that the copy was made, not that `bachctl` took it.
+7. `bachctl` writes one PNG per screen, `bach-screen-N.png` in the folder (the current one by default), with the `png` crate, and says which file holds which screen and place. Before it reads a picture or makes a file it checks that the pictures Bach named are at most 512 MiB together and that the file Bach handed over holds them all. Each PNG is first written into a new file beside its place, made for its owner alone (mode 0600) and never through a link, and takes its name only when it is whole: an older screenshot is replaced, a link of that name is replaced and what it pointed to is left alone, and a failure leaves the older file as it was. When a later screen's file cannot be written, `bachctl` says which pictures it had already written. `bachctl` waits at most 10 seconds for the whole handover, counted once from the start, not for each read.
+8. Only `--tty` answers it; the nested window has no control socket.
+
+## Consequences
+
+- A person can send a picture of exactly what Bach drew, and the VM test can save and check pictures (the next step).
+- A stalled graphics card costs the person a refused screenshot after a second, never a Bach that stands still. A 4K screen means about 33 MB copied; that happens only when someone asks, never during ordinary drawing.
+- Right after an unlock, or after a window hidden from capture went away, a screenshot is refused until each screen has been handed one new frame, a few milliseconds.
+- A new dependency, `png` (pure Rust), for `bachctl` only.
+- The VM test checks that every lit screen gives a PNG of its size, both for screens drawn with the CPU and, in the run with `--draw gpu`, for screens drawn with the GPU, and that the command is refused while the session is locked; a planted VM bug takes that refusal away.
+
+## In plain words
+
+`bachctl screenshot` saves a picture of each screen exactly as Bach drew it, so problems such as a blurry window can be shown to others and checked by tests. It refuses while the screen is locked or while a window that asked to stay out of screenshots is visible, or was visible in the picture a screen still shows. Bach never waits for the graphics card to make the copy, and the files are readable only by the person who asked.

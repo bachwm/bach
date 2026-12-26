@@ -1,0 +1,134 @@
+#!/bin/sh
+
+trap '' INT QUIT TSTP
+folder=${0%/*}
+kept=/var/lib/bach-login/greetd
+gave_up=10
+kind=gui
+child=
+logger=
+before=sane
+told_to_end=0
+at_the_prompt=
+
+passes_it_on() {
+    if [ -n "$at_the_prompt" ] || [ "$told_to_end" -ge 4 ]; then
+        kill -KILL "$child" 2>/dev/null
+    else
+        kill -TERM "$child" 2>/dev/null
+    fi
+}
+
+is_told_to_end() {
+    told_to_end=$((told_to_end + 1))
+    [ -z "$child" ] || passes_it_on
+}
+
+is_quiet() {
+    stty icanon icrnl opost -echo -ixon <&3 2>/dev/null
+}
+
+is_usual() {
+    stty "$before" icanon isig iexten icrnl opost echo echoe echok <&3 2>/dev/null
+}
+
+runs() {
+    [ "$told_to_end" -eq 0 ] || exit 143
+    "$@" <&3 3<&- &
+    child=$!
+    [ "$told_to_end" -eq 0 ] || passes_it_on
+    wait "$child"
+    ended=$?
+    while kill -0 "$child" 2>/dev/null; do
+        wait "$child"
+        ended=$?
+    done
+    child=
+    [ "$told_to_end" -eq 0 ] || exit 143
+}
+
+is_still_writing() {
+    parent=
+    while read -r name value; do
+        [ "$name" != PPid: ] || parent=$value
+    done 2>/dev/null <"/proc/$logger/status"
+    [ "$parent" = $$ ]
+}
+
+writes_down() {
+    ! is_still_writing || return 0
+    logger -t bach-login-start -- "$1" </dev/null >/dev/null 2>&1 3<&- &
+    logger=$!
+}
+
+is_over() {
+    ! is_still_writing || kill "$logger" 2>/dev/null
+    is_usual
+}
+
+lets_in() {
+    runs "$folder/$@"
+    [ "$ended" -ne 0 ] || exit 0
+    is_quiet
+    writes_down "$1 ended with $ended"
+}
+
+draws() {
+    for try in 1 2 3; do
+        [ "$try" -eq 1 ] || runs sleep 1
+        lets_in bach --login
+        [ "$ended" -ne "$gave_up" ] || return
+    done
+}
+
+writes() {
+    for pause in 0 1 2 4 8; do
+        [ "$pause" -eq 0 ] || runs sleep "$pause"
+        lets_in bach-guard --login --text
+    done
+}
+
+waits_for_enter() {
+    printf '\nThe login does not work. Press Enter to try again, or Ctrl+Alt+F2 to log in there.\n'
+    at_the_prompt=yes
+    runs sh -c 'read -r _'
+    while [ "$ended" -ne 0 ]; do
+        runs sleep 1
+        runs sh -c 'read -r _'
+    done
+    at_the_prompt=
+}
+
+stat_of() {
+    read -r stat <"/proc/$1/stat" || return 1
+    set -- ${stat##*) }
+    parent=$2
+    began=${20}
+}
+
+says_who_runs_it() {
+    read -r boot </proc/sys/kernel/random/boot_id || return
+    stat_of "$PPID" || return
+    greetd=$parent
+    stat_of "$greetd" || return
+    rm -f "$kept.new" || return
+    (set -C && printf '%s\n' "$boot $greetd $began $kind" >"$kept.new") || return
+    mv -fT "$kept.new" "$kept" || rm -f "$kept.new"
+}
+
+[ "${1-}" != --text ] || kind=tui
+exec 3<&0
+trap is_told_to_end TERM HUP
+trap is_over EXIT
+stty -echo <&3 2>/dev/null
+before=$(stty -g <&3 2>/dev/null) || before=sane
+is_quiet
+says_who_runs_it 2>/dev/null
+while :; do
+    if [ "$kind" = gui ]; then
+        draws
+        printf '\nThe login screen does not work, so this is the text login.\n'
+    fi
+    writes
+    waits_for_enter
+done

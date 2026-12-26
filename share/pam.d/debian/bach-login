@@ -1,0 +1,20 @@
+#%PAM-1.0
+auth       requisite                    pam_nologin.so
+auth       [success=ignore user_unknown=ignore default=die]  pam_faillock.so  preauth
+auth       [success=1 authtok_err=die conv_err=die default=ignore]  pam_unix.so
+auth       [default=die]                pam_faillock.so  authfail
+auth       [success=ok default=die]     pam_faillock.so  authsucc
+-auth      optional                     pam_gnome_keyring.so
+-auth      optional                     pam_kwallet5.so
+@include common-account
+@include common-password
+session    [success=ok ignore=ignore module_unknown=ignore default=bad]  pam_selinux.so  close
+session    required                     pam_loginuid.so
+session    [success=ok ignore=ignore module_unknown=ignore default=bad]  pam_selinux.so  open
+session    required                     pam_env.so  readenv=1
+session    required                     pam_env.so  readenv=1 envfile=/etc/default/locale
+session    required                     pam_limits.so
+session    optional                     pam_keyinit.so  force revoke
+@include common-session
+-session   optional                     pam_gnome_keyring.so  auto_start
+-session   optional                     pam_kwallet5.so  auto_start

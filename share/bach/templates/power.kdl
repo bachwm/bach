@@ -1,0 +1,37 @@
+// Sleep and battery: the settings of bach-power.
+//
+// Copy this file to ~/.config/bach/power.kdl and change what you like. It only
+// counts when bach-power runs, so wm.kdl needs the line
+//
+//     autostart "bach-power"
+//
+// A line with two slashes in front is only text. A setting with /- in front is
+// switched off: take the /- away to switch it on. It shows what bach-power
+// does anyway. A saved file counts at once, and `bach-power check` names each
+// mistake with its line.
+
+
+// The version of these settings. It has to be the first line, and it is 1.
+
+version 1
+
+
+// The computer goes to sleep after so many minutes in which nobody used it, up
+// to 1440. 0 is never. A film that plays keeps it awake, and so does a program
+// that asks for it, such as an update of the system.
+
+/-sleep-on-battery-after-minutes 15
+/-sleep-on-charger-after-minutes 0
+
+// Warnings on battery, in percent, up to 99. 0 is never. The first one goes
+// away by itself, the second one stays until you close it. They need a program
+// that shows notifications, such as mako.
+
+/-battery-low 15
+/-battery-very-low 5
+
+// At this percentage you get a last warning. A minute later the computer goes
+// to sleep, unless you plug in a charger that is strong enough to stop the
+// battery from going down. 0 is never.
+
+/-sleep-at-battery 3

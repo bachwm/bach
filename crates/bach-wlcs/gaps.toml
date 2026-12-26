@@ -1,0 +1,76 @@
+groups = [
+    "SelfTest.*",
+    "RegistryTest.*",
+    "ShmTest.*",
+    "SecondShmTest.*",
+    "SurfaceTest.*",
+    "WlSubcompositorTest.*",
+    "FrameSubmission.*",
+    "ClientSurfaceEventsTest.*",
+    "WlOutputTest.*",
+    "XdgSurfaceStableTest.*",
+    "XdgToplevelStableTest.*",
+    "XdgToplevelStableConfigurationTest.*",
+    "XdgPopupTest.*",
+    "XdgPopupStable/XdgPopupTest.*",
+    "*/XdgPopupPositionerTest.xdg_shell_stable_*",
+    "XdgShellStableSubsurfaces/*",
+]
+
+[gaps]
+input = [
+    "ClientSurfaceEventsTest.*_pointer",
+    "XdgShellStableSubsurfaces/SubsurfaceMultilevelTest.*",
+    "XdgShellStableSubsurfaces/SubsurfaceTest.subsurface_gets_pointer_input/0",
+    "XdgShellStableSubsurfaces/SubsurfaceTest.pointer_input_correctly_offset_for_subsurface/0",
+    "XdgShellStableSubsurfaces/SubsurfaceTest.sync_subsurface_moves_when_only_parent_committed/0",
+    "XdgShellStableSubsurfaces/SubsurfaceTest.desync_subsurface_moves_when_only_parent_committed/0",
+    "XdgShellStableSubsurfaces/SubsurfaceTest.subsurface_does_not_move_when_parent_not_committed/0",
+    "XdgShellStableSubsurfaces/SubsurfaceTest.subsurface_extends_parent_input_region/0",
+    "XdgShellStableSubsurfaces/SubsurfaceTest.input_falls_through_empty_subsurface_input_region/0",
+    "XdgShellStableSubsurfaces/SubsurfaceTest.gets_input_over_surface_with_empty_region/0",
+    "XdgShellStableSubsurfaces/SubsurfaceTest.one_subsurface_to_another_fallthrough/0",
+    "XdgShellStableSubsurfaces/SubsurfaceTest.subsurface_of_a_subsurface_handled/0",
+    "XdgShellStableSubsurfaces/SubsurfaceTest.subsurface_moves_under_input_device_once/0",
+    "XdgShellStableSubsurfaces/SubsurfaceTest.subsurface_moves_under_input_device_twice/0",
+    "XdgShellStableSubsurfaces/SubsurfaceTest.subsurface_moves_out_from_under_input_device/0",
+    "XdgToplevelStableConfigurationTest.activated_state_follows_pointer",
+    "XdgToplevelStableTest.pointer_respects_window_geom_offset",
+    "XdgToplevelStableTest.touch_respects_window_geom_offset",
+]
+safe = [
+    "XdgToplevelStableConfigurationTest.window_can_maximize_itself",
+    "XdgToplevelStableConfigurationTest.window_can_unmaximize_itself",
+    "XdgToplevelStableConfigurationTest.window_can_fullscreen_itself",
+    "XdgToplevelStableConfigurationTest.window_can_unfullscreen_itself",
+    "XdgToplevelStableConfigurationTest.window_stays_maximized_after_fullscreen",
+    "XdgToplevelStableConfigurationTest.window_can_maximize_itself_while_fullscreen",
+]
+output = [
+    "WlOutputTest.wl_output_properties_set",
+    "ClientSurfaceEventsTest.surface_enters_output",
+]
+wlcs = [
+    "XdgPopupTest.*",
+    "XdgPopupStable/XdgPopupTest.*",
+    "*/XdgPopupPositionerTest.xdg_shell_stable_popup_placed_correctly/*",
+    "XdgToplevelStableTest.surface_can_be_moved_interactively",
+    "XdgToplevelStableTest.touch_can_not_steal_pointer_based_move",
+    "XdgToplevelStableTest.pointer_leaves_surface_during_interactive_move",
+    "XdgToplevelStableTest.surface_can_be_resized_interactively",
+    "XdgToplevelStableTest.pointer_leaves_surface_during_interactive_resize",
+]
+smithay = [
+    "ShmTest.create_buffer_with_unknown_format_is_an_error",
+    "SurfaceTest.set_buffer_transform_with_invalid_value_is_an_error",
+    "XdgSurfaceStableTest.ack_configure_for_an_earlier_configure_after_a_later_one_is_an_error",
+    "XdgSurfaceStableTest.ack_configure_with_invalid_serial_is_an_error",
+    "XdgSurfaceStableTest.ack_configure_twice_for_same_event_is_an_error",
+    "XdgSurfaceStableTest.ack_configure_without_a_configure_event_is_an_error",
+    "XdgSurfaceStableTest.creating_xdg_surface_from_wl_surface_with_existing_role_is_an_error",
+    "XdgSurfaceStableTest.creating_a_second_xdg_surface_from_a_wl_surface_is_an_error",
+    "XdgSurfaceStableTest.creating_xdg_surface_from_wl_surface_with_attached_buffer_is_an_error",
+    "XdgSurfaceStableTest.creating_xdg_surface_from_wl_surface_with_committed_buffer_is_an_error",
+    "XdgSurfaceStableTest.attaching_buffer_to_unconfigured_xdg_surface_is_an_error",
+    "XdgToplevelStableTest.wm_capabilities_are_sent",
+]

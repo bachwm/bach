@@ -1,0 +1,591 @@
+// bach-wm: windows, workspaces, keys, looks and the programs that start with you.
+//
+// HOW TO USE THIS FILE
+//
+//   Copy it to ~/.config/bach/wm.kdl and change what you like. Save it, and
+//   bach-wm reads it at once.
+//
+//   Your file counts alone. When your system has default settings in
+//   /etc/xdg/bach/wm.kdl, for example with a bar, they no longer count once
+//   you have a file. `bach-wm own-settings` begins yours as a copy of them.
+//
+//   Lines that begin with two slashes, like this one, are only text.
+//
+//   A setting with /- in front is switched off. Take the /- away to switch
+//   it on. In front of a block, the /- switches off all of it, down to its
+//   closing brace.
+//
+//   A switched-off setting shows what bach-wm does anyway, so nothing changes
+//   until you change the value. Only where the text above it says "Example"
+//   does it show something that bach-wm does not do by itself.
+//
+//   So this file, copied as it is, changes nothing about what bach-wm does by
+//   itself.
+//
+// WHEN SOMETHING IS WRONG
+//
+//   `bach-wm check` names each mistake with its line. When you save a file
+//   with a mistake, bach-wm goes on with the settings it has.
+//
+// GOOD TO KNOW
+//
+//   `bach-wm msg windows` says what your windows are called.
+//   `bach-wm msg ACTION` does from a terminal or a script what a key can do.
+//   Sizes are in units: one unit is one pixel where the scale is 1.
+
+
+// The version of these settings. It has to be the first line, and it is 1.
+
+version 1
+
+
+// ===========================================================================
+//  THE BASICS
+// ===========================================================================
+
+// The key that is called Mod in this file: super (the Windows key), alt or
+// ctrl.
+
+/-modifier super
+
+// The program that Mod+Return opens. Each argument stands in quotes of its
+// own. Without this line it is what $TERMINAL says, else the first of kitty,
+// foot and alacritty that is installed. Example:
+
+/-terminal "kitty"
+
+// How the windows of a workspace share the screen.
+//
+//   dwindle     each new window halves the one you are in
+//   master      one big window, the others in a column beside it
+//   scrolling   columns side by side, in a row wider than the screen
+//
+// Mod+e, Mod+s and Mod+w change it for the workspace you are in.
+
+/-layout dwindle
+
+// follows-mouse: the window under the mouse gets the keyboard once you move
+// the mouse onto it. click: it gets it when you click.
+
+/-focus follows-mouse
+
+// yes: when a key takes you to another window, the mouse goes there too.
+
+/-mouse-follows-focus yes
+
+
+// ===========================================================================
+//  WORKSPACES
+// ===========================================================================
+
+// Gives workspaces a monitor to live on, a layout to start with, or both. The
+// monitor goes by the name it has in config.kdl or by its own, which
+// `bachctl status` tells. Workspaces have the numbers 1 to 256, and each stands
+// in one line at most. Example:
+
+/-workspaces 1 2 3 4 monitor="big"
+/-workspaces 9 10 monitor="laptop" layout=scrolling
+
+// yes: the key of the workspace you are in takes you back to the one before.
+// Mod+Tab always does that.
+
+/-back-and-forth no
+
+// How many fingers on the touchpad change the workspace when they go up or
+// down, 3, 4 or off. To the side, they move the row of windows of the layout
+// `scrolling`.
+//
+// The other number opens the overview of all workspaces when the fingers go up,
+// and closes it when they go down. The two lines need different numbers.
+
+/-workspace-swipe 3
+/-overview-swipe 4
+
+
+// ===========================================================================
+//  LOOKS
+// ===========================================================================
+
+// The looks need a graphics card. A colour is written "#rrggbb". Parts of a
+// line can be left out. All of these lines but `gaps` can also stand in a rule,
+// further down, for certain windows only.
+
+// The room between windows, and between them and the edge of the screen, 0 to
+// 200.
+
+/-gaps inner=5 outer=10
+
+// The frame around each window: its width, 0 to 32. Its colours come from your
+// theme (theme.kdl), in which the frame of the window you are in fades from one
+// colour into a second one. `angle` is the way it fades, 0 to 359: 0 is from
+// left to right, 90 from top to bottom.
+
+/-border width=2 angle=45
+
+// Colours of your own in place of the theme's: `focused` for the window you are
+// in and `other` for the others, and `focused-to` and `other-to`, the colours
+// these fade into. A colour here stays the same in dark and in light. A file has
+// one `border` line, so this one takes the place of the one above. Example:
+//
+//     border width=2 focused="#4c7899" focused-to="#88c0d0" other="#333333" other-to="#555555" angle=45
+
+// How round the corners are, 0 to 64. 0 is square.
+
+/-corners radius=8
+
+// A soft shadow under each window: how far it reaches, 0 to 100, its colour,
+// how strong it is in percent, and how far it is moved to the right and down,
+// -100 to 100. There is none without this line. Example:
+
+/-shadow size=20 color="#000000" strength=40 x=0 y=4
+
+// A glow around the window you are in. There is none without this line. Leave
+// `color` out for the colour of your theme. Example:
+
+/-glow size=12 color="#4c7899" strength=60
+
+// How solid windows are, in percent, 10 to 100: the one you are in, and the
+// others. 100 leaves it to the app.
+
+/-opacity focused=100 unfocused=100
+
+// Makes the windows you are not in darker, in percent, 0 to 90.
+
+/-dim unfocused=0
+
+// What you see through a see-through window. `behind` is one of
+//
+//   wallpaper    the wallpaper, blurred
+//   everything   all that lies behind, blurred; more work for the graphics card
+//   nothing      what lies behind, not blurred
+//
+// `size` says how strong the blur is, 1 to 64.
+
+/-blur behind=wallpaper size=8
+
+
+// ===========================================================================
+//  MOTION
+// ===========================================================================
+
+// One switch for all of it.
+//
+//   full      windows move as `animations` says
+//   reduced   nothing glides or grows, windows and colours only fade
+//   off       nothing moves
+
+/-motion full
+
+// How each thing moves. After its name comes one of
+//
+//   spring    ms= is how long it takes, 1 to 2000 milliseconds, and bounce=
+//             how much it swings past its goal, 0 to 50 percent
+//   curve     ms= as above, and ease= the four numbers of a curve as in CSS:
+//             move curve ms=300 ease="0.05 0.9 0.1 1.05"
+//   off       it does not move
+
+/-animations {
+    // A window goes to another place or gets another size.
+    move spring ms=300 bounce=10
+
+    // A window opens. style=pop-in lets it grow, starting from= a percentage
+    // of its size. style=fade only turns it solid and takes no from=.
+    open spring ms=300 bounce=10 style=pop-in from=80
+
+    // A window closes. style=pop-out lets it shrink to= a percentage of its
+    // size. style=fade only turns it clear and takes no to=.
+    close spring ms=300 bounce=0 style=pop-out to=80
+
+    // Opacity, dimming and the glow change.
+    fade spring ms=300 bounce=0
+
+    // The colour of the frame changes.
+    border-color spring ms=500 bounce=0
+
+    // The screen goes to another workspace. To have it move, write
+    //     workspace spring ms=300 style=slide
+    // or style=fade. With `off` it still follows a swipe of your fingers. With
+    // `motion reduced` a swipe fades, and with `motion off` it moves nothing.
+    workspace off
+}
+
+
+// ===========================================================================
+//  PROGRAMS THAT START WITH YOU
+// ===========================================================================
+
+// `autostart` starts a program once, when you log in. No shell reads the line.
+// For ~ or $HOME let a shell do it, as in the last one. A new line counts from
+// your next login on. Example:
+
+/-autostart "waybar"
+/-autostart "mako"
+/-autostart "bach-power"
+/-autostart "sh" "-c" "exec swaybg -m fill -i ~/pictures/lake.jpg"
+
+// `autostart-always` also starts it again when bach-wm itself starts again. It
+// is for programs that end together with bach-wm. Example:
+
+/-autostart-always "bach-wm-autoname"
+
+
+// ===========================================================================
+//  RULES FOR CERTAIN WINDOWS
+// ===========================================================================
+
+// A rule says which windows it is for and then what they get.
+//
+//   match      the windows it is for. With several lines, one has to fit.
+//              Without any, the rule is for all windows.
+//   exclude    windows it is not for, although a `match` line fits
+//
+// Both take one or more of these, and then all of them have to fit:
+//
+//   app-id="firefox"   the app. * is any text, ? is any one letter.
+//   title="*Mail*"     the title of the window, in the same way
+//   window=dialog      a window that belongs to another one; `main` is the rest
+//   x11=yes            older apps that use X11; `no` is the rest
+//   at-startup=yes     what opens in the first minute after you log in; `no` is
+//                      what opens later, or after bach-wm started again
+//
+// When several rules fit, all count, and for each setting the last one wins.
+// Where a window opens is decided once, when it opens. Its looks change at once
+// when you save. `bach-wm msg rules` says which rules your windows got.
+
+// A small film in the corner. Example:
+
+/-rule {
+    match app-id="mpv" window=main
+    match title="Picture-in-Picture"
+    exclude title="*Settings*"
+
+    // yes: it floats over the others. no: it is a tile like the others.
+    float yes
+
+    // In units, or in percent of the screen: width="25%". Only for windows
+    // that float, as is `position`.
+    size width=640 height="40%"
+
+    // `position center`, or how far from the edges: left= or right=, and top=
+    // or bottom=.
+    position right=20 bottom=20
+
+    // It goes along to every workspace of its screen.
+    pin yes
+
+    // no: it opens without taking the keyboard from where you are.
+    focus no
+}
+
+// Where a window opens: `workspace`, `monitor` or `scratchpad`, one of them in
+// a rule. Example:
+
+/-rule {
+    match app-id="Slack" at-startup=yes
+    workspace 5
+}
+
+/-rule {
+    match app-id="obs"
+    monitor "big"
+
+    // yes: it opens over the whole workspace. The gaps and the bar stay.
+    maximize yes
+}
+
+// Example:
+
+/-rule {
+    match app-id="steam_app_*" x11=yes
+
+    // yes: it opens over the whole screen.
+    fullscreen yes
+}
+
+// A window that opens where you left it the last time, with the same size. Only
+// for windows that float. Example:
+
+/-rule {
+    match app-id="org.gnome.Calculator"
+    float yes
+    remember yes
+}
+
+// A terminal that makes room: a film started in it takes its place until it
+// ends. `swallow` is for the terminal, `swallowed no` for apps that shall never
+// do that. Example:
+
+/-rule {
+    match app-id="kitty"
+    swallow yes
+}
+
+/-rule {
+    match app-id="firefox"
+    swallowed no
+}
+
+// Looks for certain windows: `border`, `corners`, `shadow`, `glow`, `opacity`,
+// `dim` and `blur`, written as above. What you leave out stays as it is for all
+// windows, with one exception: `focused` without `focused-to` is one plain
+// colour here, also when the border of the other windows fades. The same goes
+// for `other` and `other-to`. Example:
+
+/-rule {
+    match title="*Private*"
+    border width=4 focused="#cc3333" other="#663333"
+    corners radius=0
+    shadow size=0
+    glow size=20 color="#cc3333"
+    opacity focused=100 unfocused=80
+    dim unfocused=20
+    blur behind=nothing
+}
+
+
+// ===========================================================================
+//  SCRATCHPADS
+// ===========================================================================
+
+// A scratchpad holds windows out of sight until a key brings them over whatever
+// you are doing. One without a name is always there: Mod+Shift+minus puts a
+// window into it, Mod+minus brings it back.
+//
+// One with a name can start its program by itself. That takes three things:
+// this line, a rule that puts the program's window there, and a key, which you
+// find under KEYS. The name has letters, digits, _ and -, at most 32. The line
+// is a mistake without its rule, so switch both on. Example:
+
+/-scratchpad "notes" "kitty" "--class" "notes"
+
+/-rule {
+    match app-id="notes"
+    scratchpad "notes"
+    size width="50%" height="60%"
+}
+
+
+// ===========================================================================
+//  KEYS
+// ===========================================================================
+
+// Your keys come on top of the ones bach-wm has by itself.
+//
+//   bind "Mod+b" run "firefox"     adds a key, or gives it another action
+//   unbind "Mod+w"                 takes a key away
+//
+// The block below holds the keys that bach-wm has by itself. Taking a line out
+// of it does not take the key away: write `unbind` for that. You need not keep
+// the lines you do not change. Each key can stand in the block once.
+//
+// A KEY is its modifiers and one key name, joined with +. The modifiers are
+// Mod, Super, Shift, Ctrl and Alt. The key names are
+//
+//   a to z, always in lower case, 0 to 9, F1 to F24
+//   Return Escape Tab space BackSpace Delete Insert Menu Pause Print
+//   Left Right Up Down Home End Page_Up Page_Down (also Prior and Next)
+//   minus equal comma period slash backslash semicolon apostrophe grave
+//   bracketleft bracketright
+//   XF86MonBrightnessUp XF86MonBrightnessDown XF86KbdBrightnessUp
+//   XF86KbdBrightnessDown XF86AudioLowerVolume XF86AudioMute
+//   XF86AudioRaiseVolume XF86AudioPlay XF86AudioStop XF86AudioPrev
+//   XF86AudioNext XF86Mail XF86Search XF86Calculator XF86ScreenSaver
+//   XF86Explorer XF86AudioPause XF86AudioMicMute XF86Display XF86WLAN
+//
+// A few keys always belong to Bach: Ctrl+Alt+F1 to F12 change the console,
+// Ctrl+Alt+BackSpace ends Bach, Ctrl+Alt+Shift+Return opens a terminal in an
+// emergency, and Ctrl+Alt+Shift+r starts the window manager anew.
+//
+// AN ACTION is one of these:
+//
+//   run "PROGRAM" "ARGUMENT"      start a program; no shell reads the line
+//   close                         ask the window to close
+//   kill                          end an app that hangs
+//
+//   focus left                    go to the window that way
+//   move left                     move the window that way
+//                                 (left, down, up or right, also below)
+//   resize left                   make the window narrower, wider, lower, higher
+//   focus-urgent                  go to the window that asks for you
+//   focus-window 12               go to the window with this number, which
+//                                 `bach-wm msg windows` tells
+//   switch-window next            go to the window used before; or previous
+//
+//   workspace 3                   go to a workspace; also next or previous
+//   previous-workspace            go back to the one before
+//   send-to-workspace 3           send the window there
+//   move-workspace left           move the workspace to the monitor that way
+//   name-workspace "mail"         give it a name; without one, take it back
+//   overview                      all workspaces at once; type there to find a
+//                                 window
+//
+//   fullscreen                    the window over the whole screen
+//   fake-fullscreen               the app thinks so, but the window stays
+//   maximize                      the window over the whole workspace
+//   float                         let it float, or make it a tile again
+//   pin                           it floats and goes along to each workspace
+//   focus-layer                   between floating windows and tiles
+//   center-window                 bring its column to the middle (scrolling)
+//   next-width                    the next width of its column (scrolling)
+//   flip-split                    side by side or one above the other (dwindle)
+//   swap-master                   swap it with the big one (master)
+//   layout dwindle                or master or scrolling, for this workspace
+//   unswallow                     bring back the terminal behind an app
+//
+//   send-to-scratchpad "notes"    put the window away; the name can be left out
+//   scratchpad "notes"            bring it back, or put it away again
+//   mode "resize"                 use the keys of another mode, further down
+//
+// AFTER THE ACTION can stand
+//
+//   repeat=yes         it goes on while you hold the key
+//   while-locked=yes   it also works while the screen is locked. Only with
+//                      `run`, and only for the volume, media and brightness
+//                      keys.
+//
+// WITH THE MOUSE, Mod and the left button move a window, Mod and the right one
+// resize it. In the overview the left button alone takes a window to another
+// place or workspace. That cannot be changed yet.
+
+// This line takes all keys away that bach-wm has by itself, so that only yours
+// count. Have a key that opens a terminal before you switch it on. If you then
+// use the block below, switch on the block `mode "resize"` after it too, or
+// take out the line with Mod+r. Example:
+
+/-no-default-keys
+
+// The keys that bach-wm has by itself, and after them some ideas.
+
+/-keys {
+    // This one is there without a line and opens the `terminal` from the top of
+    // the file. Switch the line on only to open something else.
+    /-bind "Mod+Return" run "kitty"
+
+    // With `modifier alt` take the two lines with Alt+Tab out, and with
+    // `modifier ctrl` all lines with Mod+Ctrl: they would be the same keys as
+    // other lines.
+
+    // Windows.
+    bind "Mod+Shift+q" close
+    bind "Mod+Shift+x" kill
+    bind "Mod+f" fullscreen
+    bind "Mod+Shift+f" fake-fullscreen
+    bind "Mod+m" maximize
+    bind "Mod+Shift+space" float
+    bind "Mod+space" focus-layer
+    bind "Mod+Shift+s" pin
+    bind "Mod+u" focus-urgent
+    bind "Alt+Tab" switch-window next
+    bind "Alt+Shift+Tab" switch-window previous
+
+    // Go to a window, move it, move the whole workspace to another monitor.
+    bind "Mod+j" focus left
+    bind "Mod+k" focus down
+    bind "Mod+l" focus up
+    bind "Mod+semicolon" focus right
+    bind "Mod+Left" focus left
+    bind "Mod+Down" focus down
+    bind "Mod+Up" focus up
+    bind "Mod+Right" focus right
+    bind "Mod+Shift+j" move left
+    bind "Mod+Shift+k" move down
+    bind "Mod+Shift+l" move up
+    bind "Mod+Shift+semicolon" move right
+    bind "Mod+Shift+Left" move left
+    bind "Mod+Shift+Down" move down
+    bind "Mod+Shift+Up" move up
+    bind "Mod+Shift+Right" move right
+    bind "Mod+Ctrl+j" move-workspace left
+    bind "Mod+Ctrl+k" move-workspace down
+    bind "Mod+Ctrl+l" move-workspace up
+    bind "Mod+Ctrl+semicolon" move-workspace right
+    bind "Mod+Ctrl+Left" move-workspace left
+    bind "Mod+Ctrl+Down" move-workspace down
+    bind "Mod+Ctrl+Up" move-workspace up
+    bind "Mod+Ctrl+Right" move-workspace right
+
+    // Workspaces. 0 is workspace 10.
+    bind "Mod+1" workspace 1
+    bind "Mod+2" workspace 2
+    bind "Mod+3" workspace 3
+    bind "Mod+4" workspace 4
+    bind "Mod+5" workspace 5
+    bind "Mod+6" workspace 6
+    bind "Mod+7" workspace 7
+    bind "Mod+8" workspace 8
+    bind "Mod+9" workspace 9
+    bind "Mod+0" workspace 10
+    bind "Mod+Shift+1" send-to-workspace 1
+    bind "Mod+Shift+2" send-to-workspace 2
+    bind "Mod+Shift+3" send-to-workspace 3
+    bind "Mod+Shift+4" send-to-workspace 4
+    bind "Mod+Shift+5" send-to-workspace 5
+    bind "Mod+Shift+6" send-to-workspace 6
+    bind "Mod+Shift+7" send-to-workspace 7
+    bind "Mod+Shift+8" send-to-workspace 8
+    bind "Mod+Shift+9" send-to-workspace 9
+    bind "Mod+Shift+0" send-to-workspace 10
+    bind "Mod+Tab" previous-workspace
+    bind "Mod+o" overview
+
+    // Layouts.
+    bind "Mod+e" layout dwindle
+    bind "Mod+v" flip-split
+    bind "Mod+s" layout master
+    bind "Mod+Shift+Return" swap-master
+    bind "Mod+w" layout scrolling
+    bind "Mod+Shift+w" next-width
+    bind "Mod+Ctrl+w" center-window
+
+    // The scratchpad without a name.
+    bind "Mod+Shift+minus" send-to-scratchpad
+    bind "Mod+minus" scratchpad
+
+    // Other modes.
+    bind "Mod+r" mode "resize"
+
+    // A picture of a window, a part of a monitor or all of it.
+    bind "Print" run "bach-screenshot"
+
+    // The menu to lock, log out, sleep, restart or shut down.
+    bind "Mod+Escape" run "bach-logout"
+
+    // From here on, nothing is there by itself. Example:
+    /-bind "Mod+d" run "fuzzel"
+    /-bind "Mod+b" run "firefox"
+    /-bind "Mod+Print" run "sh" "-c" "exec bachctl screenshot ~/pictures"
+    /-bind "Mod+grave" scratchpad "notes"
+    /-bind "Mod+n" name-workspace "mail"
+    /-bind "Mod+Shift+u" unswallow
+    /-bind "Mod+Ctrl+Tab" workspace next
+    /-bind "Mod+F1" focus-window 1
+
+    // Volume, music and brightness, also while the screen is locked. Example:
+    /-bind "XF86AudioRaiseVolume" run "wpctl" "set-volume" "@DEFAULT_AUDIO_SINK@" "5%+" repeat=yes while-locked=yes
+    /-bind "XF86AudioLowerVolume" run "wpctl" "set-volume" "@DEFAULT_AUDIO_SINK@" "5%-" repeat=yes while-locked=yes
+    /-bind "XF86AudioMute" run "wpctl" "set-mute" "@DEFAULT_AUDIO_SINK@" "toggle" while-locked=yes
+    /-bind "XF86AudioMicMute" run "wpctl" "set-mute" "@DEFAULT_AUDIO_SOURCE@" "toggle" while-locked=yes
+    /-bind "XF86AudioPlay" run "playerctl" "play-pause" while-locked=yes
+    /-bind "XF86AudioNext" run "playerctl" "next" while-locked=yes
+    /-bind "XF86AudioPrev" run "playerctl" "previous" while-locked=yes
+    /-bind "XF86MonBrightnessUp" run "brightnessctl" "set" "+5%" repeat=yes while-locked=yes
+    /-bind "XF86MonBrightnessDown" run "brightnessctl" "set" "5%-" repeat=yes while-locked=yes
+}
+
+// A mode has keys of its own. While it is on, only those count, so one of them
+// has to lead back to "default", which is the `keys` block above. You can add
+// modes: `mode "NAME"` with letters, digits, _ and -, at most 32.
+
+/-mode "resize" {
+    bind "j" resize left repeat=yes
+    bind "k" resize down repeat=yes
+    bind "l" resize up repeat=yes
+    bind "semicolon" resize right repeat=yes
+    bind "Left" resize left repeat=yes
+    bind "Down" resize down repeat=yes
+    bind "Up" resize up repeat=yes
+    bind "Right" resize right repeat=yes
+    bind "Return" mode "default"
+    bind "Escape" mode "default"
+    bind "Mod+r" mode "default"
+}

@@ -1,0 +1,553 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Tue, 22 Dec 2026 09:07:07 +0000
+Subject: [PATCH] Leave a menu alone when its place only differs by rounding
+
+---
+ src/server/event.rs |  38 ++++--
+ src/server/mod.rs   | 114 +++++++++++++++---
+ src/server/tests.rs | 283 ++++++++++++++++++++++++++++++++++++++++++++
+ 3 files changed, 406 insertions(+), 29 deletions(-)
+
+diff --git a/src/server/event.rs b/src/server/event.rs
+index 77f0c79..4e447c7 100644
+--- a/src/server/event.rs
++++ b/src/server/event.rs
+@@ -289,8 +289,13 @@ impl SurfaceEvents {
+ 
+         let pending = xdg.pending.take();
+         drop(xdg);
++        let outdated = match &*data.get::<&SurfaceRole>().unwrap() {
++            SurfaceRole::Popup(Some(popup)) => popup.answered != popup.asks,
++            _ => false,
++        };
++        let placed = pending.is_some();
+ 
+-        if let Some(pending) = pending {
++        if let Some(pending) = pending.filter(|_| !outdated) {
+             let mut query = data.query::<(
+                 &SurfaceScaleFactor,
+                 &x::Window,
+@@ -300,8 +305,11 @@ impl SurfaceEvents {
+             let (scale_factor, window, window_data, role) = query.get().unwrap();
+ 
+             let window = *window;
+-            let x = (pending.x.max(0) as f64 * scale_factor.0) as i32 + window_data.output_offset.x;
+-            let y = (pending.y.max(0) as f64 * scale_factor.0) as i32 + window_data.output_offset.y;
++            let offset = &window_data.output_offset;
++            let spot = |place: i32, offset: i32| {
++                ((place as f64 * scale_factor.0) as i32 + offset).max(offset.min(0))
++            };
++            let (x, y) = (spot(pending.x, offset.x), spot(pending.y, offset.y));
+             let width = match pending.width {
+                 0 => window_data.attrs.dims.width,
+                 w => 1.max((w as f64 * scale_factor.0) as u16),
+@@ -328,20 +336,25 @@ impl SurfaceEvents {
+                 data.get::<&WlSurface>().unwrap().id(),
+             );
+ 
+-            window_data.attrs.dims = WindowDims {
++            let rounded = WindowDims {
+                 x: x as i16,
+                 y: y as i16,
+                 width,
+                 height,
+             };
+-            let pending = PendingSurfaceState {
+-                x,
+-                y,
+-                width: width as _,
+-                height: height as _,
++            window_data.attrs.dims = match role {
++                SurfaceRole::Popup(Some(popup)) => {
++                    popup
++                        .asked
++                        .kept_in(pending, scale_factor.0, offset, rounded)
++                }
++                _ => rounded,
+             };
++            let pending = PendingSurfaceState::from(window_data.attrs.dims);
+             drop(query);
+             state.world.insert_one(target, pending).unwrap();
++        }
++        if placed {
+             update_surface_viewport(&state.world, state.world.query_one(target).unwrap());
+         }
+ 
+@@ -459,7 +472,12 @@ impl SurfaceEvents {
+                     }
+                 }
+             }
+-            xdg_popup::Event::Repositioned { .. } => {}
++            xdg_popup::Event::Repositioned { token } => {
++                let mut role = data.get::<&mut SurfaceRole>().unwrap();
++                if let SurfaceRole::Popup(Some(popup)) = &mut *role {
++                    popup.answered = token;
++                }
++            }
+             xdg_popup::Event::PopupDone => {
+                 state
+                     .connection
+diff --git a/src/server/mod.rs b/src/server/mod.rs
+index ef941ed..556c4ad 100644
+--- a/src/server/mod.rs
++++ b/src/server/mod.rs
+@@ -248,9 +248,72 @@ struct ToplevelData {
+ struct PopupData {
+     popup: XdgPopup,
+     positioner: XdgPositioner,
++    asked: PopupPlace,
++    asks: u32,
++    answered: u32,
+     xdg: XdgSurfaceData,
+ }
+ 
++#[derive(Debug)]
++struct PopupPlace {
++    dims: WindowDims,
++    scale: f64,
++    place: PendingSurfaceState,
++}
++
++impl PopupPlace {
++    fn new(dims: WindowDims, origin: (i16, i16), scale: f64) -> Self {
++        let dims = WindowDims {
++            x: dims.x.saturating_sub(origin.0),
++            y: dims.y.saturating_sub(origin.1),
++            ..dims
++        };
++        let logical = |length: i32| f64::from(length) / scale;
++        Self {
++            dims,
++            scale,
++            place: PendingSurfaceState {
++                x: logical(dims.x.into()) as i32,
++                y: logical(dims.y.into()) as i32,
++                width: 1.max(logical(dims.width.into()).ceil() as i32),
++                height: 1.max(logical(dims.height.into()).ceil() as i32),
++            },
++        }
++    }
++
++    fn put_on(&self, positioner: &XdgPositioner) {
++        positioner.set_offset(self.place.x, self.place.y);
++        positioner.set_size(self.place.width, self.place.height);
++    }
++
++    fn kept_in(
++        &self,
++        place: PendingSurfaceState,
++        scale: f64,
++        offset: &WindowOutputOffset,
++        rounded: WindowDims,
++    ) -> WindowDims {
++        if scale != self.scale {
++            return rounded;
++        }
++        let spot = |asked: i16, same: bool, offset: i32, rounded: i16| {
++            if same {
++                (i32::from(asked) + offset) as i16
++            } else {
++                rounded
++            }
++        };
++        let size = |asked: u16, same: bool, rounded: u16| if same { asked } else { rounded };
++        let (asked, same) = (self.dims, self.place);
++        WindowDims {
++            x: spot(asked.x, place.x == same.x, offset.x, rounded.x),
++            y: spot(asked.y, place.y == same.y, offset.y, rounded.y),
++            width: size(asked.width, place.width == same.width, rounded.width),
++            height: size(asked.height, place.height == same.height, rounded.height),
++        }
++    }
++}
++
+ trait Event {
+     fn handle<C: XConnection>(self, target: Entity, state: &mut ServerState<C>);
+ }
+@@ -652,10 +715,13 @@ impl<C: XConnection> ServerState<C> {
+             event.handle(target, self);
+         }
+ 
+-        let query = self.world.query_mut::<(&x::Window, &PendingSurfaceState)>();
++        let query = self
++            .world
++            .query_mut::<(&x::Window, &WindowData)>()
++            .with::<&PendingSurfaceState>();
+         let iter = query
+             .into_iter()
+-            .map(|(e, (win, dims))| (e, (*win, *dims)))
++            .map(|(e, (win, data))| (e, (*win, data.attrs.dims.into())))
+             .collect::<Vec<_>>();
+         for (entity, (win, dims)) in iter.into_iter() {
+             self.connection.set_window_dims(win, dims);
+@@ -1127,15 +1193,11 @@ impl<S: X11Selection + 'static> InnerServerState<S> {
+ 
+         match role {
+             SurfaceRole::Popup(Some(popup)) => {
+-                popup.positioner.set_offset(
+-                    ((event.x() as i32 - win.output_offset.x) as f64 / scale_factor.0) as i32,
+-                    ((event.y() as i32 - win.output_offset.y) as f64 / scale_factor.0) as i32,
+-                );
+-                popup.positioner.set_size(
+-                    1.max((event.width() as f64 / scale_factor.0).ceil() as i32),
+-                    1.max((event.height() as f64 / scale_factor.0).ceil() as i32),
+-                );
+-                popup.popup.reposition(&popup.positioner, 0);
++                let origin = (win.output_offset.x as i16, win.output_offset.y as i16);
++                popup.asked = PopupPlace::new(dims, origin, scale_factor.0);
++                popup.asked.put_on(&popup.positioner);
++                popup.asks = popup.asks.wrapping_add(1);
++                popup.popup.reposition(&popup.positioner, popup.asks);
+             }
+             SurfaceRole::Toplevel(Some(_)) => {
+                 win.attrs.dims.width = dims.width;
+@@ -1619,7 +1681,7 @@ impl<S: X11Selection + 'static> InnerServerState<S> {
+     fn create_popup(&mut self, entity: Entity, xdg: XdgSurface, parent: x::Window) -> PopupData {
+         let mut query = self
+             .world
+-            .query_one::<(&WindowData, &mut SurfaceScaleFactor)>(entity)
++            .query_one::<(&mut WindowData, &mut SurfaceScaleFactor)>(entity)
+             .unwrap();
+ 
+         let (window, scale) = query.get().unwrap();
+@@ -1641,13 +1703,13 @@ impl<S: X11Selection + 'static> InnerServerState<S> {
+         );
+ 
+         let positioner = self.xdg_wm_base.create_positioner(&self.qh, ());
+-        positioner.set_size(
+-            1.max((window.attrs.dims.width as f64 / initial_scale).ceil() as i32),
+-            1.max((window.attrs.dims.height as f64 / initial_scale).ceil() as i32),
+-        );
+-        let x = ((window.attrs.dims.x - parent_dims.x) as f64 / initial_scale) as i32;
+-        let y = ((window.attrs.dims.y - parent_dims.y) as f64 / initial_scale) as i32;
+-        positioner.set_offset(x, y);
++        let origin = (parent_dims.x, parent_dims.y);
++        window.output_offset = WindowOutputOffset {
++            x: origin.0.into(),
++            y: origin.1.into(),
++        };
++        let asked = PopupPlace::new(window.attrs.dims, origin, initial_scale);
++        asked.put_on(&positioner);
+         positioner.set_anchor(Anchor::TopLeft);
+         positioner.set_gravity(Gravity::BottomRight);
+         positioner.set_anchor_rect(
+@@ -1668,6 +1730,9 @@ impl<S: X11Selection + 'static> InnerServerState<S> {
+         PopupData {
+             popup,
+             positioner,
++            asked,
++            asks: 0,
++            answered: 0,
+             xdg: XdgSurfaceData {
+                 surface: xdg,
+                 configured: false,
+@@ -1684,3 +1749,14 @@ pub struct PendingSurfaceState {
+     pub width: i32,
+     pub height: i32,
+ }
++
++impl From<WindowDims> for PendingSurfaceState {
++    fn from(dims: WindowDims) -> Self {
++        Self {
++            x: dims.x.into(),
++            y: dims.y.into(),
++            width: dims.width.into(),
++            height: dims.height.into(),
++        }
++    }
++}
+diff --git a/src/server/tests.rs b/src/server/tests.rs
+index 3e3e295..cb611a3 100644
+--- a/src/server/tests.rs
++++ b/src/server/tests.rs
+@@ -2537,6 +2537,289 @@ fn fractional_scale_popup() {
+     );
+ }
+ 
++#[test]
++fn fractional_scale_popup_stays_where_the_app_put_it() {
++    for preferred in [150, 180, 210, 330] {
++        let mut f = TestFixture::new_pre_connect(|testwl| {
++            testwl.enable_fractional_scale();
++        });
++        let comp = f.compositor();
++        let (_, output) = f.new_output(0, 0);
++
++        let toplevel = Window::new(1);
++        let (_, toplevel_id) = f.create_toplevel(&comp, toplevel);
++        let surface_data = f.testwl.get_surface_data(toplevel_id).unwrap();
++        let fractional = surface_data.fractional.as_ref().unwrap();
++        fractional.preferred_scale(preferred);
++        f.testwl.move_surface_to_output(toplevel_id, &output);
++        f.run();
++        f.run();
++
++        for (window, at) in [(2, (61, 59)), (3, (62, 64)), (4, (61, 63))] {
++            let popup = Window::new(window);
++            let builder = PopupBuilder::new(popup, toplevel, toplevel_id)
++                .x(at.0)
++                .y(at.1)
++                .width(77)
++                .height(112)
++                .scale(f64::from(preferred) / 120.0);
++            let asked = builder.dims;
++            f.create_popup(&comp, builder);
++            f.run();
++            assert_eq!(asked, f.connection().window(popup).dims, "{preferred}");
++        }
++    }
++}
++
++#[test]
++fn fractional_scale_popup_goes_where_the_compositor_moves_it() {
++    let mut f = TestFixture::new_pre_connect(|testwl| {
++        testwl.enable_fractional_scale();
++    });
++    let comp = f.compositor();
++    let (_, output) = f.new_output(0, 0);
++
++    let toplevel = Window::new(1);
++    let (_, toplevel_id) = f.create_toplevel(&comp, toplevel);
++    let surface_data = f.testwl.get_surface_data(toplevel_id).unwrap();
++    let fractional = surface_data.fractional.as_ref().unwrap();
++    fractional.preferred_scale(210);
++    f.testwl.move_surface_to_output(toplevel_id, &output);
++    f.run();
++    f.run();
++
++    let popup = Window::new(2);
++    let builder = PopupBuilder::new(popup, toplevel, toplevel_id)
++        .x(61)
++        .y(61)
++        .width(79)
++        .height(112)
++        .scale(1.75);
++    let (_, popup_id) = f.create_popup(&comp, builder);
++    f.run();
++
++    let place = |f: &mut TestFixture<FakeXConnection>, x: i32| {
++        let popup = f.testwl.get_surface_data(popup_id).unwrap().popup();
++        popup.popup.configure(x, 34, 46, 64);
++        popup.xdg.surface.configure(popup.xdg.last_configure_serial);
++        f.testwl.dispatch();
++    };
++    place(&mut f, 33);
++    f.run();
++    let dims = f.connection().window(popup).dims;
++    assert_eq!((dims.x, dims.y), (57, 61));
++    assert_eq!((dims.width, dims.height), (79, 112));
++
++    let surface_data = f.testwl.get_surface_data(popup_id).unwrap();
++    let fractional = surface_data.fractional.as_ref().unwrap();
++    fractional.preferred_scale(120);
++    place(&mut f, 34);
++    f.run();
++    let dims = f.connection().window(popup).dims;
++    assert_eq!((dims.x, dims.y), (34, 34));
++    assert_eq!((dims.width, dims.height), (46, 64));
++}
++
++#[test]
++fn an_answer_to_an_earlier_move_of_a_popup_is_not_taken_for_the_latest() {
++    let mut f = TestFixture::new_pre_connect(|testwl| {
++        testwl.enable_fractional_scale();
++    });
++    let comp = f.compositor();
++    let (_, output) = f.new_output(0, 0);
++
++    let toplevel = Window::new(1);
++    let (_, toplevel_id) = f.create_toplevel(&comp, toplevel);
++    let surface_data = f.testwl.get_surface_data(toplevel_id).unwrap();
++    let fractional = surface_data.fractional.as_ref().unwrap();
++    fractional.preferred_scale(210);
++    f.testwl.move_surface_to_output(toplevel_id, &output);
++    f.run();
++    f.run();
++
++    let popup = Window::new(2);
++    let builder = PopupBuilder::new(popup, toplevel, toplevel_id)
++        .x(40)
++        .y(61)
++        .width(79)
++        .height(112)
++        .scale(1.75);
++    let dims = builder.dims;
++    let (_, popup_id) = f.create_popup(&comp, builder);
++    f.run();
++
++    let last = WindowDims { x: 79, ..dims };
++    f.reconfigure_window(popup, WindowDims { x: 61, ..dims }, true);
++    f.satellite.run();
++    f.testwl.dispatch();
++    f.reconfigure_window(popup, last, true);
++    f.satellite.connection.window_mut(popup).dims = last;
++    f.satellite.handle_clientside_events();
++    assert_eq!(f.connection().window(popup).dims, last);
++
++    f.run();
++    assert_eq!(f.connection().window(popup).dims, last);
++    let surface_data = f.testwl.get_surface_data(popup_id).unwrap();
++    let asked = &surface_data.popup().positioner_state;
++    assert_eq!(asked.offset.x, 45);
++
++    let popup_data = f.testwl.get_surface_data(popup_id).unwrap().popup();
++    popup_data.popup.configure(33, 34, 46, 64);
++    let serial = popup_data.xdg.last_configure_serial;
++    popup_data.xdg.surface.configure(serial);
++    f.testwl.dispatch();
++    f.run();
++    assert_eq!(f.connection().window(popup).dims.x, 57);
++}
++
++#[test]
++fn a_popup_that_moves_before_it_is_first_placed_goes_there_in_its_own_size() {
++    for corner in [(0, 0), (500, 100)] {
++        let (mut f, comp) = TestFixture::new_with_compositor();
++        f.new_output(0, 0);
++        let (_, output) = f.new_output(corner.0, corner.1);
++        f.run();
++        let toplevel = Window::new(1);
++        let (_, toplevel_id) = f.create_toplevel(&comp, toplevel);
++        f.testwl.move_surface_to_output(toplevel_id, &output);
++        f.run();
++        f.run();
++        let popup = Window::new(2);
++        let dims = |x: i32, width: u16| WindowDims {
++            x: (corner.0 + x) as i16,
++            y: (corner.1 + 40) as i16,
++            width,
++            height: 50,
++        };
++        let (buffer, surface) = comp.create_surface();
++        let data = WindowData {
++            mapped: true,
++            dims: dims(20, 60),
++            fullscreen: false,
++        };
++        f.new_window(popup, true, data);
++        f.map_window(&comp, popup, &surface.obj, &buffer);
++        f.run();
++        let popup_id = f.check_new_surface();
++
++        f.testwl.configure_popup(popup_id);
++        f.reconfigure_window(popup, dims(30, 80), true);
++        f.satellite.connection.window_mut(popup).dims = dims(30, 80);
++        f.satellite.handle_clientside_events();
++        f.satellite.run();
++        f.testwl.dispatch();
++        let surface_data = f.testwl.get_surface_data(popup_id).unwrap();
++        assert!(surface_data.buffer.is_some());
++        let shown = surface_data.viewport.as_ref().map(|v| (v.width, v.height));
++        assert_eq!(shown, Some((80, 50)));
++        let asked = &surface_data.popup().positioner_state;
++        assert_eq!((asked.offset.x, asked.offset.y), (30, 40));
++        assert_eq!(f.connection().window(popup).dims, dims(30, 80));
++
++        f.testwl.move_surface_to_output(popup_id, &output);
++        for _ in 0..2 {
++            f.run();
++            assert_eq!(f.connection().window(popup).dims, dims(30, 80));
++        }
++    }
++}
++
++#[test]
++fn a_popup_left_of_its_window_stays_there_on_a_second_output() {
++    let mut f = TestFixture::new_pre_connect(|testwl| {
++        testwl.enable_fractional_scale();
++    });
++    let comp = f.compositor();
++    f.new_output(0, 0);
++    let (_, output) = f.new_output(500, 100);
++    f.run();
++
++    let toplevel = Window::new(1);
++    let (_, toplevel_id) = f.create_toplevel(&comp, toplevel);
++    let surface_data = f.testwl.get_surface_data(toplevel_id).unwrap();
++    let fractional = surface_data.fractional.as_ref().unwrap();
++    fractional.preferred_scale(180);
++    f.testwl.move_surface_to_output(toplevel_id, &output);
++    f.run();
++    f.run();
++    let parent = f.connection().window(toplevel).dims;
++    assert_eq!((parent.x, parent.y), (500, 100));
++
++    let popup = Window::new(2);
++    let dims = WindowDims {
++        x: 499,
++        y: 80,
++        width: 77,
++        height: 112,
++    };
++    let (buffer, surface) = comp.create_surface();
++    let data = WindowData {
++        mapped: true,
++        dims,
++        fullscreen: false,
++    };
++    f.new_window(popup, true, data);
++    f.map_window(&comp, popup, &surface.obj, &buffer);
++    f.run();
++    let popup_id = f.check_new_surface();
++    let place = |f: &mut TestFixture<FakeXConnection>, x: i32, y: i32| {
++        let popup = f.testwl.get_surface_data(popup_id).unwrap().popup();
++        popup.popup.configure(x, y, 52, 75);
++        popup.xdg.surface.configure(popup.xdg.last_configure_serial);
++        f.testwl.dispatch();
++        f.run();
++    };
++    let asked = f.testwl.get_surface_data(popup_id).unwrap().popup();
++    let asked = &asked.positioner_state;
++    assert_eq!((asked.offset.x, asked.offset.y), (0, -13));
++    f.testwl.move_surface_to_output(popup_id, &output);
++    place(&mut f, 0, -13);
++    assert_eq!(f.connection().window(popup).dims, dims);
++
++    place(&mut f, -20, -13);
++    let moved = f.connection().window(popup).dims;
++    assert_eq!((moved.x, moved.y), (470, 80));
++
++    place(&mut f, -20, -100);
++    let moved = f.connection().window(popup).dims;
++    assert_eq!((moved.x, moved.y), (470, 0));
++}
++
++#[test]
++fn a_popup_keeps_its_place_when_its_output_comes_with_its_size() {
++    let (mut f, comp) = TestFixture::new_with_compositor();
++    f.new_output(0, 0);
++    let (_, output) = f.new_output(500, 100);
++    f.run();
++
++    let toplevel = Window::new(1);
++    let (_, toplevel_id) = f.create_toplevel(&comp, toplevel);
++    f.testwl.move_surface_to_output(toplevel_id, &output);
++    f.run();
++
++    let popup = Window::new(2);
++    let dims = WindowDims {
++        x: 510,
++        y: 110,
++        width: 50,
++        height: 50,
++    };
++    let (buffer, surface) = comp.create_surface();
++    let data = WindowData {
++        mapped: true,
++        dims,
++        fullscreen: false,
++    };
++    f.new_window(popup, true, data);
++    f.map_window(&comp, popup, &surface.obj, &buffer);
++    f.run();
++    let popup_id = f.check_new_surface();
++    f.testwl.configure_popup(popup_id);
++    f.testwl.move_surface_to_output(popup_id, &output);
++    f.run();
++    f.assert_window_dimensions(popup, popup_id, dims);
++}
++
+ #[test]
+ fn scaled_output_small_popup() {
+     let (mut f, comp) = TestFixture::new_with_compositor();

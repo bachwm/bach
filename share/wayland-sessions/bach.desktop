@@ -1,0 +1,7 @@
+[Desktop Entry]
+Type=Application
+Name=Bach
+Comment=Windows that outlive every change of your monitors
+Exec=bach --tty
+TryExec=bach
+DesktopNames=Bach

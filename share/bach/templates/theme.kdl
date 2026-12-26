@@ -1,0 +1,41 @@
+// The theme: the colours of Bach's own programs.
+//
+// Copy this file to ~/.config/bach/theme.kdl and change what you like. A line
+// with two slashes in front is only text. A setting with /- in front is
+// switched off: take the /- away to switch it on. Where the text above it says
+// "Example", it shows something that Bach does not do by itself.
+
+
+// The version of these settings. It has to be the first line, and it is 1.
+
+version 1
+
+
+// The theme, by its name. `glow` is Bach's own. Your own ones are files in
+// ~/.config/bach/themes: the theme "sand" is the file sand.kdl there. To make
+// one, copy /usr/share/bach/themes/glow.kdl.
+
+/-theme "glow"
+
+
+// Whether everything is `dark` or `light`. Every theme has colours for both.
+// `bach-theme toggle` changes it at once, until you save this file or log out.
+// Other people's apps follow when wm.kdl has the line: autostart "bach-theme".
+
+/-mode dark
+
+
+// A colour of your own in place of the theme's accent: for edges, for buttons
+// that stand out and for the light around them. Where words in this colour
+// could not be read, Bach makes it darker or lighter for them. Example:
+
+/-accent "#ff8800"
+
+
+// Parts that stay `dark` or `light` whatever the mode says, always in the
+// colours of the same theme. The parts are apps (other people's), bar, launcher,
+// notifications, screenshot, settings, terminal, and windows, which are the
+// borders and the overview. Your lock and login are always dark. Examples:
+
+/-always-dark "terminal"
+/-always-light "launcher" "notifications"

@@ -1,0 +1,42 @@
+name: Restless lock
+
+on:
+  schedule:
+    - cron: "15 2 * * *"
+  workflow_dispatch:
+    inputs:
+      minutes:
+        description: How long everything happens at the locked session, in minutes
+        type: choice
+        default: "30"
+        options:
+          - "5"
+          - "30"
+          - "120"
+
+concurrency:
+  group: restless-lock-${{ github.ref }}-${{ github.event_name }}
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  restless:
+    name: Restless lock
+    runs-on: ubuntu-24.04
+    timeout-minutes: 150
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
+      - name: Prepare the runner
+        run: bash .github/prepare.sh
+      - name: Everything happens at the locked session, in an order of its own
+        env:
+          MINUTES: ${{ inputs.minutes || '30' }}
+        run: |
+          BACH_RESTLESS_SEED=$(od -An -N8 -tx8 /dev/urandom | tr -d ' ')
+          BACH_RESTLESS="$((MINUTES * 60))"
+          export BACH_RESTLESS_SEED BACH_RESTLESS
+          cargo test -p bach-core --lib --locked -- --ignored --exact --nocapture wayland::restless::a_long_time_of_everything_that_happens_at_the_locked_session

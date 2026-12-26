@@ -1,0 +1,31 @@
+#!/bin/bash
+
+case "$*" in
+  'msg --json settings') echo '{"border":{"focused":"#33ccff","focused_to":"#00ff99"}}' ;;
+  'msg watch windows workspaces monitors')
+    jq --null-input --compact-output '
+      def window($id; $workspace; $app; $x): {
+        x: $x, y: 50, width: 630, height: 660
+      } as $spot | {
+        id: $id, workspace: $workspace, app_id: $app, title: "", rect: $spot, spot: $spot,
+        focused: ($id == 1), urgent: false, floating: false, fullscreen: false, maximized: false
+      };
+      def workspace($number; $layout): {
+        number: $number, given_name: null, monitor_index: 0, layout: $layout,
+        shown: ($number == 1), focused: ($number == 1), urgent: false
+      };
+      {
+        windows: [
+          window(1; 1; "firefox"; 5), window(2; 1; "kitty"; 645), window(3; 1; "mpv"; 1285),
+          window(4; 2; "thunderbird"; 5), window(5; 2; "kitty"; 645)
+        ],
+        workspaces: [workspace(1; "scrolling"), workspace(2; "dwindle"), workspace(3; "dwindle")],
+        monitors: [{
+          held: false, workspace: 1,
+          rect: { x: 0, y: 0, width: 1280, height: 720 },
+          free: { x: 0, y: 40, width: 1280, height: 680 }
+        }]
+      }'
+    exec sleep infinity
+    ;;
+esac

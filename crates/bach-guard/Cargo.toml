@@ -1,0 +1,22 @@
+[package]
+name = "bach-guard"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+license.workspace = true
+
+[dependencies]
+bach-secret.workspace = true
+bach-version.workspace = true
+rustix = { workspace = true, features = ["event", "net", "stdio", "termios", "time"] }
+
+[dev-dependencies]
+rustix = { workspace = true, features = ["pty"] }
+
+[[example]]
+name = "stage-guard"
+test = true
+
+[lints]
+workspace = true

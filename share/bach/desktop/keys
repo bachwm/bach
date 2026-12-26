@@ -1,0 +1,27 @@
+#!/bin/sh
+
+shown=${XDG_STATE_HOME:-$HOME/.local/state}/bach-desktop/keys-shown
+if [ "${1-}" = --once ]; then
+    [ ! -e "$shown" ] || exit 0
+    mkdir -p "${shown%/*}" && : >"$shown"
+fi
+exec "${0%/*}/themed" fuzzel --config @fuzzel.ini --dmenu --lines 17 --width 56 \
+    --font 'monospace:size=11' --placeholder 'The most important keys. Escape closes this.' >/dev/null <<'END'
+Super + Return           a terminal
+Super + d                start a program
+Super + Shift + q        close the window
+Super + arrows           go to another window
+Super + Shift + arrows   move the window
+Super + 1 to 0           go to a workspace
+Super + Shift + 1 to 0   send the window to a workspace
+Super + f                fullscreen
+Super + Shift + Space    let the window float
+Super + r                change sizes with the arrows
+Super + o                see all workspaces
+Alt + Tab                the window from before
+Print                    take a picture of the screen
+Ctrl + Alt + Shift + l   lock
+Super + Escape           log out, sleep, restart, shut down
+Super + F1               this list
+Super + F2               dark or light
+END

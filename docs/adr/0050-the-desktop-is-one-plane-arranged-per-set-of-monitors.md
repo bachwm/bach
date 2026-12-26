@@ -1,0 +1,76 @@
+# 0050: The desktop is one plane in logical units, arranged per set of monitors
+
+Status: Accepted
+
+## Context
+
+Until now Bach lights every monitor and gives it a place number (ADR 0028), but the screens have no position. Nothing says that one is left of another. Windows, the pointer and the outputs that applications see (M4 to M6) all need one desktop on which every screen has a spot.
+
+ADR 0011 rule 2 already decided how that desktop is arranged. Bach remembers a layout for each set of monitors, while settings such as mode and scale belong to each monitor. A set seen before gets its layout back exactly. A new set takes the layout of the largest set in it that Bach remembers, the one used last when two are as large; every other monitor goes to the right of everything placed so far, top edges aligned, in the order of the sockets; with nothing remembered the laptop's own panel goes first. A layout Bach chose itself is saved only once the set has stayed unchanged for the grace period, and a set with a monitor whose name may still come (ADR 0038) is never saved. ADR 0012 put what Bach remembers into `$XDG_STATE_HOME/bach`.
+
+This record builds those rules and replaces none of them. It adds what they leave open: what a valid arrangement is, who takes part, what happens to the screens that stay when the set changes into one Bach has not seen, and the bounds of the memory. ADR 0011 rule 3 adds two things the arrangement has to respect: a monitor that is back within the grace period keeps what it had, also in another socket, and while a monitor is held nothing that is lit is moved to make a remembered layout.
+
+The questions M3 still had open are settled. All answers are recorded here, also the ones that later steps of M3 build, so that they are not lost.
+
+How others do it: sway, KDE, GNOME and macOS all use one plane of logical (scaled) units. GNOME, KDE and macOS remember an arrangement per set of monitors, and fall back to a row when they meet a set for the first time. sway remembers nothing by itself and leaves it to a tool such as kanshi.
+
+## Decision
+
+1. **One plane, in logical units.** Every screen has a position and a size on one desktop. The unit is the logical pixel: a screen's size on the desktop is its mode's size divided by its scale, after rotation. Positions are whole numbers. The top left corner of the smallest rectangle that holds all screens is (0, 0). Until scale and rotation exist (a later step of M3), a screen's size on the desktop is its mode's size.
+
+2. **What a sound arrangement is.** No two screens overlap. Every screen touches another along a side, directly or through others, so that the pointer can reach every screen; meeting at a corner is not touching. A screen is between 1 and 16,384 units wide and high. There is at least one screen. Bach never shows an arrangement that is not sound, and takes none into its memory. How many screens an arrangement holds is not part of this: it is a bound of the memory (rule 7).
+
+3. **Who takes part.** A screen takes part from the first time it shows a picture until its place is given up (ADR 0028). So a monitor that blinks away for a moment, a sleep, a switch to another VT, or a failure that Bach is still retrying leaves the spot empty and the others do not move. A monitor that never got a picture, for instance because the card has no output left for it, has no spot.
+
+4. **A set Bach has not seen starts from the largest arrangement Bach has for part of it** (ADR 0011 rule 2).
+   - Bach looks at every remembered set whose monitors are all present. It takes the largest, and of several that large the one remembered last. Those monitors stand as they are remembered.
+   - **What is on the desktop counts as used last.** ADR 0011 does not say what the screens that stay do when one joins or leaves and the new set was never seen. Here they are a candidate like a remembered set, and they win against a remembered set that is no larger. So a screen that joins leaves the others exactly where they are, and when a screen leaves, the others keep their order and close the gap. Only a remembered set with more monitors than stay on the desktop replaces what is shown.
+   - Every other screen goes to the right of everything placed so far, one after the other in the order of their sockets (card, kind of connector, its number, the chain of hubs). Its top is in line with the top of the screen it stands beside, the one that reaches furthest right, so the two always share a side.
+   - With nothing to go by, no remembered part and nothing on the desktop, the screens stand in a row in the order of their sockets, with a built-in panel first. A built-in panel is a connector of the kind LVDS, eDP or DSI. A panel that joins screens already placed goes to the right like any other.
+   - Until a user can place screens, every arrangement Bach makes itself is a row with the tops in one line.
+   - **The same places are not looked up again.** `Layouts` keeps what the last ordinary arrangement left: which places took part, under which names, and where each stood. While an ordinary arrangement finds the same places with the same names, nothing is matched against the memory: every screen gets the spot it had then. A monitor that comes back within the grace period keeps its place (ADR 0028), also in another socket, and two identical monitors that both came back in other sockets would otherwise be told apart by sockets they no longer sit in and swap their spots. The memory is asked when the places or their names differ from that: a place joined or left, or a monitor's name became known.
+
+5. **Bach remembers the arrangement of a set when it is told that the set has settled.** A set is told apart the way monitors are (ADR 0025): by name; identical monitors by their sockets; monitors without a name by their sockets. The same named monitors on other sockets are the same set. When exactly that set is present again, its arrangement comes back, whatever order the monitors were plugged in. It comes back unchanged while every screen has the size it had. If a size changed, the screens are put in a row again in their remembered order from left to right; the same holds for a remembered part (rule 4).
+
+   Arranging never changes the memory: not what is remembered, not which set counts as used last, and nothing is forgotten to make room. Remembering is a second, separate step, `Layouts::remember`, which takes what is on the desktop into the memory and marks that set as used last. The caller takes that step only when ADR 0011 rule 2 allows it: the set has stayed unchanged for the grace period, and none of its monitors has a temporary identity. So a dock that shows a placeholder for a moment, or a monitor whose name comes late, is shown at once and costs the memory nothing.
+
+6. **While a monitor is held, the memory waits** (ADR 0011 rule 3). A second way to arrange, `Layouts::arrange_around`, is for the time a hold is running. Every screen that stands keeps its spot exactly; one that joins goes to the right as in rule 4; when one leaves, the others close the gap. The memory is not asked, neither for the whole set nor for a part.
+
+   The next ordinary arrangement makes up for all of it, whatever changed meanwhile, because it compares with what the last ordinary arrangement left (rule 4) and not with what stood during the hold.
+   - A place joined, a place left, or a name became known, and any of these alone is enough: the memory is asked then, so the remembered layout of the real set, or of the largest part of it, is taken in one change. The screens that were added meanwhile count as joining at that moment.
+   - The places and names are the same again, for instance because a monitor came and went during the hold: nothing is matched against the memory, and every screen stands where it stood before the hold.
+
+   Until then nothing can be remembered: `Layouts::remember` refuses while the places, their names or their spots are not the ones the last ordinary arrangement left. So an arrangement that only bridges a hold never replaces a layout Bach remembers. With nothing on the desktop there is nothing to keep still, and both ways are the same. `bach-core` knows which holds are running and chooses the way (next PR).
+
+7. **The memory is bounded.** Bach remembers 64 sets. A new one beyond that replaces the one used longest ago. A set Bach remembers holds 1 to 16 screens; more than 16 are arranged, in a sound row, and not remembered.
+
+8. **The arrangement is pure code in `bach-model`.** `layout::Layouts` takes the screens that take part and gives each its spot. It knows no hardware and no clock, so it cannot know when a set has settled or whether a name may still come: `bach-core` tells it who takes part, tells it when to remember, keeps its memory on disk and uses the spots. That is the next PR, with its own record for the file.
+
+9. **The other answers, built in later steps of M3.** Each gets its own record with its details when it is built.
+   - A monitor Bach has never seen gets a scale guessed from its physical size and resolution, rounded to one of 1, 1.25, 1.5 and 2.
+   - A setting that asks for a mode the monitor does not have gets the closest mode that works, with a warning: the same resolution at the nearest refresh rate, otherwise the monitor's preferred mode. The rest of the file is still used.
+   - Mirrored screens each keep their own best mode. The shared picture is scaled to fit each, with black bars where the shapes differ.
+   - A change made while Bach runs, with `bachctl`, goes back by itself after 15 seconds unless the user confirms it. A change made by editing the file does not.
+
+## Consequences
+
+- Nothing in `bach-core` uses the arrangement yet. The next PR feeds it and prints where each screen sits.
+- A laptop panel is first only when Bach has nothing to go by. Say the laptop was used with its lid closed on a monitor, and that monitor alone is what Bach remembers. The first time the lid is open beside that monitor, the monitor stands at the left and the panel to its right, as ADR 0011 rule 2 says. From then on that pair is remembered as it stands.
+- A remembered set with more monitors than stay on the desktop moves the screens that stay. Say the laptop's panel is shown alone and a dock with two monitors Bach remembers side by side is plugged in: the two take their remembered spots and the panel goes to their right. That is ADR 0011 rule 2 as written.
+- Rule 4 and the last sentence of rule 5 flatten what they repair into a row when a screen leaves or changes size. That is enough while nobody can move a screen. When a user can place screens, with the file or with `bachctl`, a screen that leaves or changes size must not flatten what the user built: the record for that step replaces the row by a repair that keeps the shape. Rule 2 already allows any shape, and a screen that joins already leaves any shape as it is.
+- Roadmap tests: T3.03 (reconnect displays in a different order) is `a_set_seen_before_comes_back_as_it_was_whatever_the_order_of_arrival`; T3.07 (identical monitors) is `identical_monitors_are_told_apart_by_their_sockets`. Both are simulation tests for now; the VM test follows with the next PR.
+- Tests in `bach-model`: each sentence of rules 2, 4, 5, 6 and 7, among them: a set that is only shown, also one with a monitor without a name, changes nothing in a full memory and forgets nothing; a new set takes the largest remembered set in it, the one used last of two as large, and a larger one before a later one; what is on the desktop wins against a remembered set of the same size and loses against a larger one; a screen that joins a stacked arrangement leaves it as it is and stands beside its neighbour; 17 screens stand in a sound row and are not remembered; two identical monitors that come back one after the other in other sockets keep their spots, and a name that arrives lets the memory place the same places; while a monitor is held, a remembered dock of three does not move the two screens that stand, nothing is remembered, and the next ordinary arrangement takes the remembered layout; a monitor that only leaves during a hold, and a name that only arrives during one, each leave the memory untouched and bring the remembered layout of the real set when the hold ends; a monitor that came and went during a hold does not make two identical monitors swap; a monitor that is back in its place after a hold stands where it stood before. A random test lets monitors come (up to three at once, also ones that were there before), go, change size and get their name 24,000 times, a quarter of the steps as if a monitor were held, and checks after every step that each screen has exactly one spot, that the arrangement and everything remembered is sound, that arranging changed nothing in the memory, that arranging the same screens again moves nothing, that nothing that stands moved while a monitor was held, that an ordinary arrangement of other places or names than the last one takes the remembered layout whenever a fresh memory would, that the same places and names get the spots they had, that nothing is remembered between a hold's change and the next ordinary arrangement, and that a set just remembered comes back from a fresh memory as it stands.
+- `crates/bach-test/planted-bugs.toml` gains twenty-eight bugs in the arrangement that those tests must catch.
+- Two monitors can never share a socket, so the arrangement does not promise anything for two identical monitors reported on the same socket.
+
+## In plain words
+
+Bach now knows where each screen sits on the desktop. Say you have a laptop and two monitors on a dock.
+
+The first time Bach meets a group of monitors it starts from what it knows. If it remembers part of the group, say the two dock monitors side by side, they stand as remembered and the rest go to their right. If screens are already lit, they stay where they are and a new one goes to the right. If one is unplugged, the rest close the gap. With nothing to go by, the laptop's own screen is first and the others follow in the order of their sockets.
+
+While a monitor has only blinked away, nothing that is lit moves: a new screen goes to the right, and Bach sorts things by its memory once the blink is over. That also holds when a screen was unplugged for good during the blink, or told its name late: Bach looks in its memory afterwards, and writes nothing into it before. A monitor that comes back in another socket keeps its spot.
+
+Bach remembers the arrangement of a group once it has stood still for a few seconds. A monitor that flickers in for a moment, or one that has not told its name yet, is shown at once but not written into the memory. Plug the same monitors in tomorrow, in any order and into any socket, and each one is where it was. Bach remembers the last 64 groups.
+
+Nothing on screen changes yet. This PR is only the part that decides the positions, with its tests. The next PR connects it to the real screens and keeps the memory across restarts. The record also writes down your other answers from the design questions, such as the 15 second undo for changes made with `bachctl`, so they are on file before the steps that build them.

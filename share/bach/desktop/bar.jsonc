@@ -1,0 +1,60 @@
+// The bar of Bach's desktop, for Waybar. bar.css beside it holds the colours.
+//
+// An update brings this file anew, so do not change it here. For a bar of your
+// own, copy both files to ~/.config/waybar as config.jsonc and style.css, run
+// `bach-wm own-settings`, and make the line with "waybar" in your wm.kdl
+//
+//     autostart "waybar"
+{
+    "include": ["/usr/share/bach/waybar/widget.jsonc"],
+    "reload_style_on_change": true,
+    "layer": "top",
+    "position": "top",
+    "height": 38,
+    "spacing": 0,
+    "modules-left": ["cffi/bach-workspaces"],
+    "modules-center": ["custom/title"],
+    "modules-right": ["tray", "network", "wireplumber", "battery", "custom/layout", "clock"],
+
+    "custom/title": {
+        "exec": "bach-wm msg watch | jq --unbuffered -c '[.windows[]? | select(.focused) | .title][0] // \"\" | {text: ., tooltip: .}'",
+        "return-type": "json",
+        "escape": true,
+        "max-length": 80,
+        "restart-interval": 2
+    },
+    "tray": { "icon-size": 18, "spacing": 10 },
+    "network": {
+        "format-wifi": "{icon}",
+        "format-icons": ["󰤟", "󰤢", "󰤥", "󰤨"],
+        "format-ethernet": "󰈀",
+        "format-linked": "󰤫",
+        "format-disconnected": "󰤮",
+        "tooltip-format-wifi": "{essid}, {signalStrength}%",
+        "tooltip-format-ethernet": "{ifname}, {ipaddr}",
+        "tooltip-format-disconnected": "No network"
+    },
+    "wireplumber": {
+        "format": "{icon}  {volume}%",
+        "format-muted": "󰝟",
+        "format-icons": ["󰕿", "󰖀", "󰕾"],
+        "on-click": "wpctl set-mute @DEFAULT_AUDIO_SINK@ toggle",
+        "max-volume": 100
+    },
+    "battery": {
+        "states": { "low": 20, "empty": 8 },
+        "format": "{icon}  {capacity}%",
+        "format-charging": "󰂄  {capacity}%",
+        "format-icons": ["󰁺", "󰁼", "󰁾", "󰂀", "󰁹"]
+    },
+    "custom/layout": {
+        "exec": "bachctl watch | jq --unbuffered -c '.state.keyboard | if (.layouts | length) > 1 then .layouts[.active] | {text: (.layout // .name // \"\"), tooltip: (.name // \"\")} else {text: \"\"} end'",
+        "return-type": "json",
+        "escape": true,
+        "restart-interval": 2
+    },
+    "clock": {
+        "format": "{:%a %d %b  %H:%M}",
+        "tooltip-format": "<tt>{calendar}</tt>"
+    }
+}

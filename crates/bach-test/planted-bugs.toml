@@ -1,0 +1,3974 @@
+# Bugs that `cargo xtask plant-bugs` plants in the model, one at a time, to
+# check that the tests still catch them (ADR 0017). `find` must occur exactly
+# once in `file`. `caught_by` names the weakest net that must catch the bug:
+# "random" for the random test, "scenarios" for a bug only a scenario or a
+# unit test is expected to catch.
+
+[[bug]]
+name = "accept any completion for the instance"
+file = "crates/bach-model/src/model.rs"
+caught_by = "random"
+find = '.take_if(|f| f.command == command && f.instance == instance)'
+replace = '.take_if(|f| f.instance == instance)'
+
+[[bug]]
+name = "no connector ownership"
+file = "crates/bach-model/src/model.rs"
+caught_by = "random"
+find = '''
+                    && !self.connector_taken(o.connector, **id)
+'''
+replace = ''
+
+[[bug]]
+name = "the matching ignores who was served longest ago"
+file = "crates/bach-model/src/model.rs"
+caught_by = "random"
+find = '        waiting.sort_by_key(|(id, o)| (o.retry_at > now, o.served, **id));'
+replace = '        waiting.sort_by_key(|(id, o)| (o.retry_at > now, **id));'
+
+[[bug]]
+name = "a second scan while one is unanswered"
+file = "crates/bach-model/src/model.rs"
+caught_by = "random"
+find = 'if self.stale && self.scan.is_none() && now >= self.scan_after {'
+replace = 'if self.stale && now >= self.scan_after {'
+
+[[bug]]
+name = "no periodic rescan"
+file = "crates/bach-model/src/model.rs"
+caught_by = "random"
+find = '''
+            self.stale = true;
+            self.next_rescan = now.after(self.config.rescan_every);'''
+replace = '            self.next_rescan = now.after(self.config.rescan_every);'
+
+[[bug]]
+name = "same connector means same monitor"
+file = "crates/bach-model/src/model.rs"
+caught_by = "random"
+find = '.is_some_and(|m| m.id == output.monitor);'
+replace = '.is_some();'
+
+[[bug]]
+name = "plan over held CRTCs too"
+file = "crates/bach-model/src/model.rs"
+caught_by = "random"
+find = '.filter(|c| snapshot.crtcs.contains(c) && !held.contains(c))'
+replace = '.filter(|c| snapshot.crtcs.contains(c))'
+
+[[bug]]
+name = "greedy CRTC choice"
+file = "crates/bach-model/src/model.rs"
+caught_by = "random"
+find = '            Some(other) => augment(other, waiting, assigned, seen),'
+replace = '            Some(_) => false,'
+
+[[bug]]
+name = "light screens before the reset is done"
+file = "crates/bach-model/src/model.rs"
+caught_by = "random"
+find = '''
+                commands.push(Command::Reset { command });
+            }
+            return commands;'''
+replace = '''
+                commands.push(Command::Reset { command });
+                return commands;
+            }'''
+
+[[bug]]
+name = "accept old resets"
+file = "crates/bach-model/src/model.rs"
+caught_by = "random"
+find = 'if reset.in_flight.map(|f| f.command) != Some(command) {'
+replace = 'if reset.in_flight.is_none() {'
+
+[[bug]]
+name = "accept old scans"
+file = "crates/bach-model/src/model.rs"
+caught_by = "random"
+find = 'self.scan.map(|p| p.scan) == Some(scan)'
+replace = 'self.scan.is_some()'
+
+[[bug]]
+name = "no retune"
+file = "crates/bach-model/src/model.rs"
+caught_by = "random"
+find = 'if wanted != mode {'
+replace = 'if wanted != mode && wanted == mode {'
+
+[[bug]]
+name = "keep publishing retiring outputs"
+file = "crates/bach-model/src/model.rs"
+caught_by = "random"
+find = '(Phase::Active, Hold::Lit { crtc, mode }) => Some(Published {'
+replace = '(Phase::Active | Phase::Retiring, Hold::Lit { crtc, mode }) => Some(Published {'
+
+[[bug]]
+name = "no backoff"
+file = "crates/bach-model/src/model.rs"
+caught_by = "random"
+find = 'output.retry_at = now.after(backoff(config, count));'
+replace = 'output.retry_at = now;'
+
+[[bug]]
+name = "a failed switch-off frees the CRTC"
+file = "crates/bach-model/src/model.rs"
+caught_by = "random"
+find = '''
+                (_, Outcome::Failed | Outcome::Refused) => {
+'''
+replace = '''
+                (Action::Disable { .. }, Outcome::Failed) => {
+                    output.hold = Hold::Nothing;
+                }
+                (_, Outcome::Failed | Outcome::Refused) => {
+'''
+
+[[bug]]
+name = "a failed mode set counts as lit"
+file = "crates/bach-model/src/model.rs"
+caught_by = "random"
+find = '''
+                (_, Outcome::Failed | Outcome::Refused) => {
+'''
+replace = '''
+                (Action::Enable { crtc, mode }, Outcome::Failed) => {
+                    output.hold = Hold::Lit { crtc, mode };
+                }
+                (_, Outcome::Failed | Outcome::Refused) => {
+'''
+
+[[bug]]
+name = "a hotplug during a scan is forgotten"
+file = "crates/bach-model/src/model.rs"
+caught_by = "random"
+find = '''
+            self.scan = Some(PendingScan { scan, sent_at: now });
+            self.stale = false;'''
+replace = '            self.scan = Some(PendingScan { scan, sent_at: now });'
+
+[[bug]]
+name = "two changes at once"
+file = "crates/bach-model/src/model.rs"
+caught_by = "random"
+find = '''
+        if self.in_flight.is_some() || self.resetting().is_some() {
+            return commands;
+        }'''
+replace = '''
+        if self.resetting().is_some() {
+            return commands;
+        }'''
+
+[[bug]]
+name = "side by side forgets widths"
+file = "crates/bach-model/src/model.rs"
+caught_by = "random"
+find = '            x = x.saturating_add(p.mode.width);'
+replace = ''
+
+[[bug]]
+name = "wake_at ignores retries"
+file = "crates/bach-model/src/model.rs"
+caught_by = "random"
+find = '''
+            .chain(retries)
+'''
+replace = '''
+            .chain(retries.filter(|_| false))
+'''
+
+[[bug]]
+name = "no command timeout"
+file = "crates/bach-model/src/model.rs"
+caught_by = "random"
+find = '.take_if(|f| now >= f.sent_at.after(config.command_timeout))'
+replace = '.take_if(|_| false)'
+
+[[bug]]
+name = "no scan timeout"
+file = "crates/bach-model/src/model.rs"
+caught_by = "random"
+find = '.is_some_and(|p| now >= p.sent_at.after(config.scan_timeout))'
+replace = '.is_some_and(|_| false)'
+
+[[bug]]
+name = "no reset timeout"
+file = "crates/bach-model/src/model.rs"
+caught_by = "random"
+find = '                .is_some_and(|f| now >= f.sent_at.after(config.command_timeout))'
+replace = '                .is_some_and(|_| false)'
+
+[[bug]]
+name = "a confirmed switch-off forgets earlier failures"
+file = "crates/bach-model/src/model.rs"
+caught_by = "scenarios"
+find = '''
+                (Action::Disable { .. }, Outcome::Done) => {
+                    freed = true;
+                    output.hold = Hold::Nothing;
+                }'''
+replace = '''
+                (Action::Disable { .. }, Outcome::Done) => {
+                    freed = true;
+                    output.hold = Hold::Nothing;
+                    output.failures = 0;
+                }'''
+
+[[bug]]
+name = "wake_at ignores the scan timeout"
+file = "crates/bach-model/src/model.rs"
+caught_by = "random"
+find = '''
+        let soonest = scan
+            .into_iter()
+            .chain(flight)'''
+replace = '''
+        let soonest = flight
+            .into_iter()'''
+
+[[bug]]
+name = "a vt switch away is ignored"
+file = "crates/bach-model/src/model.rs"
+caught_by = "random"
+find = '''
+            Event::Paused => {
+                self.suspend();
+                self.paused = true;
+            }
+'''
+replace = '''
+            Event::Paused => {}
+'''
+
+[[bug]]
+name = "the sleep notice is ignored"
+file = "crates/bach-model/src/model.rs"
+caught_by = "random"
+find = '''
+            Event::Sleeping => {
+                self.suspend();
+                self.asleep = true;
+            }
+'''
+replace = '''
+            Event::Sleeping => {}
+'''
+
+[[bug]]
+name = "a wake-up is ignored"
+file = "crates/bach-model/src/model.rs"
+caught_by = "random"
+find = '''
+            Event::Woke => {
+                self.suspend();
+                self.asleep = false;
+                self.start_over(now);
+            }
+'''
+replace = '''
+            Event::Woke => {}
+'''
+
+[[bug]]
+name = "a wake-up without a sleep notice forgets nothing"
+file = "crates/bach-model/src/model.rs"
+caught_by = "random"
+find = '''
+            Event::Woke => {
+                self.suspend();
+'''
+replace = '''
+            Event::Woke => {
+'''
+
+[[bug]]
+name = "a resume without a pause forgets nothing"
+file = "crates/bach-model/src/model.rs"
+caught_by = "scenarios"
+find = '''
+            Event::Resumed => {
+                self.suspend();
+'''
+replace = '''
+            Event::Resumed => {
+'''
+
+[[bug]]
+name = "a resume leaves the session paused"
+file = "crates/bach-model/src/model.rs"
+caught_by = "random"
+find = '''
+                self.paused = false;
+'''
+replace = ''
+
+[[bug]]
+name = "a wake-up resumes a paused session"
+file = "crates/bach-model/src/model.rs"
+caught_by = "random"
+find = '''
+                self.asleep = false;
+'''
+replace = '''
+                self.asleep = false;
+                self.paused = false;
+'''
+
+[[bug]]
+name = "commands while the gate is closed"
+file = "crates/bach-model/src/model.rs"
+caught_by = "random"
+find = '''
+        let mut commands = Vec::new();
+        if self.gated() {
+            return commands;
+        }
+'''
+replace = '''
+        let mut commands = Vec::new();
+'''
+
+[[bug]]
+name = "the command in flight survives the gate"
+file = "crates/bach-model/src/model.rs"
+caught_by = "random"
+find = '''
+        self.in_flight = None;
+        self.scan = None;
+        if let Some(reset) = &mut self.reset {
+'''
+replace = '''
+        self.scan = None;
+        if let Some(reset) = &mut self.reset {
+'''
+
+[[bug]]
+name = "screens stay published while the gate is closed"
+file = "crates/bach-model/src/model.rs"
+caught_by = "random"
+find = '''
+        for output in self.outputs.values_mut() {
+            if output.wanted() {
+                output.phase = Phase::Suspended;
+            }
+        }
+'''
+replace = ''
+
+[[bug]]
+name = "the gate opens without a reset"
+file = "crates/bach-model/src/model.rs"
+caught_by = "random"
+find = '''
+        self.observed = None;
+        self.reset = Some(DisplayReset {
+            in_flight: None,
+            failures: 0,
+            retry_at: now,
+        });
+    }
+'''
+replace = '''
+        self.observed = None;
+    }
+'''
+
+[[bug]]
+name = "a confirmed reset keeps what the outputs hold"
+file = "crates/bach-model/src/model.rs"
+caught_by = "random"
+find = '''
+            output.hold = Hold::Nothing;
+            output.phase = Phase::Discovered;
+'''
+replace = '''
+            output.phase = Phase::Discovered;
+'''
+
+[[bug]]
+name = "a confirmed reset keeps the failure counts"
+file = "crates/bach-model/src/model.rs"
+caught_by = "scenarios"
+find = '''
+            output.failures = 0;
+            output.retry_at = now;
+'''
+replace = '''
+            output.retry_at = now;
+'''
+
+[[bug]]
+name = "a text serial claimed by two monitors still carries one"
+file = "crates/bach-model/src/identity.rs"
+caught_by = "scenarios"
+find = 'if let (1, [only]) = (others, known.as_slice())'
+replace = 'if let (_, [only]) = (others, known.as_slice())'
+
+[[bug]]
+name = "placeholder numbers count as serials"
+file = "crates/bach-model/src/identity.rs"
+caught_by = "scenarios"
+find = '''
+            None if PLACEHOLDER_NUMBERS.contains(&number) => None,
+'''
+replace = '''
+            None if PLACEHOLDER_NUMBERS.is_empty() => None,
+'''
+
+[[bug]]
+name = "identical monitors are matched in the order they are listed"
+file = "crates/bach-model/src/identity.rs"
+caught_by = "scenarios"
+find = '''
+        waiting.sort_by_key(|&c| port_of(connected, c));
+'''
+replace = ''
+
+[[bug]]
+name = "a tab counts as a printable letter of a text serial"
+file = "crates/bach-model/src/identity.rs"
+caught_by = "scenarios"
+find = 'if !written.iter().all(|b| (0x20..0x7F).contains(b)) {'
+replace = 'if !written.iter().all(|b| (0x09..0x7F).contains(b)) {'
+
+[[bug]]
+name = "a place is still matched after its grace period ended"
+file = "crates/bach-model/src/places.rs"
+caught_by = "scenarios"
+find = '''
+        let mut changes = self.expire(now);
+        self.scans = self.scans.saturating_add(1);
+'''
+replace = '''
+        let mut changes = Vec::new();
+        self.scans = self.scans.saturating_add(1);
+'''
+
+[[bug]]
+name = "every scan makes a hold longer"
+file = "crates/bach-model/src/places.rs"
+caught_by = "scenarios"
+find = '''
+                Standing::Held { until: Some(_) } => {}
+'''
+replace = '''
+                Standing::Held { until: Some(_) } => place.standing = Standing::Held { until },
+'''
+
+[[bug]]
+name = "a freeze leaves the grace periods running"
+file = "crates/bach-model/src/places.rs"
+caught_by = "scenarios"
+find = '''
+            place.standing = Standing::Held { until: None };
+'''
+replace = '''
+            if place.standing == Standing::Attached {
+                place.standing = Standing::Held { until: None };
+            }
+'''
+
+[[bug]]
+name = "any number of places is held"
+file = "crates/bach-model/src/places.rs"
+caught_by = "scenarios"
+find = '''
+        let extra = held.len().saturating_sub(HELD);
+'''
+replace = '''
+        let extra = held.len().saturating_sub(usize::MAX);
+'''
+
+[[bug]]
+name = "a broken link is never relit"
+file = "crates/bach-model/src/model.rs"
+caught_by = "random"
+find = '} else if o.link == Link::Bad {'
+replace = '} else if o.link == Link::Bad && o.failures == u32::MAX {'
+
+[[bug]]
+name = "a healed link keeps its failures"
+file = "crates/bach-model/src/model.rs"
+caught_by = "scenarios"
+find = '''        if link == Link::Good {
+            self.link_failures = 0;
+        } else if'''
+replace = '''        if link == Link::Good {
+        } else if'''
+
+[[bug]]
+name = "a late name opens a new place"
+file = "crates/bach-model/src/places.rs"
+caught_by = "scenarios"
+find = 'if let (Some(index), Match::New) = (unnamed, &found)'
+replace = 'if let (Some(index), Match::New, true) = (unnamed, &found, false)'
+
+[[bug]]
+name = "a replaced card is not reset"
+file = "crates/bach-model/src/model.rs"
+caught_by = "scenarios"
+find = '''
+                self.outputs.clear();
+                self.start_over(now);
+            }'''
+replace = '''
+                self.outputs.clear();
+            }'''
+
+[[bug]]
+name = "screens that join are lined up by their places and not by their sockets"
+file = "crates/bach-model/src/layout.rs"
+caught_by = "scenarios"
+find = '(!first, &screen.monitor.port, screen.place)'
+replace = '(!first, screen.place)'
+
+[[bug]]
+name = "a screen that joins makes the others stand in a row"
+file = "crates/bach-model/src/layout.rs"
+caught_by = "scenarios"
+find = 'as_they_stood(&staying, staying.len() == stood),'
+replace = 'as_they_stood(&staying, staying.len() > stood),'
+
+[[bug]]
+name = "a set seen before is arranged afresh"
+file = "crates/bach-model/src/layout.rs"
+caught_by = "scenarios"
+find = '''
+            && let Some((index, found)) = self.recalled(screens)
+'''
+replace = '''
+            && let Some((index, found)) = self.recalled(screens).filter(|_| false)
+'''
+
+[[bug]]
+name = "arranging a set remembers it at once"
+file = "crates/bach-model/src/layout.rs"
+caught_by = "scenarios"
+find = '''
+        self.added = added;
+        Arranged { basis, moved }
+'''
+replace = '''
+        self.added = added;
+        self.remember();
+        Arranged { basis, moved }
+'''
+
+[[bug]]
+name = "more screens than a set may hold are remembered"
+file = "crates/bach-model/src/layout.rs"
+caught_by = "scenarios"
+find = '''
+    if arrangement.members.len() > SCREENS {
+        return false;
+    }
+    let spots: Vec<(Point, Size)> = arrangement
+'''
+replace = '''
+    let spots: Vec<(Point, Size)> = arrangement
+'''
+
+[[bug]]
+name = "no remembered set is ever forgotten"
+file = "crates/bach-model/src/layout.rs"
+caught_by = "scenarios"
+find = '''
+        self.known.push(arrangement);
+        let extra = self.known.len().saturating_sub(SETS);
+        self.known.drain(..extra);
+'''
+replace = '''
+        self.known.push(arrangement);
+'''
+
+[[bug]]
+name = "screens that meet at a corner count as side by side"
+file = "crates/bach-model/src/layout.rs"
+caught_by = "scenarios"
+find = '(across == 0 && down > 0) || (down == 0 && across > 0)'
+replace = '(across == 0 && down >= 0) || (down == 0 && across >= 0)'
+
+[[bug]]
+name = "a place given twice is arranged twice"
+file = "crates/bach-model/src/layout.rs"
+caught_by = "scenarios"
+find = '.filter(|screen| fits(screen.size) && places.insert(screen.place))'
+replace = '.filter(|screen| fits(screen.size) && (places.insert(screen.place) || true))'
+
+[[bug]]
+name = "places that stay are matched against their old sockets again"
+file = "crates/bach-model/src/layout.rs"
+caught_by = "scenarios"
+find = 'if !later && self.said_of(screens) {'
+replace = 'if !later && self.said.is_empty() && self.said_of(screens) {'
+
+[[bug]]
+name = "the memory moves what stands while a monitor is held"
+file = "crates/bach-model/src/layout.rs"
+caught_by = "scenarios"
+find = '''
+        let later = recall == Recall::Later;
+        if !later && self.said_of'''
+replace = '''
+        let later = recall == Recall::Later && self.shown.is_empty();
+        if !later && self.said_of'''
+
+[[bug]]
+name = "a monitor without a name counts as settled at once"
+file = "crates/bach-model/src/places.rs"
+caught_by = "scenarios"
+find = 'self.frozen_here || (self.standing == Standing::Attached && now < until)'
+replace = 'self.frozen_here && (self.standing == Standing::Attached && now < until)'
+
+[[bug]]
+name = "a refused mode is asked for again and again"
+file = "crates/bach-model/src/model.rs"
+caught_by = "scenarios"
+find = '        self.down = self.down.saturating_add(1);'
+replace = ''
+
+[[bug]]
+name = "a refusal that a look with something new overtook still moves the screen down"
+file = "crates/bach-model/src/model.rs"
+caught_by = "scenarios"
+find = '                    if !overtaken {'
+replace = '                    if true {'
+
+[[bug]]
+name = "a long ladder keeps only its first rungs and the lowest"
+file = "crates/bach-model/src/model.rs"
+caught_by = "scenarios"
+find = '''
+        Reverse((pixels, mode.width, mode.refresh_mhz))
+    });
+    rungs
+'''
+replace = '''
+        Reverse((pixels, mode.width, mode.refresh_mhz))
+    });
+    if rungs.len() > 16
+        && let Some(lowest) = rungs.pop()
+    {
+        rungs.truncate(15);
+        rungs.push(lowest);
+    }
+    rungs
+'''
+
+[[bug]]
+name = "a screen with no rung left is tried again at once"
+file = "crates/bach-model/src/model.rs"
+caught_by = "scenarios"
+find = '''            self.down = 0;
+            self.retry_at = now.after(config.rescan_every);'''
+replace = '''            self.down = 0;
+            self.retry_at = now;'''
+
+[[bug]]
+name = "a screen that stepped down stays down when another goes dark"
+file = "crates/bach-model/src/model.rs"
+caught_by = "scenarios"
+find = '''                    freed = true;
+                    output.hold = Hold::Nothing;'''
+replace = '''                    output.hold = Hold::Nothing;'''
+
+[[bug]]
+name = "a monitor's name keeps a first word that only repeats its maker"
+file = "crates/bach-model/src/identity.rs"
+caught_by = "scenarios"
+find = 'Some((first, rest)) if repeats(first, maker) => rest,'
+replace = 'Some((first, rest)) if first.is_empty() => rest,'
+
+[[bug]]
+name = "the name of a port leaves out the hubs on the way"
+file = "crates/bach-model/src/identity.rs"
+caught_by = "scenarios"
+find = 'let _ = write!(name, "/{link}");'
+replace = 'let _ = link;'
+
+[[bug]]
+name = "a frame that never completes is ignored"
+file = "crates/bach-model/src/model.rs"
+caught_by = "scenarios"
+find = 'Event::Stalled { crtc } => self.stalled(crtc, now),'
+replace = 'Event::Stalled { .. } => {}'
+
+[[bug]]
+name = "a mirror copies the highest place that carries the name"
+file = "crates/bach-model/src/mirror.rs"
+caught_by = "scenarios"
+find = '''
+                    .map(|other| other.place)
+                    .min()
+'''
+replace = '''
+                    .map(|other| other.place)
+                    .max()
+'''
+
+[[bug]]
+name = "a monitor that asks to mirror can itself be copied"
+file = "crates/bach-model/src/mirror.rs"
+caught_by = "scenarios"
+find = '.filter(|other| other.mirror.is_none() && other.name == wanted)'
+replace = '.filter(|other| other.name == wanted)'
+
+[[bug]]
+name = "the copied picture is stretched over the whole screen"
+file = "crates/bach-model/src/mirror.rs"
+caught_by = "scenarios"
+find = 'height: nearest(high * across, wide, screen.height),'
+replace = 'height: screen.height,'
+
+[[bug]]
+name = "the bars of a fitted picture are both on one side"
+file = "crates/bach-model/src/mirror.rs"
+caught_by = "scenarios"
+find = 'left: (screen.width - size.width) / 2,'
+replace = 'left: 0,'
+
+[[bug]]
+name = "a screen is put aside while it still has a quick retry"
+file = "crates/bach-model/src/model.rs"
+caught_by = "scenarios"
+find = "&& self.tries() > quick_retries"
+replace = "&& self.tries() >= quick_retries"
+
+[[bug]]
+name = "a wanted rate takes the first mode of the size, not the nearest"
+file = "crates/bach-model/src/wanted.rs"
+caught_by = "scenarios"
+find = 'match of_size().min_by_key(|mode| (away(mode), Reverse(mode.refresh_mhz))) {'
+replace = 'match of_size().next() {'
+
+[[bug]]
+name = "a size alone takes the fastest mode although the monitor's best has the size"
+file = "crates/bach-model/src/wanted.rs"
+caught_by = "scenarios"
+find = '''
+        if sized(&best) {
+            return chosen(best, Fit::AsWanted);
+        }
+'''
+replace = ''
+
+[[bug]]
+name = "the file can switch off every screen"
+file = "crates/bach-model/src/wanted.rs"
+caught_by = "scenarios"
+find = 'asked.iter().map(|(place, _)| *place).min()'
+replace = 'asked.iter().map(|(place, _)| *place).min().filter(|_| false)'
+
+[[bug]]
+name = "positions from the file that overlap are obeyed"
+file = "crates/bach-model/src/layout.rs"
+caught_by = "scenarios"
+find = '''
+    if let Some(clash) = clash {
+        return Some(Err(clash));
+    }
+'''
+replace = '''
+    let _ = clash;
+'''
+
+[[bug]]
+name = "the memory wins over the positions in the file"
+file = "crates/bach-model/src/layout.rs"
+caught_by = "scenarios"
+find = '        let given_back = match (&asked, recall) {'
+replace = '''        let asked = asked.filter(|_| self.recalled(&screens).is_none());
+        let given_back = match (&asked, recall) {'''
+
+[[bug]]
+name = "a retry asked for keeps the old count of failures"
+file = "crates/bach-model/src/model.rs"
+caught_by = "scenarios"
+find = """
+            if output.aside(quick) {
+                output.failures = 0;"""
+replace = """
+            if output.aside(quick) {"""
+
+[[bug]]
+name = "a model told it is broken keeps its outputs"
+file = "crates/bach-model/src/model.rs"
+caught_by = "scenarios"
+find = """
+        self.suspend();
+        self.outputs.clear();
+        self.start_over(now);
+        let reset = waiting"""
+replace = """
+        self.suspend();
+        self.start_over(now);
+        let reset = waiting"""
+
+[[bug]]
+name = "a model that breaks again at once is reset without a wait"
+file = "crates/bach-model/src/model.rs"
+caught_by = "scenarios"
+find = "more => backoff(config, more - 1),"
+replace = "_ => 0,"
+
+[[bug]]
+name = "the model's check overlooks a CRTC that an output on its way out holds too"
+file = "crates/bach-model/src/model.rs"
+caught_by = "scenarios"
+find = "&& later.hold.crtc() == Some(crtc)"
+replace = "&& later.hold.crtc() == Some(crtc) && output.wanted() && later.wanted()"
+
+[[bug]]
+name = "the model's check overlooks two live outputs on one connector"
+file = "crates/bach-model/src/model.rs"
+caught_by = "scenarios"
+find = "if output.wanted() && later.wanted() && output.connector == later.connector {"
+replace = "if output.wanted() && later.wanted() && output.connector == later.connector && output.monitor == later.monitor {"
+
+[[bug]]
+name = "the model's check takes a screen that counts as lit behind the gate for healthy"
+file = "crates/bach-model/src/model.rs"
+caught_by = "scenarios"
+find = "Phase::Active => !closed && matches!(output.hold, Hold::Lit { .. }),"
+replace = "Phase::Active => matches!(output.hold, Hold::Lit { .. }),"
+
+[[bug]]
+name = "the model's check takes a monitor that is being switched off for a fault"
+file = "crates/bach-model/src/model.rs"
+caught_by = "random"
+find = "Phase::Retiring => output.hold != Hold::Nothing || busy == Some(*id),"
+replace = "Phase::Retiring => busy == Some(*id),"
+
+[[bug]]
+name = "a screen that goes dark leaves the search open"
+file = "crates/bach-model/src/model.rs"
+caught_by = "scenarios"
+find = '        } else if freed || lit_anew {'
+replace = '        } else if lit_anew {'
+
+[[bug]]
+name = "the screen that was connected first gives way first"
+file = "crates/bach-model/src/model.rs"
+caught_by = "scenarios"
+find = '''
+            .range((Bound::Unbounded, upto))
+            .rev()
+            .filter(|(id, other)| **id != instance && other.calm())'''
+replace = '''
+            .range((Bound::Unbounded, upto))
+            .filter(|(id, other)| **id != instance && other.calm())'''
+
+[[bug]]
+name = "the question is about the new monitor at its best mode"
+file = "crates/bach-model/src/model.rs"
+caught_by = "random"
+find = 'mode: wanting.rungs.last().copied()?,'
+replace = 'mode: wanting.rungs.first().copied()?,'
+
+[[bug]]
+name = "a screen that gave way goes straight back up"
+file = "crates/bach-model/src/model.rs"
+caught_by = "scenarios"
+find = '''
+                    if let Some(room) = giving {
+                        output.down = room.rung;
+                    }
+'''
+replace = ''
+
+[[bug]]
+name = "a monitor that fits nowhere after room was made gets another search"
+file = "crates/bach-model/src/model.rs"
+caught_by = "scenarios"
+find = '''
+                self.end_room();
+                if let Some(output) = self.outputs.get_mut(&instance) {
+                    output.sought = true;
+                }
+'''
+replace = '''
+                self.end_room();
+'''
+
+[[bug]]
+name = "a change the display refuses after its yes makes the lit screen step down"
+file = "crates/bach-model/src/model.rs"
+caught_by = "scenarios"
+find = '''
+                (Action::Enable { .. }, Outcome::Refused) if giving.is_some() => {}
+'''
+replace = ''
+
+[[bug]]
+name = "a question the display cannot answer counts as a no"
+file = "crates/bach-model/src/model.rs"
+caught_by = "scenarios"
+find = '            Outcome::Failed => self.no_room(instance, false, now),'
+replace = '            Outcome::Failed => self.no_room(instance, true, now),'
+
+[[bug]]
+name = "only the first question of a search is asked"
+file = "crates/bach-model/src/model.rs"
+caught_by = "scenarios"
+find = '''
+                match next {
+                    Some((giver, rung)) => {'''
+replace = '''
+                match next.filter(|_| false) {
+                    Some((giver, rung)) => {'''
+
+[[bug]]
+name = "a question that is never answered counts as a change that is under way"
+file = "crates/bach-model/src/model.rs"
+caught_by = "scenarios"
+find = '''
+            && matches!(flight.action, Action::Test { .. })
+        {'''
+replace = '''
+            && matches!(flight.action, Action::Test { .. })
+            && self.room.is_none()
+        {'''
+
+[[bug]]
+name = "no room is ever looked for"
+file = "crates/bach-model/src/model.rs"
+caught_by = "random"
+find = '''
+            self.room = Some(Room {
+                wanted_by: instance,
+                giver: instance,
+                rung: 0,
+                stage: Stage::Waiting,
+            });
+            self.start_asking();'''
+replace = '            let _ = Stage::Waiting;'
+
+[[bug]]
+name = "a monitor is lit although the screens are asked off"
+file = "crates/bach-model/src/model.rs"
+caught_by = "random"
+find = "(Phase::Discovered, Hold::Nothing) if !self.standby => Action::Enable {"
+replace = "(Phase::Discovered, Hold::Nothing) => Action::Enable {"
+
+[[bug]]
+name = "a wake-up lights the screens that were asked off"
+file = "crates/bach-model/src/model.rs"
+caught_by = "random"
+find = """
+                self.asleep = false;
+                self.start_over(now);
+"""
+replace = """
+                self.asleep = false;
+                self.standby = false;
+                self.start_over(now);
+"""
+
+[[bug]]
+name = "screens asked on stay dark"
+file = "crates/bach-model/src/model.rs"
+caught_by = "scenarios"
+find = "Event::Roused => self.standby = false,"
+replace = "Event::Roused => {}"
+
+[[bug]]
+name = "a window is asked to fit the screen and its own largest size is forgotten"
+file = "crates/bach-model/src/windows.rs"
+caught_by = "scenarios"
+find = 'let within = if most == 0 { wanted } else { wanted.min(most) };'
+replace = 'let within = if most == u32::MAX { wanted } else { wanted };'
+
+[[bug]]
+name = "a window bigger than its screen is put in the middle and not at the corner"
+file = "crates/bach-model/src/windows.rs"
+caught_by = "scenarios"
+find = '''
+    let rests = if size > room {
+        start
+    } else if at < start || at + size > start + room {
+'''
+replace = '''
+    let rests = if at < start || at + size > start + room {
+'''
+
+[[bug]]
+name = "a drawn window is told where it is on its screen and not on the desktop"
+file = "crates/bach-model/src/windows.rs"
+caught_by = "scenarios"
+find = 'Some(laid.map_or(plus(far(screen.at), far(at)), |laid| far(*laid)))'
+replace = 'Some(laid.map_or(far(at), |laid| far(*laid)))'
+
+[[bug]]
+name = "a new window is told the room of the first screen and not of the one it opens on"
+file = "crates/bach-model/src/windows.rs"
+caught_by = "scenarios"
+find = 'let on = window.place.map(|(on, _)| on).or(self.home());'
+replace = 'let on = window.place.map(|(on, _)| on).or(self.lit.first().map(|spot| spot.place));'
+
+[[bug]]
+name = "a window can be opened twice"
+file = "crates/bach-model/src/windows.rs"
+caught_by = "scenarios"
+find = '''
+        if self.get(id).is_some() {
+            return Err(Refused::Known);
+        }
+'''
+replace = ''
+
+[[bug]]
+name = "there is no end to the windows"
+file = "crates/bach-model/src/windows.rs"
+caught_by = "scenarios"
+find = 'if self.stack.len() >= WINDOWS {'
+replace = 'if self.stack.len() > WINDOWS * 2 {'
+
+[[bug]]
+name = "a window that closes leaves its children without a parent that is there"
+file = "crates/bach-model/src/windows.rs"
+caught_by = "scenarios"
+find = '''
+            if window.parent == Some(id) {
+                window.parent = gone.parent;
+            }
+'''
+replace = ''
+
+[[bug]]
+name = "a picture with no width is taken"
+file = "crates/bach-model/src/windows.rs"
+caught_by = "scenarios"
+find = 'if size.is_some_and(|size| size.width == 0 || size.height == 0) {'
+replace = 'if size.is_some_and(|size| size.height == 0) {'
+
+[[bug]]
+name = "a window whose picture is taken away keeps its place"
+file = "crates/bach-model/src/windows.rs"
+caught_by = "scenarios"
+find = '''
+                        window.asked = None;
+                        window.place = None;
+'''
+replace = '''
+                        window.asked = None;
+'''
+
+[[bug]]
+name = "a window that shows its first picture stays where it was in the stack"
+file = "crates/bach-model/src/windows.rs"
+caught_by = "scenarios"
+find = '''
+                self.lift(id, None);
+                self.typing_moves(typing);
+                self.settle(&[id])
+'''
+replace = '''
+                self.typing_moves(typing);
+                self.settle(&[id])
+'''
+
+[[bug]]
+name = "a window may be its own grandparent"
+file = "crates/bach-model/src/windows.rs"
+caught_by = "scenarios"
+find = 'if parent.is_some_and(|parent| self.line(parent).contains(&id)) {'
+replace = 'if parent.is_some_and(|_| false) {'
+
+[[bug]]
+name = "a window that gets a parent above it stays below"
+file = "crates/bach-model/src/windows.rs"
+caught_by = "scenarios"
+find = '''
+            if index(id) < index(parent) {
+                self.lift(id, Some(parent));
+            }
+'''
+replace = ''
+
+[[bug]]
+name = "a screen with no width counts as lit"
+file = "crates/bach-model/src/windows.rs"
+caught_by = "scenarios"
+find = '.filter(|spot| spot.size.width > 0 && spot.size.height > 0)'
+replace = '.filter(|spot| spot.size.height > 0)'
+
+[[bug]]
+name = "the first screen is the first told and not the one with the lowest place"
+file = "crates/bach-model/src/windows.rs"
+caught_by = "scenarios"
+find = '''
+        lit.sort_by_key(|spot| spot.place);
+'''
+replace = ''
+
+[[bug]]
+name = "there is no end to the screens"
+file = "crates/bach-model/src/windows.rs"
+caught_by = "scenarios"
+find = '''
+        lit.truncate(SCREENS);
+'''
+replace = ''
+
+[[bug]]
+name = "a window whose screen went stays on it"
+file = "crates/bach-model/src/windows.rs"
+caught_by = "scenarios"
+find = 'let stays = window.place.filter(|(on, _)| self.screen(*on).is_some());'
+replace = 'let stays = window.place;'
+
+[[bug]]
+name = "a window that waits is not placed when a screen lights"
+file = "crates/bach-model/src/windows.rs"
+caught_by = "scenarios"
+find = '.or(home.map(|home| (home, OUTSIDE)))'
+replace = '.or(window.place.and(home).map(|home| (home, OUTSIDE)))'
+
+[[bug]]
+name = "an ask that did not change is sent again"
+file = "crates/bach-model/src/windows.rs"
+caught_by = "scenarios"
+find = '''
+            if asked != window.asked {
+                window.asked = asked;
+'''
+replace = '''
+            {
+                window.asked = asked;
+'''
+
+[[bug]]
+name = "with no screen new windows are fitted to the first screen and not to the one the windows stood on"
+file = "crates/bach-model/src/windows.rs"
+caught_by = "scenarios"
+find = 'let home = self.home().and_then(|home| self.screen(home));'
+replace = 'let home = self.lit.first();'
+
+[[bug]]
+name = "a window with no picture can be a parent"
+file = "crates/bach-model/src/windows.rs"
+caught_by = "scenarios"
+find = 'let parent = parent.filter(|_| shown);'
+replace = 'let parent = parent.filter(|_| true);'
+
+[[bug]]
+name = "a popup is drawn where it is on its window and not on the desktop"
+file = "crates/bach-model/src/windows.rs"
+caught_by = "scenarios"
+find = 'at: near(plus(corner, popup.exact)),'
+replace = 'at: popup.at,'
+
+[[bug]]
+name = "the popups are drawn above all the windows"
+file = "crates/bach-model/src/windows.rs"
+caught_by = "scenarios"
+find = '''
+            for popup in above.get(&window.id).into_iter().flatten() {
+'''
+replace = '''
+        }
+        for window in &self.stack {
+            let (Some((on, _)), Some(_)) = (window.place, window.size) else {
+                continue;
+            };
+            let Some(corner) = self.desk(window) else {
+                continue;
+            };
+            let laid = self.laid.as_ref();
+            let confined = laid.is_some_and(|laid| laid.only_on.contains_key(&window.id));
+            for popup in above.get(&window.id).into_iter().flatten() {
+'''
+
+[[bug]]
+name = "a popup with no width is taken"
+file = "crates/bach-model/src/windows.rs"
+caught_by = "scenarios"
+find = '''
+    pub fn pop(&mut self, id: PopupId, above: Part, rect: Rect) -> Result<(), Refused> {
+        if rect.size.width == 0 || rect.size.height == 0 {
+'''
+replace = '''
+    pub fn pop(&mut self, id: PopupId, above: Part, rect: Rect) -> Result<(), Refused> {
+        if rect.size.height == 0 {
+'''
+
+[[bug]]
+name = "a popup opens on a window that is not drawn"
+file = "crates/bach-model/src/windows.rs"
+caught_by = "scenarios"
+find = 'if self.stands(owner).is_none() {'
+replace = 'if owner == Owner::Window(WindowId(u64::MAX)) {'
+
+[[bug]]
+name = "there is no end to the popups"
+file = "crates/bach-model/src/windows.rs"
+caught_by = "scenarios"
+find = 'if self.popups.len() >= POPUPS {'
+replace = 'if self.popups.len() > POPUPS * 2 {'
+
+[[bug]]
+name = "a popup that is put elsewhere leaves the popups on it behind"
+file = "crates/bach-model/src/windows.rs"
+caught_by = "scenarios"
+find = '''
+                family.insert(popup.id);
+                popup.exact = plus(popup.exact, by);
+'''
+replace = '''
+                family.insert(popup.id);
+'''
+
+[[bug]]
+name = "a popup that closes leaves the popups on it"
+file = "crates/bach-model/src/windows.rs"
+caught_by = "scenarios"
+find = 'gone(popup) || matches!(popup.above, Part::Popup(above) if family.contains(&above));'
+replace = 'gone(popup);'
+
+[[bug]]
+name = "a window that moves keeps its popups"
+file = "crates/bach-model/src/windows.rs"
+caught_by = "scenarios"
+find = 'dismissed: self.dismiss(|popup| left.contains(&popup.owner)),'
+replace = 'dismissed: Vec::new(),'
+
+[[bug]]
+name = "where a popup stands is cut to what a small number holds when it opens"
+file = "crates/bach-model/src/windows.rs"
+caught_by = "scenarios"
+find = '''
+        let exact = plus(corner, far(rect.at));
+        self.popups.push(Popup {
+'''
+replace = '''
+        let exact = far(near(plus(corner, far(rect.at))));
+        self.popups.push(Popup {
+'''
+
+[[bug]]
+name = "the keyboard stays with a window that is no longer shown"
+file = "crates/bach-model/src/input.rs"
+caught_by = "scenarios"
+find = 'let before = std::mem::replace(&mut self.focus, windows.typed_in());'
+replace = '''
+let before = self.focus;
+        self.focus = before.or(windows.typed_in());'''
+
+[[bug]]
+name = "a pressed part that is no longer shown keeps the pointer"
+file = "crates/bach-model/src/input.rs"
+caught_by = "scenarios"
+find = '&& !drawn.iter().any(|drawn| drawn.part == grab)'
+replace = '&& drawn.is_empty()'
+
+[[bug]]
+name = "the pointer may stand one step past the edge of a screen"
+file = "crates/bach-model/src/input.rs"
+caught_by = "scenarios"
+find = '''
+        .saturating_mul(UNIT)
+        .saturating_sub(1)
+'''
+replace = '''
+        .saturating_mul(UNIT)
+        .saturating_sub(0)
+'''
+
+[[bug]]
+name = "a screen that is scaled or turned keeps the pointer where it was on the desktop"
+file = "crates/bach-model/src/input.rs"
+caught_by = "scenarios"
+find = 'self.pointer = rescaled(&was, &now, self.pointer);'
+replace = 'self.pointer = clamped(&now, self.pointer);'
+
+[[bug]]
+name = "the bottom part under the pointer hears it, not the top"
+file = "crates/bach-model/src/input.rs"
+caught_by = "scenarios"
+find = '''
+            .rev()
+            .find_map(|drawn| heard(drawn, on, point, windows))
+    }
+'''
+replace = '''
+            .find_map(|drawn| heard(drawn, on, point, windows))
+    }
+'''
+
+[[bug]]
+name = "a second button pressed moves the pointer to another part and raises it"
+file = "crates/bach-model/src/input.rs"
+caught_by = "scenarios"
+find = '''
+        if self.grab.is_some() {
+            return Some(Press {
+'''
+replace = '''
+        if self.grab.is_some() && self.grab.is_none() {
+            return Some(Press {
+'''
+
+[[bug]]
+name = "a mouse that is unplugged keeps its buttons down"
+file = "crates/bach-model/src/input.rs"
+caught_by = "scenarios"
+find = 'let buttons = self.held.remove(&device).unwrap_or_default();'
+replace = 'let buttons = self.held.get(&device).cloned().unwrap_or_default();'
+
+[[bug]]
+name = "one input device more than the bound is heard"
+file = "crates/bach-model/src/input.rs"
+caught_by = "scenarios"
+find = 'if known.is_none() && self.held.len() >= DEVICES {'
+replace = 'if known.is_none() && self.held.len() > DEVICES {'
+
+[[bug]]
+name = "a part hears the release of a button it never heard pressed"
+file = "crates/bach-model/src/input.rs"
+caught_by = "scenarios"
+find = 'if still || !self.sent.remove(&button) {'
+replace = 'if still || !self.sent.remove(&button) && self.under.is_none() {'
+
+[[bug]]
+name = "a menu of a window without the keyboard is held"
+file = "crates/bach-model/src/input.rs"
+caught_by = "scenarios"
+find = '|| !self.lets(found.owner)'
+replace = '|| (matches!(found.owner, Owner::Panel(_)) && !self.lets(found.owner))'
+
+[[bug]]
+name = "one menu more than the bound is held"
+file = "crates/bach-model/src/input.rs"
+caught_by = "scenarios"
+find = '|| self.menus.len() >= MENUS'
+replace = '|| self.menus.len() > MENUS'
+
+[[bug]]
+name = "a click away from the menus leaves them open"
+file = "crates/bach-model/src/input.rs"
+caught_by = "scenarios"
+find = '''
+        let Some(under) = self.under else {
+            self.dismiss(windows);
+'''
+replace = '''
+        let Some(under) = self.under else {
+'''
+
+[[bug]]
+name = "the keys go to the window while its menu is held"
+file = "crates/bach-model/src/input.rs"
+caught_by = "scenarios"
+find = 'Some(menu) => Some(Part::Popup(*menu)),'
+replace = 'Some(_) => self.focus.map(Part::Window),'
+
+[[bug]]
+name = "another window hears the pointer while a menu is held"
+file = "crates/bach-model/src/input.rs"
+caught_by = "scenarios"
+find = '''
+        if let Some(menu) = self.menus.first()
+            && !self.is_carrying()'''
+replace = '''
+        if let Some(menu) = self.menus.first()
+            && self.away'''
+
+[[bug]]
+name = "menus stay held when another window takes the keyboard"
+file = "crates/bach-model/src/input.rs"
+caught_by = "scenarios"
+find = 'if left || !self.lets(owned) {'
+replace = 'if left || (self.focus.is_none() && !self.lets(owned)) {'
+
+[[bug]]
+name = "the next window is the topmost one, not the lowest"
+file = "crates/bach-model/src/windows.rs"
+caught_by = "scenarios"
+find = '''
+            .iter()
+            .find(|window| {
+                window.size.is_some()
+'''
+replace = '''
+            .iter()
+            .rfind(|window| {
+                window.size.is_some()
+'''
+
+[[bug]]
+name = "a window manager's round outlives its second"
+file = "crates/bach-model/src/rounds.rs"
+caught_by = "random"
+find = 'Stage::Open(_) if waited >= self.round_ms()'
+replace = 'Stage::Open(_) if waited >= self.round_ms() * 2'
+
+[[bug]]
+name = "a window that closes during a round keeps its part of the round"
+file = "crates/bach-model/src/rounds.rs"
+caught_by = "random"
+find = '            round.wishes.forget(id);'
+replace = ''
+
+[[bug]]
+name = "the keyboard stays with a window the window manager gave it after the window closes"
+file = "crates/bach-model/src/rounds.rs"
+caught_by = "random"
+find = '''
+        if self.keyboard == Some(id) {
+            self.keyboard = None;
+        }
+        self.opened.remove(&id);'''
+replace = '''
+        self.opened.remove(&id);'''
+
+[[bug]]
+name = "a window manager's finish of the other kind ends the round it is in"
+file = "crates/bach-model/src/rounds.rs"
+caught_by = "random"
+find = 'Some(open) if open == kind => self.done(now),'
+replace = 'Some(_open) if true => self.done(now),'
+
+[[bug]]
+name = "a window manager that asked for a round once gets rounds for ever"
+file = "crates/bach-model/src/rounds.rs"
+caught_by = "scenarios"
+find = '''
+        self.dirty = false;
+        self.told_main = main;'''
+replace = '''
+        self.told_main = main;'''
+
+[[bug]]
+name = "a window the window manager was not told yet drops below the windows of its stacking order"
+file = "crates/bach-model/src/rounds.rs"
+caught_by = "scenarios"
+find = '.partition(|id| self.opened.contains(id));'
+replace = '.partition(|_| false);'
+
+[[bug]]
+name = "a window manager that takes over and asks the size its predecessor gave does not wait for the app to redraw"
+file = "crates/bach-model/src/rounds.rs"
+caught_by = "scenarios"
+find = 'if placed.size != Some(size) || !self.sized.contains(id) =>'
+replace = 'if placed.size != Some(size) || !self.sized.contains(id) && false =>'
+
+[[bug]]
+name = "a window the window manager hides is drawn all the same"
+file = "crates/bach-model/src/windows.rs"
+caught_by = "scenarios"
+find = '''            if window.hidden {
+                continue;
+            }
+            let (Some((on, _))'''
+replace = '''            if false && window.hidden {
+                continue;
+            }
+            let (Some((on, _))'''
+
+[[bug]]
+name = "safe mode rescues windows from a screen change while a window manager is in control"
+file = "crates/bach-model/src/windows.rs"
+caught_by = "scenarios"
+find = '''
+        if self.laid.is_some() {
+            self.follow();
+            return self.told(Vec::new(), &stood);
+        }
+        let home = self.home();'''
+replace = '''
+        let home = self.home();'''
+
+[[bug]]
+name = "safe mode shows every window the window manager had hidden when it goes"
+file = "crates/bach-model/src/windows.rs"
+caught_by = "scenarios"
+find = '            window.asked = laid.size.get(&window.id).copied();'
+replace = '''            window.asked = laid.size.get(&window.id).copied();
+            window.hidden = false;'''
+
+[[bug]]
+name = "the window manager gives the keyboard to a window that is not drawn"
+file = "crates/bach-model/src/windows.rs"
+caught_by = "scenarios"
+find = 'Some(laid) => laid.keyboard.filter(shown),'
+replace = 'Some(laid) => laid.keyboard,'
+
+[[bug]]
+name = "the window with the keyboard loses it when the window manager goes"
+file = "crates/bach-model/src/windows.rs"
+caught_by = "scenarios"
+find = '''
+        if let Some(focused) = focused.filter(|focused| self.keyboard() != Some(*focused)) {
+            self.lift(focused, None);
+            if self.keyboard() != Some(focused) {
+                self.kept = Some(focused);
+            }
+        }'''
+replace = '''
+        let _ = focused;'''
+
+[[bug]]
+name = "a click raises a window while the window manager decides the stacking"
+file = "crates/bach-model/src/windows.rs"
+caught_by = "scenarios"
+find = '''
+        if self.get(id).is_none() || self.laid.is_some() {
+            return false;
+        }
+        let typing = self.keyboard();
+        self.kept = None;'''
+replace = '''
+        if self.get(id).is_none() {
+            return false;
+        }
+        let typing = self.keyboard();
+        self.kept = None;'''
+
+[[bug]]
+name = "a window manager that takes over starts with no window placed"
+file = "crates/bach-model/src/rounds.rs"
+caught_by = "scenarios"
+find = '                at: standing.at.get(id).copied(),'
+replace = '                at: None,'
+
+[[bug]]
+name = "a hidden child stays hidden when the switcher brings up its parent"
+file = "crates/bach-model/src/windows.rs"
+caught_by = "scenarios"
+find = 'for id in self.line_down(id) {'
+replace = 'for id in [id] {'
+
+[[bug]]
+name = "the tiled edges a window manager gives are lost when its manage round ends"
+file = "crates/bach-model/src/rounds.rs"
+caught_by = "scenarios"
+find = 'Wish::Tiled(_, edges) => placed.tiled = edges,'
+replace = 'Wish::Tiled(_, edges) => placed.tiled = Edges { left: false, ..edges },'
+
+[[bug]]
+name = "a bound key's release goes to the app"
+file = "crates/bach-model/src/bindings.rs"
+caught_by = "random"
+find = 'Some(Hold::Binding(id)) => Heard::Released(id),'
+replace = 'Some(Hold::Binding(_)) => Heard::App,'
+
+[[bug]]
+name = "a destroyed binding keeps the keys held for it"
+file = "crates/bach-model/src/bindings.rs"
+caught_by = "random"
+find = '''
+        self.staged.retain(|(binding, _), _| *binding != id);
+        for hold in self.held.values_mut() {
+            if *hold == Hold::Binding(id) {
+                *hold = Hold::Swallowed;
+            }
+        }'''
+replace = '''
+        self.staged.retain(|(binding, _), _| *binding != id);'''
+
+[[bug]]
+name = "a disabled binding fires"
+file = "crates/bach-model/src/bindings.rs"
+caught_by = "random"
+find = 'binding.enabled && binding.mods == mods && fits(binding)'
+replace = 'binding.mods == mods && fits(binding)'
+
+[[bug]]
+name = "a released key goes on repeating"
+file = "crates/bach-model/src/bindings.rs"
+caught_by = "random"
+find = '''
+        if self
+            .repeat
+            .is_some_and(|repeat| repeat.key == (device, code))
+        {
+            self.repeat = None;
+        }
+        match self.held.remove(&(device, code)) {'''
+replace = '''
+        match self.held.remove(&(device, code)) {'''
+
+[[bug]]
+name = "watched modifiers are told as let go while one of them is still held"
+file = "crates/bach-model/src/bindings.rs"
+caught_by = "scenarios"
+find = '''self.0 & other.0 != 0'''
+replace = '''self.0 == other.0'''
+
+[[bug]]
+name = "the Latin fallback beats a Latin key of the active layout"
+file = "crates/bach-model/src/bindings.rs"
+caught_by = "scenarios"
+find = 'if found.is_some() || active.is_some_and(latin) {'
+replace = 'if found.is_some() {'
+
+[[bug]]
+name = "bindings fire while the session is locked"
+file = "crates/bach-model/src/bindings.rs"
+caught_by = "scenarios"
+find = '.filter(|(_, binding)| binding.while_locked || !self.locked)'
+replace = ''
+
+[[bug]]
+name = "input waits for a manage round that began before the binding was told"
+file = "crates/bach-model/src/waiting.rs"
+caught_by = "scenarios"
+find = '''
+        if self.wait == Wait::ForRound {
+            self.wait = Wait::OnRound(number);'''
+replace = '''
+        if self.wait != Wait::Free || self.wait == Wait::Free {
+            self.wait = Wait::OnRound(number);'''
+
+[[bug]]
+name = "new input jumps the waiting queue once it is free"
+file = "crates/bach-model/src/waiting.rs"
+caught_by = "scenarios"
+find = 'if self.wait == Wait::Free && self.queue.is_empty() {'
+replace = 'if self.wait == Wait::Free {'
+
+[[bug]]
+name = "the waiting queue has no end"
+file = "crates/bach-model/src/waiting.rs"
+caught_by = "scenarios"
+find = '''
+        if self.queue.len() >= QUEUED {
+            return Entry::Over(event);
+        }'''
+replace = ''
+
+[[bug]]
+name = "a finished manage round never says so"
+file = "crates/bach-model/src/rounds.rs"
+caught_by = "scenarios"
+find = 'let mut said = vec![Said::Managed(round.number)];'
+replace = 'let mut said = Vec::new();'
+
+[[bug]]
+name = "binding changes are taken in a render round"
+file = "crates/bach-model/src/rounds.rs"
+caught_by = "scenarios"
+find = '''
+            | Wish::Keyboard(..)
+            | Wish::Bindings
+            | Wish::Pointer
+            | Wish::PanelsOn(..) => Kind::Manage,
+            Wish::Place(..)
+            | Wish::Hide(..)
+            | Wish::Unseen(..)
+            | Wish::Border(..)
+            | Wish::Corners(..)
+            | Wish::Shadow(..)
+            | Wish::Glow(..)
+            | Wish::Opacity(..)
+            | Wish::Dimming(..)
+            | Wish::Blur(..)
+            | Wish::AppsBlur(..)
+            | Wish::RealBlur(..)
+            | Wish::OnlyOn(..)
+            | Wish::AppsRealBlur(..)
+            | Wish::Animate(..)
+            | Wish::Opens(..)
+            | Wish::Closes(..)
+            | Wish::Passes(..)
+            | Wish::View(..)
+            | Wish::Row(..)
+            | Wish::Overview(..)
+            | Wish::CardsRun(..)
+            | Wish::Backdrop(..)
+            | Wish::Bring(..)
+            | Wish::Workspaces => Kind::Render,'''
+replace = '''
+            | Wish::Keyboard(..)
+            | Wish::Pointer
+            | Wish::PanelsOn(..) => Kind::Manage,
+            Wish::Place(..) | Wish::Hide(..) | Wish::Unseen(..) | Wish::Border(..) | Wish::Corners(..) | Wish::Shadow(..) | Wish::Glow(..) | Wish::Opacity(..) | Wish::Dimming(..) | Wish::Blur(..) | Wish::AppsBlur(..) | Wish::RealBlur(..) | Wish::OnlyOn(..) | Wish::AppsRealBlur(..) | Wish::Animate(..) | Wish::Opens(..) | Wish::Closes(..) | Wish::Passes(..) | Wish::View(..) | Wish::Row(..) | Wish::Overview(..) | Wish::CardsRun(..) | Wish::Backdrop(..) | Wish::Bring(..) | Wish::Workspaces | Wish::Bindings => Kind::Render,'''
+
+[[bug]]
+name = "a tie between bindings goes to the lowest id, not the one made first"
+file = "crates/bach-model/src/bindings.rs"
+caught_by = "scenarios"
+find = '.min_by_key(|(_, binding)| binding.made)'
+replace = '.min_by_key(|(id, _)| **id)'
+
+[[bug]]
+name = "a button binding fires while the session is locked"
+file = "crates/bach-model/src/bindings.rs"
+caught_by = "scenarios"
+find = '''
+        let found = (!self.locked)'''
+replace = '''
+        let found = (self.locked || !self.locked)'''
+
+[[bug]]
+name = "a button binding matches a key binding of the same code"
+file = "crates/bach-model/src/bindings.rs"
+caught_by = "scenarios"
+find = '''.then(|| self.first(mods, &|binding| binding.trigger == Trigger::Button(button)))'''
+replace = '''.then(|| self.first(mods, &|binding| matches!(binding.trigger, Trigger::Key(code) | Trigger::Button(code) if code == button)))'''
+
+[[bug]]
+name = "the window manager hears an enter with no leave of the window before"
+file = "crates/bach-model/src/pointing.rs"
+caught_by = "scenarios"
+find = '''
+            if self.told.is_some() {
+                pointed.hover.push(Hover::Left);
+            }'''
+replace = ""
+
+[[bug]]
+name = "a resize request with facing edges is passed on"
+file = "crates/bach-model/src/pointing.rs"
+caught_by = "scenarios"
+find = '''if request.sound() && room {'''
+replace = '''if room {'''
+
+[[bug]]
+name = "a second drag start restarts the drag"
+file = "crates/bach-model/src/pointing.rs"
+caught_by = "scenarios"
+find = '''if staged.starts && self.drag.is_none() {'''
+replace = '''if staged.starts {'''
+
+[[bug]]
+name = "a drag's movement is rounded toward zero"
+file = "crates/bach-model/src/pointing.rs"
+caught_by = "scenarios"
+find = '''at.div_euclid(UNIT)'''
+replace = '''at / UNIT'''
+
+[[bug]]
+name = "a button held when the pointer goes away is not let go for its window"
+file = "crates/bach-model/src/input.rs"
+caught_by = "scenarios"
+find = '''let buttons: Vec<u32> = std::mem::take(&mut self.sent).into_iter().collect();'''
+replace = '''let buttons: Vec<u32> = self.sent.iter().copied().collect();'''
+
+[[bug]]
+name = "a window the window manager learns of later is never entered while the pointer rests on it"
+file = "crates/bach-model/src/pointing.rs"
+caught_by = "scenarios"
+find = '''self.unknown = self.over.filter(|_| over.is_none());'''
+replace = '''self.unknown = self.over.filter(|_| over.is_none());
+        self.over = over;'''
+
+[[bug]]
+name = "a move counts for the next window that comes under the pointer"
+file = "crates/bach-model/src/pointing.rs"
+caught_by = "scenarios"
+find = '''
+            && self.reached == self.told'''
+replace = '''
+            && self.reached.is_some()'''
+
+[[bug]]
+name = "a click on a window not told yet is lost when a binding is heard"
+file = "crates/bach-model/src/pointing.rs"
+caught_by = "scenarios"
+find = '''Act::Clicked(window) if !known(window) => self.acts.push(act),'''
+replace = '''Act::Clicked(window) if !known(window) => {}'''
+
+[[bug]]
+name = "a move is told before the clicks that came first"
+file = "crates/bach-model/src/pointing.rs"
+caught_by = "scenarios"
+find = '''self.acts.push(Act::Moved);'''
+replace = '''self.acts.insert(0, Act::Moved);'''
+
+[[bug]]
+name = "the pointer leaving every window for the desktop asks for no round"
+file = "crates/bach-model/src/pointing.rs"
+caught_by = "scenarios"
+find = '''(self.unknown.is_none() || self.over != self.unknown)'''
+replace = '''self.over != self.unknown'''
+
+[[bug]]
+name = "a button held on a binding is not known to be held"
+file = "crates/bach-model/src/bindings.rs"
+caught_by = "scenarios"
+find = '''
+        self.clicked.insert(key);'''
+replace = ""
+
+[[bug]]
+name = "a window manager that ran a minute keeps counting its failures"
+file = "crates/bach-model/src/keeper.rs"
+caught_by = "scenarios"
+find = '''
+        if now.0.saturating_sub(since.0) >= SHORT_MS {
+            self.failures = 0;
+        }'''
+replace = ""
+
+[[bug]]
+name = "a window manager that stops is started again"
+file = "crates/bach-model/src/keeper.rs"
+caught_by = "scenarios"
+find = '''
+        if ending == Ending::Stopped {
+            self.failures = 0;
+            self.keeping = if self.configured {
+                Keeping::Stopped
+            } else {
+                Keeping::Unconfigured
+            };
+            return acts;
+        }'''
+replace = ""
+
+[[bug]]
+name = "a window manager that keeps failing is started again for ever"
+file = "crates/bach-model/src/keeper.rs"
+caught_by = "scenarios"
+find = '''} else if self.failures >= FAILURES {'''
+replace = '''} else if self.failures > FAILURES {'''
+
+[[bug]]
+name = "a window manager that takes no control is waited for for ever"
+file = "crates/bach-model/src/keeper.rs"
+caught_by = "scenarios"
+find = '''
+            Keeping::Starting { run, since } if now >= since.after(TAKE_CONTROL_MS) => {
+                self.ended(run, Ending::Slow, now)
+            }'''
+replace = ""
+
+[[bug]]
+name = "the end of a window manager that is over ends the one that runs"
+file = "crates/bach-model/src/keeper.rs"
+caught_by = "scenarios"
+find = '''                if alive == run =>'''
+replace = '''                if alive.0 > 0 =>'''
+
+[[bug]]
+name = "the emergency key lets the window manager start again by itself"
+file = "crates/bach-model/src/keeper.rs"
+caught_by = "scenarios"
+find = '''
+        self.keeping = if self.configured {
+            Keeping::Dropped
+        } else {
+            Keeping::Unconfigured
+        };
+        acts
+    }
+
+    pub fn take'''
+replace = '''
+        self.keeping = if self.configured {
+            Keeping::Waiting { at: Time(0) }
+        } else {
+            Keeping::Unconfigured
+        };
+        acts
+    }
+
+    pub fn take'''
+
+[[bug]]
+name = "a window manager taken by hand hands back even when it never took control"
+file = "crates/bach-model/src/keeper.rs"
+caught_by = "scenarios"
+find = '''
+        if !in_control {
+            self.keeping = Keeping::Dropped;
+            return Vec::new();
+        }'''
+replace = ""
+
+[[bug]]
+name = "a window manager line taken away still lets a waiting one start"
+file = "crates/bach-model/src/keeper.rs"
+caught_by = "scenarios"
+find = '''            Keeping::Waiting { .. } | Keeping::Stopped'''
+replace = '''            Keeping::Stopped'''
+
+[[bug]]
+name = "window manager rounds are counted before a second has passed"
+file = "crates/bach-model/src/tally.rs"
+caught_by = "scenarios"
+find = '''>= COUNT_EVERY_MS {'''
+replace = '''>= COUNT_EVERY_MS / 2 {'''
+
+[[bug]]
+name = "the longest round counted is the last one"
+file = "crates/bach-model/src/tally.rs"
+caught_by = "scenarios"
+find = '''if self.longest.is_none_or(|longest| took_ms > longest.took_ms) {'''
+replace = '''if self.longest.is_none_or(|_| true) {'''
+
+[[bug]]
+name = "a round that is late is not named open at the drop"
+file = "crates/bach-model/src/rounds.rs"
+caught_by = "scenarios"
+find = '''
+            self.round = Some(round);
+            return self.drop_manager(Why::Late);'''
+replace = '''
+            return self.drop_manager(Why::Late);'''
+
+[[bug]]
+name = "a screen that is held or no longer held is never told to the window manager"
+file = "crates/bach-model/src/rounds.rs"
+caught_by = "scenarios"
+find = '''
+        self.screens != self.told_screens || self.held != self.told_held'''
+replace = '''
+        self.screens != self.told_screens'''
+
+[[bug]]
+name = "a window an app brings up leaves the keyboard where it was"
+file = "crates/bach-model/src/windows.rs"
+caught_by = "scenarios"
+find = '''
+        self.lift(id, None);
+        self.kept = None;
+        for id in self.line_down(id) {'''
+replace = '''
+        self.lift(id, None);
+        for id in self.line_down(id) {'''
+
+[[bug]]
+name = "a workspace is shown before its round is"
+file = "crates/bach-model/src/workspaces.rs"
+caught_by = "scenarios"
+find = '''
+        self.wished.insert(id, Some(Workspace::default()));
+'''
+replace = '''
+        self.shown.insert(id, Workspace::default());
+'''
+
+[[bug]]
+name = "a workspace removed by the window manager stays with the bars"
+file = "crates/bach-model/src/workspaces.rs"
+caught_by = "scenarios"
+find = '''
+                None => self.shown.remove(&id).is_some(),
+'''
+replace = '''
+                None => false,
+'''
+
+[[bug]]
+name = "a workspace name of any length is taken"
+file = "crates/bach-model/src/workspaces.rs"
+caught_by = "scenarios"
+find = 'if name.len() > NAME_BYTES {'
+replace = 'if name.len() > usize::MAX - 1 {'
+
+[[bug]]
+name = "workspaces on their way are not counted against the limit"
+file = "crates/bach-model/src/workspaces.rs"
+caught_by = "scenarios"
+find = '(self.shown.len() + new).saturating_sub(gone)'
+replace = 'self.shown.len().saturating_sub(gone)'
+
+[[bug]]
+name = "a workspace whose screen is not lit is listed in that screen's group"
+file = "crates/bach-model/src/workspaces.rs"
+caught_by = "scenarios"
+find = 'let group = workspace.screen.filter(|place| lit.contains(place));'
+replace = 'let group = workspace.screen;'
+
+[[bug]]
+name = "two workspaces of one screen keep one number"
+file = "crates/bach-model/src/workspaces.rs"
+caught_by = "scenarios"
+find = '.filter(|number| group.is_none() || numbered.insert((group, *number)));'
+replace = '.filter(|number| group.is_none() || numbered.insert((group, *number)) || true);'
+
+[[bug]]
+name = "a bar may ask to activate a workspace that does not offer it"
+file = "crates/bach-model/src/workspaces.rs"
+caught_by = "scenarios"
+find = 'Asked::Activate(id) => able(id, |abilities| abilities.activate),'
+replace = 'Asked::Activate(id) => able(id, |_| true),'
+
+[[bug]]
+name = "the asks of bars wait without a limit"
+file = "crates/bach-model/src/workspaces.rs"
+caught_by = "scenarios"
+find = 'if !taken || self.asks.len() >= ASKS {'
+replace = 'if !taken {'
+
+[[bug]]
+name = "the asks of bars outlive the window manager they were for"
+file = "crates/bach-model/src/workspaces.rs"
+caught_by = "scenarios"
+find = 'self.asks.clear();'
+replace = 'let _ = &self.asks;'
+
+[[bug]]
+name = "a window hidden from capture is not hidden from the next window manager's captures"
+file = "crates/bach-model/src/windows.rs"
+caught_by = "scenarios"
+find = 'laid.unseen.insert(window.id);'
+replace = 'let _ = window.id;'
+
+[[bug]]
+name = "a window manager that takes over forgets which windows are hidden from capture"
+file = "crates/bach-model/src/rounds.rs"
+caught_by = "scenarios"
+find = 'unseen: standing.unseen.contains(id),'
+replace = 'unseen: false,'
+
+[[bug]]
+name = "a window stays on a workspace that went"
+file = "crates/bach-model/src/workspaces.rs"
+caught_by = "scenarios"
+find = 'self.members.retain(|_, on| shown.contains_key(on));'
+replace = 'self.members.retain(|_, on| shown.contains_key(on) || on.0 > 0);'
+
+[[bug]]
+name = "a swipe binding may be made for five fingers"
+file = "crates/bach-model/src/swipes.rs"
+caught_by = "scenarios"
+find = 'if !FINGERS.contains(&fingers) {'
+replace = 'if fingers < 3 {'
+
+[[bug]]
+name = "two swipe bindings may share their fingers"
+file = "crates/bach-model/src/swipes.rs"
+caught_by = "scenarios"
+find = 'if self.bound.values().any(|bound| bound.fingers == fingers) {'
+replace = 'if self.bound.values().any(|bound| bound.fingers == fingers && fingers > 4) {'
+
+[[bug]]
+name = "a swipe binding is enabled before its manage round ends"
+file = "crates/bach-model/src/swipes.rs"
+caught_by = "scenarios"
+find = 'bound.staged = Some(enabled);'
+replace = 'bound.enabled = enabled;'
+
+[[bug]]
+name = "a swipe tells its last step instead of its whole distance"
+file = "crates/bach-model/src/swipes.rs"
+caught_by = "scenarios"
+find = 'swipe.moved.0.saturating_add(dx),'
+replace = 'dx,'
+
+[[bug]]
+name = "a swipe outlives its destroyed binding"
+file = "crates/bach-model/src/swipes.rs"
+caught_by = "scenarios"
+find = 'let its = |swipe: &Swipe| swipe.binding == id;'
+replace = 'let its = |swipe: &Swipe| swipe.binding == id && id.0 == 0;'
+
+[[bug]]
+name = "a second swipe replaces the one that runs"
+file = "crates/bach-model/src/swipes.rs"
+caught_by = "scenarios"
+find = '        if self.swipe.is_some() || self.ended.len() >= ENDED_MOST {'
+replace = '        if self.ended.len() >= ENDED_MOST {'
+
+[[bug]]
+name = "another touchpad moves the swipe that runs"
+file = "crates/bach-model/src/swipes.rs"
+caught_by = "scenarios"
+find = '''            && swipe.device == device
+'''
+replace = '''            && swipe.device.0 < u64::MAX
+'''
+
+[[bug]]
+name = "a swipe that begins before the last end is told is lost"
+file = "crates/bach-model/src/swipes.rs"
+caught_by = "scenarios"
+find = '        if self.swipe.is_some() || self.ended.len() >= ENDED_MOST {'
+replace = '        if self.swipe.is_some() || !self.ended.is_empty() {'
+
+[[bug]]
+name = "ended swipes wait to be told without a bound"
+file = "crates/bach-model/src/swipes.rs"
+caught_by = "scenarios"
+find = '        if self.swipe.is_some() || self.ended.len() >= ENDED_MOST {'
+replace = '        if self.swipe.is_some() || self.ended.len() > usize::MAX - 1 {'
+
+[[bug]]
+name = "a cancel does not end the swipe that runs"
+file = "crates/bach-model/src/swipes.rs"
+caught_by = "scenarios"
+find = '''    pub fn cancel(&mut self) -> bool {
+        self.finish(true)
+'''
+replace = '''    pub fn cancel(&mut self) -> bool {
+        false
+'''
+
+[[bug]]
+name = "safe mode marks a window hidden from capture under the window manager's layout"
+file = "crates/bach-model/src/windows.rs"
+caught_by = "scenarios"
+find = '''    pub fn hide_from_capture(&mut self, id: WindowId) -> bool {
+        if self.laid.is_some() {
+            return false;
+        }
+'''
+replace = '''    pub fn hide_from_capture(&mut self, id: WindowId) -> bool {
+'''
+
+[[bug]]
+name = "a border wider than 32 is taken"
+file = "crates/bach-model/src/rounds.rs"
+caught_by = "scenarios"
+find = '''            && (border.width > BORDER_MOST || border.angle >= FULL_TURN)
+'''
+replace = '''            && (border.width > BORDER_MOST * 2 || border.angle >= FULL_TURN)
+'''
+
+[[bug]]
+name = "a border's gradient of 360 degrees is taken"
+file = "crates/bach-model/src/rounds.rs"
+caught_by = "scenarios"
+find = '''            && (border.width > BORDER_MOST || border.angle >= FULL_TURN)
+'''
+replace = '''            && (border.width > BORDER_MOST || border.angle > FULL_TURN)
+'''
+
+[[bug]]
+name = "the next window manager inherits the blur for apps that ask"
+file = "crates/bach-model/src/rounds.rs"
+caught_by = "scenarios"
+find = '''        self.apps_blur = 0;
+'''
+replace = '''
+'''
+
+[[bug]]
+name = "a closed window keeps its looks in the window manager's layout"
+file = "crates/bach-model/src/windows.rs"
+caught_by = "scenarios"
+find = '''            laid.looks.remove(&id);
+'''
+replace = '''
+'''
+
+[[bug]]
+name = "a note longer than 64 KiB is taken"
+file = "crates/bach-model/src/note.rs"
+caught_by = "scenarios"
+find = '''        if self.draft.len().saturating_add(part.len()) > NOTE_MOST {
+'''
+replace = '''        if self.draft.len().saturating_add(part.len()) > NOTE_MOST * 2 {
+'''
+
+[[bug]]
+name = "a draft that was not kept survives into the next note"
+file = "crates/bach-model/src/note.rs"
+caught_by = "scenarios"
+find = '''    pub fn drop_draft(&mut self) {
+        self.draft.clear();
+'''
+replace = '''    pub fn drop_draft(&mut self) {
+'''
+
+[[bug]]
+name = "a bar takes room before it is drawn"
+file = "crates/bach-model/src/panels.rs"
+caught_by = "scenarios"
+find = '''
+                        if takes && panel.size.is_some() {'''
+replace = '''
+                        if takes {'''
+
+[[bug]]
+name = "a bar in a lower layer takes its edge first"
+file = "crates/bach-model/src/panels.rs"
+caught_by = "scenarios"
+find = '''
+[Layer; 4] = [Layer::Overlay, Layer::Top, Layer::Bottom, Layer::Background];'''
+replace = '''
+[Layer; 4] = [Layer::Background, Layer::Bottom, Layer::Top, Layer::Overlay];'''
+
+[[bug]]
+name = "bars may take the whole screen"
+file = "crates/bach-model/src/panels.rs"
+caught_by = "scenarios"
+find = '''
+    if rest < i64::from(most.div_ceil(2)) {'''
+replace = '''
+    if rest < i64::from(most.min(0)) {'''
+
+[[bug]]
+name = "a wallpaper keeps clear of the bars"
+file = "crates/bach-model/src/panels.rs"
+caught_by = "scenarios"
+find = '''
+panel.wish.zone == Zone::Ignores'''
+replace = '''
+panel.wish.zone == Zone::Takes(0)'''
+
+[[bug]]
+name = "a panel at the far edge ignores its margin"
+file = "crates/bach-model/src/panels.rs"
+caught_by = "scenarios"
+find = '''
+        (false, true) => start + room - long - after,'''
+replace = '''
+        (false, true) => start + room - long,'''
+
+[[bug]]
+name = "a panel whose screen went moves although it named the screen"
+file = "crates/bach-model/src/panels.rs"
+caught_by = "scenarios"
+find = '''
+            if !panel.named && dark(panel.on) && home.is_some() {'''
+replace = '''
+            if dark(panel.on) && home.is_some() {'''
+
+[[bug]]
+name = "a launcher that is not drawn holds the keyboard"
+file = "crates/bach-model/src/panels.rs"
+caught_by = "scenarios"
+find = '''
+            let Some(size) = panel.size else {
+                return false;
+            };
+            let shows'''
+replace = '''
+            let size = panel.size.or(panel.told).unwrap_or_default();
+            let shows'''
+
+[[bug]]
+name = "a panel under the windows holds the keyboard by itself"
+file = "crates/bach-model/src/panels.rs"
+caught_by = "scenarios"
+find = '''
+panel.wish.typing == Typing::Always && panel.wish.layer >= Layer::Top'''
+replace = '''
+panel.wish.typing == Typing::Always && panel.wish.layer >= Layer::Bottom'''
+
+[[bug]]
+name = "a click on a bar that wants no keys gives it the keyboard"
+file = "crates/bach-model/src/panels.rs"
+caught_by = "scenarios"
+find = '''
+        let listens = |panel: &Panel| panel.id == id && panel.wish.typing != Typing::Never;'''
+replace = '''
+        let listens = |panel: &Panel| panel.id == id;'''
+
+[[bug]]
+name = "a panel hears the pointer where it does not listen"
+file = "crates/bach-model/src/panels.rs"
+caught_by = "scenarios"
+find = 'last.is_some_and(|(hears, _)| *hears)'
+replace = 'last.is_some_and(|(_, _)| true)'
+
+[[bug]]
+name = "a child that sticks out of its panel hears nothing there"
+file = "crates/bach-model/src/input.rs"
+caught_by = "scenarios"
+find = 'Part::Panel(id) => windows.hears(id, under.at),'
+replace = 'Part::Panel(id) => covers(drawn, point) && windows.hears(id, under.at),'
+
+[[bug]]
+name = "a window over the whole screen does not hide its bars"
+file = "crates/bach-model/src/windows.rs"
+caught_by = "scenarios"
+find = '''
+                    if part.may_be_on(spot.place) && hides(part.at, part.size, spot) {'''
+replace = '''
+                    if hides(part.at, part.size, spot) && self.lit.is_empty() {'''
+
+[[bug]]
+name = "a launcher with the keyboard hides behind a window"
+file = "crates/bach-model/src/windows.rs"
+caught_by = "scenarios"
+find = '''
+                Layer::Top if Some(panel.part) != typed => bars.push(panel),'''
+replace = '''
+                Layer::Top if typed.is_none() || typed.is_some() => bars.push(panel),'''
+
+[[bug]]
+name = "a window stays active while a panel has the keyboard"
+file = "crates/bach-model/src/windows.rs"
+caught_by = "scenarios"
+find = '''
+        self.typed_in().filter(|_| self.typed().is_none())'''
+replace = '''
+        self.typed_in().filter(|_| self.lit.len() < usize::MAX)'''
+
+[[bug]]
+name = "a clicked panel keeps the keyboard when the window manager moves it"
+file = "crates/bach-model/src/windows.rs"
+caught_by = "scenarios"
+find = '''
+            laid.keyboard = keyboard;
+        }
+        self.typing_moves(typing);'''
+replace = '''
+            laid.keyboard = keyboard;
+        }
+        let _ = typing;'''
+
+[[bug]]
+name = "safe mode's windows stay under a new bar"
+file = "crates/bach-model/src/windows.rs"
+caught_by = "scenarios"
+find = '''
+        let asks = if before.iter().copied().eq(after.by_ref()) {'''
+replace = '''
+        let asks = if before.iter().copied().eq(after.by_ref()) || !before.is_empty() {'''
+
+[[bug]]
+name = "a menu may open under a launcher that has the keyboard"
+file = "crates/bach-model/src/input.rs"
+caught_by = "scenarios"
+find = '|| !self.lets(found.owner)'
+replace = '|| (self.typed.is_none() && !self.lets(found.owner))'
+
+[[bug]]
+name = "a panel that names no screen opens on the screen of any window instead of the first"
+file = "crates/bach-model/src/windows.rs"
+caught_by = "scenarios"
+find = '''
+            .find(|place| self.lights(*place))
+            .or(self.first_lit());'''
+replace = '''
+            .find(|place| self.lights(*place))
+            .or(self.home());'''
+
+[[bug]]
+name = "a menu of a bar is never drawn"
+file = "crates/bach-model/src/windows.rs"
+caught_by = "scenarios"
+find = '''
+        self.panel_popups_drawn(&mut drawn);
+'''
+replace = ''
+
+[[bug]]
+name = "a menu of a bar stays open when a new window has the keyboard"
+file = "crates/bach-model/src/input.rs"
+caught_by = "scenarios"
+find = 'let left = matches!(owned, Owner::Panel(_)) && self.typed.is_none() && moved;'
+replace = 'let left = moved && self.menus.is_empty();'
+
+[[bug]]
+name = "the window with the keyboard hears Bach's keys while a bar's menu is open"
+file = "crates/bach-model/src/input.rs"
+caught_by = "scenarios"
+find = 'self.keyed().and_then(|part| window_of(windows, part))'
+replace = 'self.focus.filter(|_| !windows.is_empty())'
+
+[[bug]]
+name = "a bar that went with its monitor still takes room on the next one"
+file = "crates/bach-model/src/windows.rs"
+caught_by = "scenarios"
+find = '''
+        self.panels.close(gone);
+        self.arrange_panels();
+'''
+replace = '''
+        self.arrange_panels();
+        self.panels.close(gone);
+'''
+
+[[bug]]
+name = "the window manager hears of a new bar only when something else changes"
+file = "crates/bach-model/src/rounds.rs"
+caught_by = "scenarios"
+find = '''
+            || self.free != self.told_free
+'''
+replace = ''
+
+[[bug]]
+name = "the window manager's screen for launchers lasts one round"
+file = "crates/bach-model/src/rounds.rs"
+caught_by = "scenarios"
+find = 'self.panels_on = round.wishes.panels_on.or(self.panels_on);'
+replace = 'self.panels_on = round.wishes.panels_on;'
+
+[[bug]]
+name = "something can be carried with no button held"
+file = "crates/bach-model/src/input.rs"
+caught_by = "scenarios"
+find = 'if self.is_carrying() || self.sent.is_empty() {'
+replace = 'if self.is_carrying() {'
+
+[[bug]]
+name = "a press while something is carried reaches a window"
+file = "crates/bach-model/src/input.rs"
+caught_by = "scenarios"
+find = '''
+if self.away || self.is_carrying() {
+            return Some(Press {'''
+replace = '''
+if self.away {
+            return Some(Press {'''
+
+[[bug]]
+name = "what is carried is dropped at a console switch"
+file = "crates/bach-model/src/input.rs"
+caught_by = "scenarios"
+find = '''
+        let carried = self.ends(Carried::Cancelled);
+        self.settle(windows);
+        Released {
+            to,
+            buttons: sent,'''
+replace = '''
+        let carried = self.ends(Carried::Dropped);
+        self.settle(windows);
+        Released {
+            to,
+            buttons: sent,'''
+
+[[bug]]
+name = "a move onto a window while something is carried is forgotten"
+file = "crates/bach-model/src/input.rs"
+caught_by = "scenarios"
+find = '''
+        self.beneath
+            .and_then('''
+replace = '''
+        self.beneath
+            .filter(|_| !self.is_carrying())
+            .and_then('''
+
+[[bug]]
+name = "a program that runs is started a second time"
+file = "crates/bach-model/src/on_demand.rs"
+caught_by = "scenarios"
+find = '''
+        if self.standby != Standby::Waiting {
+            return None;
+        }
+        self.last'''
+replace = '        self.last'
+
+[[bug]]
+name = "a long run does not forgive the failures before it"
+file = "crates/bach-model/src/on_demand.rs"
+caught_by = "scenarios"
+find = '''
+            self.failures = 0;
+            self.standby = Standby::Waiting;
+            return Some(Askers::Kept);'''
+replace = '''
+            self.standby = Standby::Waiting;
+            return Some(Askers::Kept);'''
+
+[[bug]]
+name = "the rest between two starts does not grow"
+file = "crates/bach-model/src/on_demand.rs"
+caught_by = "scenarios"
+find = '''
+        self.failures = self.failures.saturating_add(1);
+        self.standby'''
+replace = '''
+        self.failures = 1;
+        self.standby'''
+
+[[bug]]
+name = "a window glides from its old place although it was sent elsewhere halfway"
+file = "crates/bach-model/src/motion.rs"
+caught_by = "scenarios"
+find = 'let (mut from, mut speed) = seen.map_or(still, drawn);'
+replace = 'let (mut from, mut speed) = seen.filter(|_| false).map_or(still, drawn);'
+
+[[bug]]
+name = "a spring loses its speed when its window is sent elsewhere"
+file = "crates/bach-model/src/motion.rs"
+caught_by = "scenarios"
+find = '''None if same => speed,'''
+replace = '''None if same => speed.map(|_| 0.0),'''
+
+[[bug]]
+name = "a resized window is drawn at its new size before its round is shown"
+file = "crates/bach-model/src/motion.rs"
+caught_by = "scenarios"
+find = 'Some(track) if waits(id) && !changed => Track {'
+replace = 'Some(track) if waits(id) && changed => Track {'
+
+[[bug]]
+name = "a window glides in from no screen"
+file = "crates/bach-model/src/motion.rs"
+caught_by = "scenarios"
+find = '(only.is_some() || self.shows(Frame::of(rect), None)) && !self.covers_a_screen(rect, only)'
+replace = '!self.covers_a_screen(rect, only)'
+
+[[bug]]
+name = "a spring that is asked not to bounce goes too far"
+file = "crates/bach-model/src/motion.rs"
+caught_by = "scenarios"
+find = '    1.0 - f64::from(bounce.min(BOUNCE_MOST)) / 100.0'
+replace = '    0.5 - f64::from(bounce.min(BOUNCE_MOST)) / 100.0'
+
+[[bug]]
+name = "a closed window that turned clear comes back when a frame is skipped"
+file = "crates/bach-model/src/motion.rs"
+caught_by = "scenarios"
+find = 'clear: reaches(pace),'
+replace = 'clear: None,'
+
+[[bug]]
+name = "an answer that comes after a round that jumped glides"
+file = "crates/bach-model/src/motion.rs"
+caught_by = "scenarios"
+find = '''            pace.is_some() && self.may_glide(track.stands, only)
+        };'''
+replace = '''            self.may_glide(track.stands, only)
+        };'''
+
+[[bug]]
+name = "a window does not arrive early when a frame fails"
+file = "crates/bach-model/src/motion.rs"
+caught_by = "scenarios"
+find = '''        self.course = None;
+        self.come.course = None;'''
+replace = '''        self.come.course = None;'''
+
+[[bug]]
+name = "a request that was not told yet outlives a lock"
+file = "crates/bach-model/src/pointing.rs"
+caught_by = "scenarios"
+find = '''
+        self.requested.clear();
+        let drag = self.drag.take();'''
+replace = '''
+        let drag = self.drag.take();'''
+
+[[bug]]
+name = "a late answer to an earlier round settles the later ones"
+file = "crates/bach-model/src/motion.rs"
+caught_by = "scenarios"
+find = 'track.asks.retain(|ask| !answers(ask));'
+replace = 'track.asks.clear();'
+
+[[bug]]
+name = "requests that wait for an answer pile up"
+file = "crates/bach-model/src/motion.rs"
+caught_by = "scenarios"
+find = 'if track.asks.len() >= ASKS_MOST {'
+replace = 'if track.asks.len() >= usize::MAX {'
+
+[[bug]]
+name = "a window that hangs over the edges of its screen does not cover it"
+file = "crates/bach-model/src/motion.rs"
+caught_by = "scenarios"
+find = '.any(|spot| hides(rect.at, rect.size, spot))'
+replace = '.any(|spot| spot.at == rect.at && hides(rect.at, rect.size, spot))'
+
+[[bug]]
+name = "a window that was hidden opens again when it is shown"
+file = "crates/bach-model/src/motion.rs"
+caught_by = "scenarios"
+find = 'tracks.contains_key(id) || laid.hidden.contains(id) || self.known.contains(id)'
+replace = 'tracks.contains_key(id)'
+
+[[bug]]
+name = "a new window that covers its whole screen opens slowly"
+file = "crates/bach-model/src/motion.rs"
+caught_by = "scenarios"
+find = '.filter(|_| self.may_glide(stands, only_on));'
+replace = '.filter(|_| self.shows(Frame::of(stands), only_on));'
+
+[[bug]]
+name = "a colour that changes again on the way starts from its old value"
+file = "crates/bach-model/src/motion.rs"
+caught_by = "scenarios"
+find = 'let (from, speed) = seen.unwrap_or((self.stands, [0.0; N]));'
+replace = 'let (from, speed) = seen.filter(|_| false).unwrap_or((self.stands, [0.0; N]));'
+
+[[bug]]
+name = "a window squeezed to nothing starts again from less than nothing"
+file = "crates/bach-model/src/motion.rs"
+caught_by = "scenarios"
+find = '.map_or(still, drawn);'
+replace = '.unwrap_or(still);'
+
+[[bug]]
+name = "a window that is resized again and again grows out of hand"
+file = "crates/bach-model/src/motion.rs"
+caught_by = "scenarios"
+find = 'const STRETCH_MOST: f64 = 2.0;'
+replace = 'const STRETCH_MOST: f64 = 2.0e9;'
+
+[[bug]]
+name = "a glide goes on after moves are switched off"
+file = "crates/bach-model/src/motion.rs"
+caught_by = "scenarios"
+find = 'seen.filter(|_| lasts)'
+replace = 'seen.filter(|_| lasts || true)'
+
+[[bug]]
+name = "a slow move takes over the speed of a fast opening"
+file = "crates/bach-model/src/motion.rs"
+caught_by = "scenarios"
+find = '''None if same => speed,
+                    None => [0.0; 4],'''
+replace = '''None => speed,'''
+
+[[bug]]
+name = "a closed window vanishes at once"
+file = "crates/bach-model/src/motion.rs"
+caught_by = "scenarios"
+find = 'self.leave(windows, earlier, (turned, switched), (closes, laid.closes));'
+replace = 'self.leave(windows, earlier, (turned, switched), (closes.filter(|_| false), laid.closes));'
+
+[[bug]]
+name = "a closing window outlives a workspace switch"
+file = "crates/bach-model/src/motion.rs"
+caught_by = "scenarios"
+find = '!covered && seen.is_some_and('
+replace = '(covered || !covered) && seen.is_some_and('
+
+[[bug]]
+name = "closing windows go on when windows jump"
+file = "crates/bach-model/src/motion.rs"
+caught_by = "scenarios"
+find = 'let closes = pace(Animation::Close).filter(|_| !jumps);'
+replace = 'let closes = pace(Animation::Close);'
+
+[[bug]]
+name = "closing windows are kept without a limit"
+file = "crates/bach-model/src/motion.rs"
+caught_by = "scenarios"
+find = 'let over = self.left.len().saturating_sub(CLOSING_MOST);'
+replace = 'let over = self.left.len().saturating_sub(WINDOWS);'
+
+[[bug]]
+name = "a closing window lies under the window it was over"
+file = "crates/bach-model/src/motion.rs"
+caught_by = "scenarios"
+find = 'map_or(lowest, |at| at + 1)'
+replace = 'map_or(lowest, |at| at)'
+
+[[bug]]
+name = "a window that is back elsewhere is still seen closing"
+file = "crates/bach-model/src/motion.rs"
+caught_by = "scenarios"
+find = '.retain(|left| stays(left) && !tracks.contains_key(&left.id));'
+replace = '.retain(|left| stays(left) && tracks.len() < usize::MAX);'
+
+[[bug]]
+name = "nobody knows that a closing window is hidden from capture"
+file = "crates/bach-model/src/motion.rs"
+caught_by = "scenarios"
+find = 'unseen: track.unseen,'
+replace = 'unseen: false,'
+
+[[bug]]
+name = "a closing window is not taken for motion"
+file = "crates/bach-model/src/motion.rs"
+caught_by = "scenarios"
+find = 'let still = self.left.is_empty() && self.strips.is_empty();'
+replace = 'let still = self.strips.is_empty();'
+
+[[bug]]
+name = "a higher workspace comes from the left"
+file = "crates/bach-model/src/motion/slide.rs"
+caught_by = "scenarios"
+find = 'let slot = if new.is_after(old) {'
+replace = 'let slot = if old.is_after(new) {'
+
+[[bug]]
+name = "a workspace switch on the way starts over from the old workspace"
+file = "crates/bach-model/src/motion/slide.rs"
+caught_by = "scenarios"
+find = '            from: [at],'
+replace = '            from: [at.round()],'
+
+[[bug]]
+name = "a pinned window slides away with its workspace"
+file = "crates/bach-model/src/motion/slide.rs"
+caught_by = "scenarios"
+find = 'if home != self.active || self.still.contains(&id) {'
+replace = 'if home != self.active {'
+
+[[bug]]
+name = "a workspace switch shows windows that were hidden before it"
+file = "crates/bach-model/src/motion/slide.rs"
+caught_by = "scenarios"
+find = '!drawn.contains(id) && !track.leaves;'
+replace = '!drawn.contains(id);'
+
+[[bug]]
+name = "a fade that is changed on the way starts beyond what is seen"
+file = "crates/bach-model/src/motion/slide.rs"
+caught_by = "scenarios"
+find = 'strip.stands_at(now).unwrap_or_default()'
+replace = 'strip.seen(now).unwrap_or_default()'
+
+[[bug]]
+name = "a window that leaves is taken for one of a workspace that comes on another screen"
+file = "crates/bach-model/src/motion/slide.rs"
+caught_by = "scenarios"
+find = 'Some((strip, strip.leaves(id)?))'
+replace = 'Some((strip, strip.leaves(id).or_else(|| strip.holds(id, home?))?))'
+
+[[bug]]
+name = "a window that slides away comes back when its app opens it anew"
+file = "crates/bach-model/src/windows.rs"
+caught_by = "scenarios"
+find = '(here && there.mapping == left.mapping)'
+replace = '(here && there.mapping >= left.mapping)'
+
+[[bug]]
+name = "a window that closes as it has slid away comes back to fade"
+file = "crates/bach-model/src/motion.rs"
+caught_by = "scenarios"
+find = 'earlier.retain(|_, track| !track.leaves);'
+replace = 'earlier.retain(|_, _| true);'
+
+[[bug]]
+name = "nobody knows that a window sliding away is hidden from capture"
+file = "crates/bach-model/src/motion.rs"
+caught_by = "scenarios"
+find = 'self.left.iter().any(|left| left.unseen) || tracks.any(|track| track.unseen)'
+replace = 'self.left.iter().any(|left| left.unseen) || tracks.any(|_| false)'
+
+[[bug]]
+name = "a bare screen that came under a still pointer is told as moved onto"
+file = "crates/bach-model/src/pointing.rs"
+caught_by = "scenarios"
+find = "self.bare = screen.filter(|_| by_hand);"
+replace = "self.bare = screen;"
+
+[[bug]]
+name = "a drag that a lock ends is never told as let go"
+file = "crates/bach-model/src/pointing.rs"
+caught_by = "scenarios"
+find = '''Some(drag) if !staged.ends && drag.released != Let::Told => Some('''
+replace = '''Some(drag) if !staged.ends && drag.released == Let::Told => Some('''
+
+[[bug]]
+name = "a drag that was to start when a lock came is never told as let go"
+file = "crates/bach-model/src/pointing.rs"
+caught_by = "scenarios"
+find = '''_ if refused => Some(Cut::Refused),'''
+replace = '''_ if refused => None,'''
+
+[[bug]]
+name = "the pointer's way after the last button went up still counts for the drag"
+file = "crates/bach-model/src/pointing.rs"
+caught_by = "scenarios"
+find = '''
+            && drag.released == Let::Held
+        {
+            drag.at'''
+replace = '''
+        {
+            drag.at'''
+
+[[bug]]
+name = "the last way of a drag that a lock ends is forgotten"
+file = "crates/bach-model/src/pointing.rs"
+caught_by = "scenarios"
+find = '''Some(Cut::Short(mut drag)) => drag.tells(&mut pointed),'''
+replace = '''Some(Cut::Short(_)) => pointed.released = true,'''
+
+[[bug]]
+name = "the way a screen takes the pointer counts as moved by the hand"
+file = "crates/bach-model/src/pointing.rs"
+caught_by = "scenarios"
+find = '''self.start = less(self.place(), way);'''
+replace = '''let _ = way;'''
+
+[[bug]]
+name = "a drag that is ended and started in one round goes on as it was"
+file = "crates/bach-model/src/pointing.rs"
+caught_by = "scenarios"
+find = '''ends: self.staged.ends || !start,'''
+replace = '''ends: !start,'''
+
+[[bug]]
+name = "a held view moves the wrong way"
+file = "crates/bach-model/src/motion/slide.rs"
+caught_by = "scenarios"
+find = 'let gone = from + by * stretched;'
+replace = 'let gone = from - by * stretched;'
+
+[[bug]]
+name = "a thrown view runs beyond its workspace"
+file = "crates/bach-model/src/motion/slide.rs"
+caught_by = "scenarios"
+find = 'no_faster(way, self.across(thrown), pace)'
+replace = 'self.across(thrown)'
+
+[[bug]]
+name = "a strip lags behind the hand"
+file = "crates/bach-model/src/motion.rs"
+caught_by = "scenarios"
+find = 'Some(Row::Held) => self.goes_along(track, stands, asked, seen),'
+replace = 'Some(Row::Held) => self.next(track, stands, asked, (moves, None), seen),'
+
+[[bug]]
+name = "a strip let go stops at once when windows have no pace"
+file = "crates/bach-model/src/motion.rs"
+caught_by = "scenarios"
+find = '!jumps && (kind.is_some() || track.by_hand)'
+replace = '!jumps && kind.is_some()'
+
+[[bug]]
+name = "a strip stays in the hand after the round"
+file = "crates/bach-model/src/rounds.rs"
+caught_by = "scenarios"
+find = 'self.rows = wishes.rows;'
+replace = 'self.rows.extend(wishes.rows);'
+
+[[bug]]
+name = "a strip can be let go with a spring that does not exist"
+file = "crates/bach-model/src/rounds.rs"
+caught_by = "scenarios"
+find = '''        if let Wish::View(_, View::LetGo { pace, .. }) | Wish::Row(_, Row::LetGo { pace, .. }) =
+            wish
+'''
+replace = '''        if let Wish::View(_, View::LetGo { pace, .. }) = wish
+'''
+
+[[bug]]
+name = "the steps of a swipe wait without a bound"
+file = "crates/bach-model/src/swipes.rs"
+caught_by = "scenarios"
+find = 'if self.passed.len() >= PASSED_MOST {'
+replace = 'if self.passed.len() == usize::MAX {'
+
+[[bug]]
+name = "a swipe that ends tells no time of its end"
+file = "crates/bach-model/src/swipes.rs"
+caught_by = "scenarios"
+find = '''            swipe.passes(now);
+        }
+        self.finish(cancelled)'''
+replace = '''        }
+        self.finish(cancelled)'''
+
+[[bug]]
+name = "a neighbour stays when the window manager names another"
+file = "crates/bach-model/src/motion/slide.rs"
+caught_by = "scenarios"
+find = 'let old = id.filter(|id| !asked(*id) && *id != active.id);'
+replace = 'let old = id.filter(|id| !asked(*id) && *id != active.id && beside.is_none());'
+
+[[bug]]
+name = "a hand that turns a jump round stops at the workspace it came from"
+file = "crates/bach-model/src/motion/slide.rs"
+caught_by = "scenarios"
+find = 'f64::from(brought.away).abs().max(1.0)'
+replace = 'f64::from(brought.away).abs().min(1.0)'
+
+[[bug]]
+name = "a press while an app holds the pointer leaves what lies beneath it unread"
+file = "crates/bach-model/src/input.rs"
+caught_by = "scenarios"
+find = '''
+        self.grab = Some(under.part);
+        self.settle(windows);
+'''
+replace = '''
+        self.grab = Some(under.part);
+'''
+
+[[bug]]
+name = "the pointer is brought away while a button is held"
+file = "crates/bach-model/src/input.rs"
+caught_by = "scenarios"
+find = '''
+            || self.held() > 0
+            || !self.menus.is_empty()'''
+replace = '''
+            || !self.menus.is_empty()'''
+
+[[bug]]
+name = "the pointer is brought to the middle of the window it is over already"
+file = "crates/bach-model/src/input.rs"
+caught_by = "scenarios"
+find = '''Goal::Window(id) => self.over(windows) == Some(id),'''
+replace = '''Goal::Window(_) => false,'''
+
+[[bug]]
+name = "the pointer is not brought onto a window whose middle is covered"
+file = "crates/bach-model/src/input.rs"
+caught_by = "scenarios"
+find = '''.fold(vec![whole], |bare, cover| cut(bare, &cover))'''
+replace = '''.fold(vec![whole], |_, cover| cut(Vec::new(), &cover))'''
+
+[[bug]]
+name = "the pointer is still brought to a window that closed during the round"
+file = "crates/bach-model/src/rounds.rs"
+caught_by = "scenarios"
+find = '''self.brings = self.brings.filter(|goal| *goal != Goal::Window(id));'''
+replace = ''''''
+
+[[bug]]
+name = "where the hand went is forgotten once a key tells it to the window manager"
+file = "crates/bach-model/src/pointing.rs"
+caught_by = "scenarios"
+find = """
+        self.went
+"""
+replace = """
+        !self.acts.is_empty()
+"""
+
+[[bug]]
+name = "a lock program that ends opens the session"
+file = "crates/bach-model/src/locker.rs"
+caught_by = "scenarios"
+find = """
+        self.failed(who, failure, now)
+"""
+replace = """
+        self.open(now)
+"""
+
+[[bug]]
+name = "a yes from before a sleep opens the session after it"
+file = "crates/bach-model/src/locker.rs"
+caught_by = "scenarios"
+find = """self.guard == Some(run) && lock == self.locks && sleep == self.sleeps"""
+replace = """self.guard == Some(run) && lock == self.locks && sleep <= self.sleeps"""
+
+[[bug]]
+name = "a yes for an earlier lock opens the one that is on now"
+file = "crates/bach-model/src/locker.rs"
+caught_by = "scenarios"
+find = """self.guard == Some(run) && lock == self.locks && sleep == self.sleeps"""
+replace = """self.guard == Some(run) && lock <= self.locks && sleep == self.sleeps"""
+
+[[bug]]
+name = "a yes of a guard that was ended opens the session"
+file = "crates/bach-model/src/locker.rs"
+caught_by = "random"
+find = """self.guard == Some(run) && lock == self.locks && sleep == self.sleeps"""
+replace = """run <= self.last && lock == self.locks && sleep == self.sleeps"""
+
+[[bug]]
+name = "a yes opens the session while another console is shown"
+file = "crates/bach-model/src/locker.rs"
+caught_by = "scenarios"
+find = """if self.asleep || self.away {"""
+replace = """if self.asleep {"""
+
+[[bug]]
+name = "a yes opens the session while the machine sleeps"
+file = "crates/bach-model/src/locker.rs"
+caught_by = "scenarios"
+find = """if self.asleep || self.away {"""
+replace = """if self.away {"""
+
+[[bug]]
+name = "a guarded lock program opens the session by itself"
+file = "crates/bach-model/src/locker.rs"
+caught_by = "scenarios"
+find = """if alive == run && who.contract() == Contract::Plain"""
+replace = """if alive == run && who.contract() != Contract::Plain || alive == run"""
+
+[[bug]]
+name = "a lock program that was never given the lock opens the session"
+file = "crates/bach-model/src/locker.rs"
+caught_by = "random"
+find = """
+                self.standing,
+                Standing::Held { run: alive, who }
+"""
+replace = """
+                self.alive(),
+                Some((alive, who))
+"""
+
+[[bug]]
+name = "a lock gets one restart more than the settings allow"
+file = "crates/bach-model/src/locker.rs"
+caught_by = "scenarios"
+find = """if start == Start::Again && self.left() == 0 {"""
+replace = """if start == Start::Again && self.used > self.restarts() {"""
+
+[[bug]]
+name = "a sleep gives a lock its restarts back"
+file = "crates/bach-model/src/locker.rs"
+caught_by = "random"
+find = """self.sleeps = self.sleeps.wrapping_add(1);"""
+replace = """self.sleeps = self.sleeps.wrapping_add(1); self.used = 0;"""
+
+[[bug]]
+name = "the emergency key is not held against the lock program"
+file = "crates/bach-model/src/locker.rs"
+caught_by = "scenarios"
+find = """self.blame(who, Failure::Gone);"""
+replace = """"""
+
+[[bug]]
+name = "the emergency key ends a lock program that nobody can follow"
+file = "crates/bach-model/src/locker.rs"
+caught_by = "scenarios"
+find = """if !self.starts || self.choice(Start::Again).is_none() {"""
+replace = """if !self.starts {"""
+
+[[bug]]
+name = "a start of the lock program is waited for after the starter went"
+file = "crates/bach-model/src/locker.rs"
+caught_by = "random"
+find = """
+            Standing::Waiting { who, .. } if !self.can_start(who) => self.give_up(),
+            _ => Vec::new(),
+        }
+    }
+
+    pub fn away("""
+replace = """
+            _ => Vec::new(),
+        }
+    }
+
+    pub fn away("""
+
+[[bug]]
+name = "a guard that dies is held against the lock program"
+file = "crates/bach-model/src/locker.rs"
+caught_by = "scenarios"
+find = """
+        if self.alive().is_some() {
+            acts.extend(self.end_program());
+            acts.extend(self.follow(false, now));
+"""
+replace = """
+        if let Some((_, who)) = self.alive() {
+            acts.extend(self.end_program());
+            self.blame(who, Failure::Gone);
+            acts.extend(self.follow(false, now));
+"""
+
+[[bug]]
+name = "Bach's own lock stands in for a plain program that does not allow it"
+file = "crates/bach-model/src/locker.rs"
+caught_by = "scenarios"
+find = """self.contract() != Some(Contract::Plain) || self.fallback"""
+replace = """self.contract() != Some(Contract::Plain) || self.fallback || self.restarts > 0"""
+
+[[bug]]
+name = "the last start goes to the lock program that keeps failing"
+file = "crates/bach-model/src/locker.rs"
+caught_by = "scenarios"
+find = """Start::Again => self.left() == 1,"""
+replace = """Start::Again => false,"""
+
+[[bug]]
+name = "a lock program that does not fit is tried again"
+file = "crates/bach-model/src/locker.rs"
+caught_by = "scenarios"
+find = """kept.is_none_or(|kept| !kept.fits)"""
+replace = """kept.is_none()"""
+
+[[bug]]
+name = "the pause between the starts of a lock program does not grow"
+file = "crates/bach-model/src/locker.rs"
+caught_by = "scenarios"
+find = """.get(self.used)"""
+replace = """.get(self.used.min(1))"""
+
+[[bug]]
+name = "a plain lock program runs on through a sleep"
+file = "crates/bach-model/src/locker.rs"
+caught_by = "scenarios"
+find = """if who.contract() == Contract::Guarded && !self.heard {"""
+replace = """if !self.heard {"""
+
+[[bug]]
+name = "what was typed at a guarded lock before a sleep is still there after it"
+file = "crates/bach-model/src/locker.rs"
+caught_by = "scenarios"
+find = """if who.contract() == Contract::Guarded && !self.heard {"""
+replace = """if who.contract() == Contract::Guarded {"""
+
+[[bug]]
+name = "a plain lock program is started while the machine goes to sleep"
+file = "crates/bach-model/src/locker.rs"
+caught_by = "scenarios"
+find = """self.asleep && (start != Start::First || who.contract() == Contract::Plain)"""
+replace = """self.asleep && start != Start::First"""
+
+[[bug]]
+name = "a lock program that never asks for the lock may take twice as long"
+file = "crates/bach-model/src/locker.rs"
+caught_by = "scenarios"
+find = """if now >= since.after(ASKS_WITHIN_MS)"""
+replace = """if now >= since.after(2 * ASKS_WITHIN_MS)"""
+
+[[bug]]
+name = "giving up leaves the guard running"
+file = "crates/bach-model/src/locker.rs"
+caught_by = "scenarios"
+find = """
+        self.standing = Standing::GaveUp;
+        self.end_guard()
+"""
+replace = """
+        self.standing = Standing::GaveUp;
+        Vec::new()
+"""
+
+[[bug]]
+name = "taking a lock keeps the guard of the one before"
+file = "crates/bach-model/src/locker.rs"
+caught_by = "scenarios"
+find = """
+        acts.extend(self.end_guard());
+        acts.extend(self.end_leaving());
+"""
+replace = """
+        acts.extend(self.end_leaving());
+"""
+
+[[bug]]
+name = "a new lock leaves the lock program of the last one alone"
+file = "crates/bach-model/src/locker.rs"
+caught_by = "scenarios"
+find = """
+        acts.extend(self.end_leaving());
+        self.starts_afresh();
+"""
+replace = """
+        self.leaving = None;
+        self.kept.clone_from(&self.configured);
+"""
+
+[[bug]]
+name = "settings saved while the session is locked change the lock that is on"
+file = "crates/bach-model/src/locker.rs"
+caught_by = "scenarios"
+find = """
+            Named { rules, fits }
+        });
+"""
+replace = """
+            Named { rules, fits }
+        });
+        self.kept.clone_from(&self.configured);
+"""
+
+[[bug]]
+name = "a lock program that said yes and ended while a key was held counts as failed"
+file = "crates/bach-model/src/locker.rs"
+caught_by = "scenarios"
+find = """
+            self.gone = true;
+            return vec![Act::End(run)];
+"""
+replace = """
+            return self.failed(who, failure, now);
+"""
+
+[[bug]]
+name = "a key that is held keeps the session from opening for good"
+file = "crates/bach-model/src/locker.rs"
+caught_by = "scenarios"
+find = """if self.opening.is_some_and(|opening| now >= opening.until) {"""
+replace = """if self.opening.is_some_and(|opening| now < opening.until) {"""
+
+[[bug]]
+name = "a second yes pushes aside the one that waits for the keys"
+file = "crates/bach-model/src/locker.rs"
+caught_by = "random"
+find = """
+        if self.opening.is_some() {
+            return Vec::new();
+        }
+        self.opening = Some(Opening {
+"""
+replace = """
+        if self.opening.is_some_and(|opening| self.counts(opening.yes)) {
+            return Vec::new();
+        }
+        self.opening = Some(Opening {
+"""
+
+[[bug]]
+name = "a lock program that does not fit spoils another one of the same contract"
+file = "crates/bach-model/src/locker.rs"
+caught_by = "random"
+find = """if named.rules.program.as_ref() == Some(program) {"""
+replace = """if named.rules.contract() == Some(program.contract) {"""
+
+[[bug]]
+name = "a lock program that saved settings name again counts as one that fits"
+file = "crates/bach-model/src/locker.rs"
+caught_by = "scenarios"
+find = """let fits = same.all(|known| known.fits);"""
+replace = """let fits = same.all(|_| true);"""
+
+[[bug]]
+name = "saved settings forget what the lock that is on found out about their program"
+file = "crates/bach-model/src/locker.rs"
+caught_by = "random"
+find = """let known = [&self.configured, &self.kept].into_iter().flatten();"""
+replace = """let known = [&self.configured, &None].into_iter().flatten();"""
+
+[[bug]]
+name = "saved settings blame a lock program for another one of the same contract"
+file = "crates/bach-model/src/locker.rs"
+caught_by = "scenarios"
+find = """known.filter(|known| known.rules.program == rules.program);"""
+replace = """known.filter(|known| known.rules.contract() == rules.contract());"""
+
+[[bug]]
+name = "what the last lock found out about a plain program outlives the opening"
+file = "crates/bach-model/src/locker.rs"
+caught_by = "random"
+find = """
+        self.kept = None;
+        let plain = self.configured.as_mut();
+"""
+replace = """
+        let plain = self.configured.as_mut();
+"""
+
+[[bug]]
+name = "a wait for the keys outlives the guard that said yes"
+file = "crates/bach-model/src/locker.rs"
+caught_by = "random"
+find = """
+        self.opening = self
+            .opening
+            .filter(|opening| matches!(opening.yes, Yes::Program(_)));
+"""
+replace = """
+"""
+
+[[bug]]
+name = "an app that locks leaves the lock program of the last lock alone"
+file = "crates/bach-model/src/locker.rs"
+caught_by = "random"
+find = """
+        self.standing = Standing::Others;
+        self.end_leaving()
+"""
+replace = """
+        self.standing = Standing::Others;
+        Vec::new()
+"""
+
+[[bug]]
+name = "a lock program that went at a sleep is started again before the machine sleeps"
+file = "crates/bach-model/src/locker.rs"
+caught_by = "random"
+find = """self.asleep && (start != Start::First || who.contract() == Contract::Plain)"""
+replace = """self.asleep && who.contract() == Contract::Plain"""
+
+[[bug]]
+name = "Bach's own lock is started although it went away during the pause"
+file = "crates/bach-model/src/locker.rs"
+caught_by = "random"
+find = """
+        self.own = there;
+        self.reconsider()
+"""
+replace = """
+        self.own = there;
+        Vec::new()
+"""
+
+[[bug]]
+name = "a lock program that turns out not to fit during the pause is started all the same"
+file = "crates/bach-model/src/locker.rs"
+caught_by = "random"
+find = """
+        self.note(program, fits);
+        self.reconsider()
+"""
+replace = """
+        self.note(program, fits);
+        Vec::new()
+"""
+
+[[bug]]
+name = "the settings can ask for more than a hundred restarts of a lock"
+file = "crates/bach-model/src/locker.rs"
+caught_by = "scenarios"
+find = """kept.rules.restarts.min(RESTARTS_MOST)"""
+replace = """kept.rules.restarts"""
+
+[[bug]]
+name = "after a sleep the program that crashed comes for the last start"
+file = "crates/bach-model/src/locker.rs"
+caught_by = "random"
+find = """Start::AfterSleep => self.used > 0 && self.left() == 0,"""
+replace = """Start::AfterSleep => false,"""
+
+[[bug]]
+name = "without restarts Bach's own lock takes over after a sleep"
+file = "crates/bach-model/src/locker.rs"
+caught_by = "scenarios"
+find = """Start::AfterSleep => self.used > 0 && self.left() == 0,"""
+replace = """Start::AfterSleep => self.left() == 0,"""
+
+[[bug]]
+name = "a lock that is taken over starts its program before the wake-up"
+file = "crates/bach-model/src/locker.rs"
+caught_by = "random"
+find = """Ok(self.begin(by_hand, Start::Taken, now))"""
+replace = """Ok(self.begin(by_hand, Start::First, now))"""
+
+[[bug]]
+name = "a lock taken by hand goes to the program of the settings"
+file = "crates/bach-model/src/locker.rs"
+caught_by = "random"
+find = """let who = by_hand.map(Who::ByHand).or_else(|| self.choice(start));"""
+replace = """let who = self.choice(start).or_else(|| by_hand.map(Who::ByHand));"""
+
+[[bug]]
+name = "Bach's own lock that did not start once never comes again"
+file = "crates/bach-model/src/locker.rs"
+caught_by = "scenarios"
+find = """self.own = true;"""
+replace = """self.own |= false;"""
+
+[[bug]]
+name = "a plain lock program that did not start once is not started at the next lock"
+file = "crates/bach-model/src/locker.rs"
+caught_by = "scenarios"
+find = """plain.fits = true;"""
+replace = """plain.fits |= false;"""
+
+[[bug]]
+name = "the opening forgets that a guarded lock program does not fit"
+file = "crates/bach-model/src/locker.rs"
+caught_by = "scenarios"
+find = """plain.filter(|named| named.rules.contract() == Some(Contract::Plain))"""
+replace = """plain.filter(|named| named.rules.contract() == Some(Contract::Plain) || !named.fits)"""
+
+[[bug]]
+name = "Bach's own lock stands in although its guard cannot start"
+file = "crates/bach-model/src/locker.rs"
+caught_by = "scenarios"
+find = """
+        self.guard_starts = false;
+        let mut acts = self.guard_ended(run, now);
+"""
+replace = """
+        let mut acts = self.guard_ended(run, now);
+"""
+
+[[bug]]
+name = "an earlier guard that could not start is held against Bach's own lock"
+file = "crates/bach-model/src/locker.rs"
+caught_by = "scenarios"
+find = """
+        if self.guard != Some(run) {
+            return Vec::new();
+        }
+        self.guard_starts = false;
+"""
+replace = """
+        if self.guard.is_none() {
+            return Vec::new();
+        }
+        self.guard_starts = false;
+"""
+
+[[bug]]
+name = "Bach's own lock waits on for a guard that cannot start"
+file = "crates/bach-model/src/locker.rs"
+caught_by = "random"
+find = """
+        let mut acts = self.guard_ended(run, now);
+        acts.extend(self.reconsider());
+        acts
+"""
+replace = """
+        self.guard_ended(run, now)
+"""
+
+[[bug]]
+name = "Bach's own lock cannot be brought in when the settings name no lock program"
+file = "crates/bach-model/src/locker.rs"
+caught_by = "scenarios"
+find = """by_hand.is_none() && self.configured.is_none() && !self.own_works()"""
+replace = """by_hand.is_none() && self.configured.is_none()"""
+
+[[bug]]
+name = "a lock is taken although nobody can be started for it"
+file = "crates/bach-model/src/locker.rs"
+caught_by = "scenarios"
+find = """by_hand.is_none() && self.configured.is_none() && !self.own_works()"""
+replace = """by_hand.is_none() && self.configured.is_none() && !self.own_works() && self.away"""
+
+[[bug]]
+name = "the program of the next lock is told as if the failures of this one counted"
+file = "crates/bach-model/src/locker.rs"
+caught_by = "scenarios"
+find = """next.starts_afresh();"""
+replace = """next.kept.clone_from(&next.configured);"""
+
+[[bug]]
+name = "who follows a lock program is told without its own failure"
+file = "crates/bach-model/src/locker.rs"
+caught_by = "scenarios"
+find = """after.blame(who, Failure::Gone);"""
+replace = """after.keyed();"""
+
+[[bug]]
+name = "Bach's own lock that has the lock after all is still thought not to work"
+file = "crates/bach-model/src/locker.rs"
+caught_by = "scenarios"
+find = """Who::Own => self.own = true,"""
+replace = """Who::Own => {}"""
+
+[[bug]]
+name = "a lock program that has the lock after all is still thought not to fit"
+file = "crates/bach-model/src/locker.rs"
+caught_by = "scenarios"
+find = """Who::Named(_) => self.note_the_kept(true),"""
+replace = """Who::Named(_) => {}"""
+
+[[bug]]
+name = "a lock program run by hand vouches for the one of the settings"
+file = "crates/bach-model/src/locker.rs"
+caught_by = "scenarios"
+find = """Who::ByHand(_) => {}"""
+replace = """Who::ByHand(_) => self.note_the_kept(true),"""
+
+[[bug]]
+name = "a guard that runs after all is still thought not to start"
+file = "crates/bach-model/src/locker.rs"
+caught_by = "scenarios"
+find = """
+        self.guard_starts = true;
+        self.reconsider()
+"""
+replace = """
+        self.reconsider()
+"""
+
+[[bug]]
+name = "a guard that runs after all changes nothing for who waits"
+file = "crates/bach-model/src/locker.rs"
+caught_by = "scenarios"
+find = """
+        self.guard_starts = true;
+        self.reconsider()
+"""
+replace = """
+        self.guard_starts = true;
+        Vec::new()
+"""
+
+[[bug]]
+name = "Bach's own lock stands in although its guard cannot check a password"
+file = "crates/bach-model/src/locker.rs"
+caught_by = "scenarios"
+find = """self.guard_starts && self.guard_checks"""
+replace = """self.guard_starts"""
+
+[[bug]]
+name = "a guard that did not start for a look is thought to check a password again"
+file = "crates/bach-model/src/locker.rs"
+caught_by = "scenarios"
+find = """
+        if self.guard_starts {
+            self.guard_checks = look == Look::Checks;
+        }
+"""
+replace = """
+        self.guard_checks = look != Look::CannotCheck;
+"""
+
+[[bug]]
+name = "a guard that is asked again is still thought not to check a password"
+file = "crates/bach-model/src/locker.rs"
+caught_by = "scenarios"
+find = """self.guard_checks = look == Look::Checks;"""
+replace = """self.guard_checks &= look == Look::Checks;"""
+
+[[bug]]
+name = "what a look of the guard finds changes nothing for who waits"
+file = "crates/bach-model/src/locker.rs"
+caught_by = "scenarios"
+find = """
+            self.guard_checks = look == Look::Checks;
+        }
+        self.reconsider()
+"""
+replace = """
+            self.guard_checks = look == Look::Checks;
+        }
+        Vec::new()
+"""
+
+[[bug]]
+name = "a guard that could not check a password is held against it after the opening"
+file = "crates/bach-model/src/locker.rs"
+caught_by = "scenarios"
+find = """
+        self.guard_starts = true;
+        self.guard_checks = true;
+"""
+replace = """
+        self.guard_starts = true;
+"""
+
+[[bug]]
+name = "Bach's own lock that the settings name is not started again when it did not start once"
+file = "crates/bach-model/src/locker.rs"
+caught_by = "scenarios"
+find = """kept.map(|kept| kept.rules.contract().map_or(Who::Own, Who::Named))"""
+replace = """kept.and_then(|kept| kept.rules.contract().map(Who::Named))"""
+
+[[bug]]
+name = "a window moved while it grows open shows its content at full size at once"
+file = "crates/bach-model/src/motion.rs"
+caught_by = "scenarios"
+find = 'Some(course) if sized || !resized => track'
+replace = 'Some(course) if sized && resized => track'
+
+[[bug]]
+name = "a window asked again on its way forgets what is seen of its old picture"
+file = "crates/bach-model/src/motion.rs"
+caught_by = "scenarios"
+find = 'Some(true) if moves && seen => {'
+replace = 'Some(true) if moves && seen && wanted.mixed => {'
+
+[[bug]]
+name = "an old picture is shown to an app that answers much later"
+file = "crates/bach-model/src/motion.rs"
+caught_by = "scenarios"
+find = 'now.since(self.asked) < OLD_WAITS'
+replace = 'now.since(self.asked) < OLD_WAITS * 1000.0'
+
+[[bug]]
+name = "a window is copied for each size while it is dragged"
+file = "crates/bach-model/src/motion.rs"
+caught_by = "scenarios"
+find = 'self.glides = pace(Animation::Move).is_some() && glides;'
+replace = 'self.glides = pace(Animation::Move).is_some() || glides;'
+
+[[bug]]
+name = "a window kept on a screen that is dark stands on another one"
+file = "crates/bach-model/src/windows.rs"
+caught_by = "scenarios"
+find = 'Some(only) => screens.find(|spot| spot.place == *only)?,'
+replace = 'Some(only) => screens.max_by_key(|spot| spot.place == *only)?,'
+
+[[bug]]
+name = "a window kept on another screen stops the workspaces from passing by"
+file = "crates/bach-model/src/motion/slide.rs"
+caught_by = "scenarios"
+find = """
+                    && one.may_be_on(strip.spot.place)
+"""
+replace = ''
+
+[[bug]]
+name = "a key goes on repeating when the session is locked"
+file = "crates/bach-model/src/bindings.rs"
+caught_by = "random"
+find = '''
+        if locked != self.locked {
+            self.repeat = None;
+        }'''
+replace = ''
+
+[[bug]]
+name = "a window hears the keys while the overview is open"
+file = "crates/bach-model/src/windows.rs"
+caught_by = "scenarios"
+find = 'self.keyboard().filter(|_| !self.has_an_overview())'
+replace = 'self.keyboard()'
+
+[[bug]]
+name = "a window hears the pointer on a screen that shows its overview"
+file = "crates/bach-model/src/windows.rs"
+caught_by = "scenarios"
+find = 'windows.retain(|one| !self.shows_over(one.on));'
+replace = ''
+
+[[bug]]
+name = "an overview opens again in every round after it was closed"
+file = "crates/bach-model/src/motion/overview.rs"
+caught_by = "scenarios"
+find = 'Overview::Runs { open, .. } => open.then_some(Overview::Open),'
+replace = 'Overview::Runs { .. } => Some(Overview::Open),'
+
+[[bug]]
+name = "a hand that takes hold of a moving overview makes it jump"
+file = "crates/bach-model/src/motion/overview.rs"
+caught_by = "scenarios"
+find = 'let from = *self.held.get_or_insert(seen);'
+replace = 'let from = *self.held.get_or_insert(self.share.stands[0] * seen.signum());'
+
+[[bug]]
+name = "the overview jumps when another workspace is chosen on the way"
+file = "crates/bach-model/src/motion/overview.rs"
+caught_by = "scenarios"
+find = '(_, Some(before), Some(pace)) if switched => {'
+replace = '(_, Some(before), Some(pace)) if switched && jumps => {'
+
+[[bug]]
+name = "a hidden window of the active workspace is missing in the overview"
+file = "crates/bach-model/src/motion/overview.rs"
+caught_by = "scenarios"
+find = 'stays != place || homes.contains(&home)'
+replace = 'stays != place || home != active && homes.contains(&home)'
+
+[[bug]]
+name = "a window kept on another screen is seen on the card of its workspace"
+file = "crates/bach-model/src/workspaces.rs"
+caught_by = "scenarios"
+find = 'only.or(home.map(|(_, stays)| stays))'
+replace = 'home.map(|(_, stays)| stays).or(only)'
+
+[[bug]]
+name = "no window hears the keys although the active workspace has no card"
+file = "crates/bach-model/src/workspaces.rs"
+caught_by = "scenarios"
+find = 'cards.peek().is_some() && cards.all(|has| has)'
+replace = 'cards.peek().is_some() && cards.any(|_| true)'
+
+[[bug]]
+name = "a window kept on the screen is cut at the edge of its card"
+file = "crates/bach-model/src/motion/overview.rs"
+caught_by = "scenarios"
+find = 'let sheet = if whole { Some(from) } else { to };'
+replace = 'let sheet = if whole { to } else { to };'
+
+[[bug]]
+name = "a bar loses the plain click to the window manager"
+file = "crates/bach-model/src/bindings.rs"
+caught_by = "scenarios"
+find = 'if mods == Mods::NONE {'
+replace = 'if false && mods == Mods::NONE {'
+
+[[bug]]
+name = "a screen profile fits although another monitor is there as well"
+file = "crates/bach-model/src/profiles.rs"
+caught_by = "scenarios"
+find = 'monitors.len() == here.len() && '
+replace = ''
+
+[[bug]]
+name = "a screen profile fits when one of its monitors is there"
+file = "crates/bach-model/src/profiles.rs"
+caught_by = "scenarios"
+find = 'monitors.iter().all('
+replace = 'monitors.iter().any('
+
+[[bug]]
+name = "another screen profile leaves the trial running"
+file = "crates/bach-model/src/commanded.rs"
+caught_by = "scenarios"
+find = '''
+        let ended = self.revert();
+        let before = std::mem::replace'''
+replace = '''
+        let ended = self.trial.is_some();
+        let before = std::mem::replace'''
+
+[[bug]]
+name = "a switch of the screen profile ends when a change made with it is undone"
+file = "crates/bach-model/src/commanded.rs"
+caught_by = "scenarios"
+find = "!trial.switches && "
+replace = ""
+
+[[bug]]
+name = "a main screen that was only tried stays in the list"
+file = "crates/bach-model/src/commanded.rs"
+caught_by = "scenarios"
+find = "before.unwrap_or(&self.now).main"
+replace = "before.filter(|_| false).unwrap_or(&self.now).main"
+
+[[bug]]
+name = "a chosen main screen that is unplugged stays on trial"
+file = "crates/bach-model/src/commanded.rs"
+caught_by = "scenarios"
+find = "if self.main_on_trial() == Some(name) {"
+replace = "if self.main_on_trial() == Some(name) && trial.switches {"
+
+[[bug]]
+name = "a named login program that fails never makes room for ours"
+file = "crates/bach-model/src/greeter.rs"
+caught_by = "random"
+find = "if named.failures >= FAILS_BEFORE_OURS || self.failures + 1 >= FAILURES {"
+replace = "if self.failures + 1 >= FAILURES {"
+
+[[bug]]
+name = "a login program that does not fit is started again"
+file = "crates/bach-model/src/greeter.rs"
+caught_by = "random"
+find = "self.named.filter(|named| named.fits)"
+replace = "self.named.filter(|named| named.fits || !self.own)"
+
+[[bug]]
+name = "the last start of a login goes to the named program"
+file = "crates/bach-model/src/greeter.rs"
+caught_by = "scenarios"
+find = "if named.failures >= FAILS_BEFORE_OURS || self.failures + 1 >= FAILURES {"
+replace = "if named.failures >= FAILS_BEFORE_OURS {"
+
+[[bug]]
+name = "our own login screen that does not fit is started again"
+file = "crates/bach-model/src/greeter.rs"
+caught_by = "random"
+find = "            (Greets::Own, Failure::Misfit, _) => self.own = false,\n"
+replace = ""
+
+[[bug]]
+name = "a login that failed five times goes on"
+file = "crates/bach-model/src/greeter.rs"
+caught_by = "random"
+find = """
+        let Some(pause) = pause else {
+            return self.finish(LoginEnd::GaveUp);
+        };
+        self.waits("""
+replace = """
+        let pause = pause.unwrap_or(4_000);
+        self.waits("""
+
+[[bug]]
+name = "a login program that failed is started again without a pause"
+file = "crates/bach-model/src/greeter.rs"
+caught_by = "random"
+find = "self.waits(now.after(if at_once { 0 } else { pause }), now)"
+replace = "self.waits(now.after(if at_once { 0 } else { pause / 2 }), now)"
+
+[[bug]]
+name = "the login screen that follows a misfit waits"
+file = "crates/bach-model/src/greeter.rs"
+caught_by = "random"
+find = "self.waits(now.after(if at_once { 0 } else { pause }), now)"
+replace = "self.waits(now.after(if at_once { pause } else { pause }), now)"
+
+[[bug]]
+name = "the end of an earlier login program counts for the one that runs"
+file = "crates/bach-model/src/greeter.rs"
+caught_by = "random"
+find = """
+        if self.runs(run) {
+            self.failed(failure, now)"""
+replace = """
+        if self.runs(run) || run < self.last {
+            self.failed(failure, now)"""
+
+[[bug]]
+name = "the end of an earlier guard ends the login program"
+file = "crates/bach-model/src/greeter.rs"
+caught_by = "random"
+find = """
+        if self.guard != Some(run) {
+            return Vec::new();
+        }"""
+replace = """
+        if self.guard < Some(run) {
+            return Vec::new();
+        }"""
+
+[[bug]]
+name = "a login program outlives its guard"
+file = "crates/bach-model/src/greeter.rs"
+caught_by = "random"
+find = """
+        if self.alive().is_some() {
+            acts.extend(self.follow(false, now));
+        }
+"""
+replace = ""
+
+[[bug]]
+name = "a guard of the login that died is no failure"
+file = "crates/bach-model/src/greeter.rs"
+caught_by = "random"
+find = "acts.extend(self.follow(false, now));"
+replace = "acts.extend(self.begin_anew(now));"
+
+[[bug]]
+name = "a guard may let login programs go without end"
+file = "crates/bach-model/src/greeter.rs"
+caught_by = "random"
+find = """
+        if self.let_go {
+            return self.failed(Failure::Gone, now);
+        }
+"""
+replace = ""
+
+[[bug]]
+name = "after a sleep the guard may not let a login program go"
+file = "crates/bach-model/src/greeter.rs"
+caught_by = "random"
+find = "        self.asleep = false;\n        self.let_go = false;"
+replace = "        self.asleep = false;"
+
+[[bug]]
+name = "a login program is started while the machine falls asleep"
+file = "crates/bach-model/src/greeter.rs"
+caught_by = "random"
+find = "Standing::Waiting { at, who } if now >= at && !self.asleep => self.start(who, now),"
+replace = "Standing::Waiting { at, who } if now >= at => self.start(who, now),"
+
+[[bug]]
+name = "nothing starts the login program after a sleep"
+file = "crates/bach-model/src/greeter.rs"
+caught_by = "random"
+find = "Standing::Waiting { at, .. } if !self.asleep => Some(at),"
+replace = "Standing::Waiting { .. } if !self.asleep => None,"
+
+[[bug]]
+name = "a sleep counts as a failure of the login program"
+file = "crates/bach-model/src/greeter.rs"
+caught_by = "random"
+find = """
+        self.asleep = true;
+        self.begin_anew(now)"""
+replace = """
+        self.asleep = true;
+        self.failed(Failure::Gone, now)"""
+
+[[bug]]
+name = "a login that shows nothing stays for good"
+file = "crates/bach-model/src/greeter.rs"
+caught_by = "random"
+find = "            return self.failed(Failure::Gone, now);\n        }\n        match self.standing {"
+replace = "            self.unseen = None;\n        }\n        match self.standing {"
+
+[[bug]]
+name = "a new login program inherits the wait of the one before"
+file = "crates/bach-model/src/greeter.rs"
+caught_by = "random"
+find = """
+        self.unseen = None;
+        self.alive()"""
+replace = """
+        self.alive()"""
+
+[[bug]]
+name = "what the last login program showed counts for the next"
+file = "crates/bach-model/src/greeter.rs"
+caught_by = "random"
+find = """
+        if self.glance == Glance::Login {
+            self.glance = Glance::Nothing;
+        }
+"""
+replace = ""
+
+[[bug]]
+name = "a login on dark screens has only 30 seconds"
+file = "crates/bach-model/src/greeter.rs"
+caught_by = "random"
+find = "(Standing::Runs { .. }, Glance::Nothing) => self.unseen.or(Some(now)),"
+replace = "(Standing::Runs { .. }, Glance::Nothing | Glance::AllDark) => self.unseen.or(Some(now)),"
+
+[[bug]]
+name = "each look at an empty screen gives the login another 30 seconds"
+file = "crates/bach-model/src/greeter.rs"
+caught_by = "random"
+find = "(Standing::Runs { .. }, Glance::Nothing) => self.unseen.or(Some(now)),"
+replace = "(Standing::Runs { .. }, Glance::Nothing) => Some(now),"
+
+[[bug]]
+name = "a guard that is gone starts a session"
+file = "crates/bach-model/src/greeter.rs"
+caught_by = "random"
+find = """
+        if self.guard == Some(guard) {
+            self.finish(outcome)"""
+replace = """
+        if guard <= self.last {
+            self.finish(outcome)"""
+
+[[bug]]
+name = "a login that nobody can use stays as long as the guard repeats it"
+file = "crates/bach-model/src/greeter.rs"
+caught_by = "scenarios"
+find = "self.unable = self.unable.or(Some(now.after(REASON_SHOWN_MS)));"
+replace = "self.unable = Some(now.after(REASON_SHOWN_MS));"
+
+[[bug]]
+name = "the login goes on after its end"
+file = "crates/bach-model/src/greeter.rs"
+caught_by = "random"
+find = """
+        if matches!(self.standing, Standing::Finished(_)) {
+            return Vec::new();
+        }
+        let mut acts = self.end_program();"""
+replace = """
+        let mut acts = self.end_program();"""
+
+[[bug]]
+name = "a login that is over leaves its guard behind"
+file = "crates/bach-model/src/greeter.rs"
+caught_by = "random"
+find = """
+        acts.extend(self.end_guard());
+        self.unable = None;"""
+replace = """
+        self.unable = None;"""
+
+[[bug]]
+name = "a login without a starter waits for good"
+file = "crates/bach-model/src/greeter.rs"
+caught_by = "random"
+find = """
+        if !self.starts {
+            return self.finish(LoginEnd::Failed);
+        }
+"""
+replace = ""
+
+[[bug]]
+name = "the 30 seconds of a login program begin before it is started"
+file = "crates/bach-model/src/greeter.rs"
+caught_by = "random"
+find = "            self.unseen = Some(now);"
+replace = "            self.unseen = self.unseen.or(Some(now));"
+
+[[bug]]
+name = "a login without a starter fails also when no program is left that fits"
+file = "crates/bach-model/src/greeter.rs"
+caught_by = "scenarios"
+find = """
+        let Some(who) = self.choice() else {
+            return self.finish(LoginEnd::GaveUp);
+        };"""
+replace = """
+        let Some(who) = self.choice().filter(|_| self.starts) else {
+            let is_gone = !self.starts;
+            return self.finish(if is_gone { LoginEnd::Failed } else { LoginEnd::GaveUp });
+        };"""
+
+[[bug]]
+name = "a held screen loses its age"
+file = "crates/bach-model/src/main_screen.rs"
+caught_by = "scenarios"
+find = '.retain(|place| shown.contains(place) || held.contains(place));'
+replace = '.retain(|place| shown.contains(place));'
+
+[[bug]]
+name = "another main screen opens no round"
+file = "crates/bach-model/src/rounds.rs"
+caught_by = "scenarios"
+find = '''
+            || self.told_main != Some(self.main_to_tell(&self.shows()))
+'''
+replace = ''
+
+[[bug]]
+name = "a held screen can be the main one while another is lit"
+file = "crates/bach-model/src/rounds.rs"
+caught_by = "random"
+find = '''
+            .map(|spot| spot.place)
+            .filter(|place| !self.held.contains(place))
+            .take(SCREENS)
+'''
+replace = '''
+            .map(|spot| spot.place)
+            .take(SCREENS)
+'''
+
+[[bug]]
+name = "a round is late for the time in which Bach stood still"
+file = "crates/bach-model/src/rounds.rs"
+caught_by = "scenarios"
+find = 'round.began = round.began.after(given);'
+replace = ''

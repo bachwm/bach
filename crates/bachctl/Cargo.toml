@@ -1,0 +1,18 @@
+[package]
+name = "bachctl"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+license.workspace = true
+
+[dependencies]
+bach-config.workspace = true
+bach-file.workspace = true
+bach-status.workspace = true
+bach-version.workspace = true
+png.workspace = true
+rustix.workspace = true
+
+[lints]
+workspace = true

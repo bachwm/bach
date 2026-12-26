@@ -1,0 +1,40 @@
+[package]
+name = "bach-core"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+license.workspace = true
+
+[[bin]]
+name = "bach"
+path = "src/main.rs"
+
+[dependencies]
+bach-config.workspace = true
+bach-file.workspace = true
+bach-model.workspace = true
+bach-status.workspace = true
+bach-version.workspace = true
+calloop.workspace = true
+libloading.workspace = true
+rustix.workspace = true
+smithay.workspace = true
+wayland-scanner.workspace = true
+wayland-server.workspace = true
+xcursor.workspace = true
+zbus.workspace = true
+
+[dev-dependencies]
+bach-lock.workspace = true
+bach-logout.workspace = true
+bach-screenshot.workspace = true
+png.workspace = true
+rustix = { workspace = true, features = ["event", "process", "pty"] }
+
+[[test]]
+name = "guard"
+harness = false
+
+[lints]
+workspace = true
