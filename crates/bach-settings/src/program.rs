@@ -28,7 +28,7 @@ use wayland_protocols::xdg::shell::client::xdg_wm_base::XdgWmBase;
 
 use crate::bach::{Bach, NOT_THERE, News};
 use crate::keys::Keys;
-use crate::page::{Does, Page, Spot};
+use crate::page::{Does, Page, Spot, Tab, Worn};
 use crate::painter::Painter;
 use crate::plan::{Fitted, Plan, plan};
 use crate::sheets::{Behind, fall_behind, filled};
@@ -71,6 +71,14 @@ fn says(line: &str) {
     let _ = writeln!(io::stderr(), "bach-settings: {line}");
 }
 
+fn worn(theme: &Followed) -> Worn {
+    Worn {
+        themes: theme.offers(),
+        name: theme.name().to_owned(),
+        mode: theme.mode(),
+    }
+}
+
 fn begins(
     wayland: &Connection,
     socket: Option<PathBuf>,
@@ -86,7 +94,7 @@ fn begins(
     let surface = compositor.create_surface(&handle, ());
     let window = shell.get_xdg_surface(&surface, &handle, ());
     let toplevel = window.get_toplevel(&handle, ());
-    toplevel.set_title(speech.text("displays"));
+    toplevel.set_title(speech.text("settings"));
     toplevel.set_app_id("bach-settings".to_owned());
     let viewporter: Option<WpViewporter> = globals.bind(&handle, 1..=1, ()).ok();
     let fractions: Option<WpFractionalScaleManagerV1> = globals.bind(&handle, 1..=1, ()).ok();
@@ -97,6 +105,7 @@ fn begins(
     let _: WlSeat = globals.bind(&handle, 1..=9, ()).map_err(missing)?;
     let now = Instant::now();
     let mut page = Page::with(Rc::new(speech));
+    page.worn = worn(&theme);
     if socket.is_none() {
         page.is_lost(NOT_THERE);
     }
@@ -200,8 +209,9 @@ impl Program {
         self.now = now;
         if now >= self.looks_at {
             self.looks_at = now + LOOKS_EVERY;
-            if self.theme.looks(says) {
+            if self.theme.looks(says) || self.page.tab == Tab::Colours {
                 self.painter.wears(self.theme.colours_of(Part::Settings));
+                self.page.worn = worn(&self.theme);
             }
         }
         let news = self.bach.as_mut().map(|bach| bach.goes_on(now));
@@ -292,6 +302,14 @@ impl Program {
     }
 
     fn asks(&mut self, does: Option<Does>, now: Instant) {
+        if let Some((name, mode)) = self.page.picked.take() {
+            let saved = self.theme.picks(&name, mode);
+            if let Err(why) = &saved {
+                says(why);
+            }
+            self.page.saved = Some(saved);
+            self.looks_at = now;
+        }
         let (Some(does), Some(bach)) = (does, &mut self.bach) else {
             return;
         };

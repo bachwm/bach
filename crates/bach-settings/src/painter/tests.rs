@@ -3,7 +3,7 @@ use std::time::Instant;
 use bach_theme::BUILT_IN;
 
 use super::*;
-use crate::page::{List, Page, Spot};
+use crate::page::{List, Page, Spot, Tab, Worn};
 use crate::plan::plan;
 use crate::told::tests::{big, lap, read, side, told};
 
@@ -63,6 +63,16 @@ fn a_changed_part_drawn_anew_gives_the_same_picture_as_all_of_it() {
         page.grabs(5, (500.0, 100.0), now);
         page.drags((530.0, 120.0));
         check(&page, "a drag");
+        page.drag = None;
+        page.press(Spot::Tab(Tab::Colours), now);
+        check(&page, "the other page");
+        page.worn = Worn {
+            themes: vec![("aurora", BUILT_IN), ("gilt", BUILT_IN)],
+            ..Worn::default()
+        };
+        check(&page, "the themes");
+        page.worn.name = "gilt".to_owned();
+        check(&page, "another theme");
     }
 }
 

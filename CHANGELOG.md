@@ -15,7 +15,7 @@ The first version, a beta for Arch Linux.
 - A menu to lock, log out, sleep, restart or shut down, on Super and Escape. Before anything ends, the apps are asked to close.
 - A lock screen, which also locks before the computer sleeps, and a login screen that you can switch on.
 - Screenshots with a small editor, and sharing of screens and windows.
-- Light and dark colours for Bach and for the apps. Bach starts in Aurora, green to violet. `theme` in `theme.kdl` picks one of eight others, and in `bach-desktop` the wallpaper changes with it.
+- Light and dark colours for Bach and for the apps. Bach starts in Aurora, green to violet. The settings window has a page with eight other themes and with dark or light, one click each; `theme` and `mode` in `theme.kdl` do the same. In `bach-desktop` the wallpaper changes with the theme.
 - `bach-desktop` brings a bar, a launcher, a terminal, notifications and a wallpaper.
 - `bachctl doctor` looks at the whole setup and says what is wrong.
 - Bach's own windows and screens speak English, Russian and Hebrew.

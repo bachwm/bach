@@ -3,7 +3,9 @@ use std::rc::Rc;
 use serde_json::{Value, json};
 
 use super::*;
-use crate::page::Key;
+use bach_theme::BUILT_IN;
+
+use crate::page::{Key, Worn};
 use crate::told::tests::{big, lap, read, side, told, with_main, with_profiles};
 
 fn faces() -> Faces {
@@ -76,31 +78,34 @@ fn a_dropped_screen_goes_back_in_the_picture_when_bach_told_nothing_new() {
     assert_eq!(spots(&page, end), before);
 }
 
+fn all_apart(plan: &Plan, board: (f32, f32)) {
+    for (at, (spot, area)) in plan.spots.iter().enumerate() {
+        assert!(
+            area.x >= 0.0 && area.right() <= board.0,
+            "{spot:?} {area:?}"
+        );
+        assert!(
+            area.y >= 0.0 && area.bottom() <= board.1,
+            "{spot:?} {area:?}"
+        );
+        for (other, there) in plan.spots.iter().skip(at + 1) {
+            let apart = area.right() <= there.x
+                || there.right() <= area.x
+                || area.bottom() <= there.y
+                || there.bottom() <= area.y;
+            assert!(apart, "{spot:?} {other:?}");
+        }
+        assert_eq!(plan.at(area.middle()), Some(*spot));
+    }
+}
+
 #[test]
 fn everything_stands_on_the_board_and_no_two_spots_lie_over_each_other() {
     let faces = faces();
     for board in [WIDE, NARROW] {
         for monitors in [vec![big()], vec![big(), side()], vec![big(), side(), lap()]] {
             let (page, now) = page(&with_main(told(monitors), 5, true));
-            let plan = plan(&page, &faces, board, now);
-            for (at, (spot, area)) in plan.spots.iter().enumerate() {
-                assert!(
-                    area.x >= 0.0 && area.right() <= board.0,
-                    "{spot:?} {area:?}"
-                );
-                assert!(
-                    area.y >= 0.0 && area.bottom() <= board.1,
-                    "{spot:?} {area:?}"
-                );
-                for (other, there) in plan.spots.iter().skip(at + 1) {
-                    let apart = area.right() <= there.x
-                        || there.right() <= area.x
-                        || area.bottom() <= there.y
-                        || there.bottom() <= area.y;
-                    assert!(apart, "{spot:?} {other:?}");
-                }
-                assert_eq!(plan.at(area.middle()), Some(*spot));
-            }
+            all_apart(&plan(&page, &faces, board, now), board);
         }
     }
 }
@@ -198,7 +203,8 @@ fn without_bach_or_without_a_screen_the_window_says_so() {
     page.hears(read(&told(vec![])), now);
     let plan = plan(&page, &faces(), WIDE, now);
     assert!(says(&plan, "No screen is plugged in"));
-    assert_eq!(plan.order(), [Spot::Close]);
+    let tabs = [Tab::Displays, Tab::Colours].map(Spot::Tab);
+    assert_eq!(plan.order(), [tabs[0], tabs[1], Spot::Close]);
 }
 
 #[test]
@@ -213,7 +219,9 @@ fn the_window_can_be_closed_over_a_question_but_the_keys_answer_that_first() {
     }
     let (page, now) = page(&with_profiles(told(vec![big(), side()]), None));
     let order = plan(&page, &faces(), WIDE, now).order();
-    assert_eq!(order[..2], [Spot::Opens(List::Profiles), Spot::Close]);
+    let [displays, colours] = [Tab::Displays, Tab::Colours].map(Spot::Tab);
+    let first = [Spot::Opens(List::Profiles), displays, colours, Spot::Close];
+    assert_eq!(order[..4], first);
 }
 
 fn on_the_board(plan: &Plan, board: (f32, f32)) {
@@ -449,6 +457,48 @@ fn in_every_language_the_lists_and_the_questions_fit() {
             page.hears(read(main), now);
             checks(&page);
             assert!(plan(&page, &faces, board, now).area(Spot::Keep).is_some());
+        }
+    });
+}
+
+#[test]
+fn in_every_language_the_page_of_the_colours_offers_every_theme_and_fits() {
+    let faces = faces();
+    let themes: Vec<_> = bach_theme::BROUGHT.map(|name| (name, BUILT_IN)).into();
+    in_each_language_and_layout(|speech, board| {
+        let now = Instant::now();
+        let mut page = Page::with(Rc::clone(speech));
+        page.press(Spot::Tab(Tab::Colours), now);
+        page.worn = Worn {
+            themes: themes.clone(),
+            name: "gilt".to_owned(),
+            mode: Shade::Light,
+        };
+        for saved in [None, Some(Ok(())), Some(Err("theme.kdl:2 ".repeat(40)))] {
+            page.saved = saved;
+            let plan = plan(&page, &faces, board, now);
+            fits(&plan, &faces, board);
+            all_apart(&plan, board);
+            let shown = bach_theme::BROUGHT.into_iter().map(Spot::Theme);
+            let modes = [Shade::Dark, Shade::Light].map(Spot::Mode);
+            for spot in shown.chain(modes).chain([Spot::Close]) {
+                assert!(plan.area(spot).is_some(), "{spot:?}");
+            }
+            let chosen: Vec<bool> = plan
+                .shapes
+                .iter()
+                .filter_map(|shape| match shape {
+                    Shape::Desk {
+                        chosen, colours, ..
+                    } => {
+                        assert_eq!(*colours, BUILT_IN.light);
+                        Some(*chosen)
+                    }
+                    _ => None,
+                })
+                .collect();
+            let gilt = bach_theme::BROUGHT.map(|name| name == "gilt");
+            assert_eq!(chosen, gilt);
         }
     });
 }

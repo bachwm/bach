@@ -13,11 +13,11 @@ mod bach {
     use bach_core::{Canvas, Server};
     use bach_look::Faces;
     use bach_model::{DeviceId, PlaceId, Point, Size, Spot};
-    use bach_settings::page::{Key, List, Page, Spot as On};
+    use bach_settings::page::{Key, List, Page, Spot as On, Tab, Worn};
     use bach_settings::painter::Painter;
     use bach_settings::plan::{Fitted, Plan, plan};
     use bach_settings::told::{Refused, State, Turn};
-    use bach_theme::{BUILT_IN, Colours};
+    use bach_theme::{BUILT_IN, Colours, Followed, Shade};
     use serde_json::{Value, json};
     use wayland_client::Connection;
 
@@ -444,6 +444,35 @@ mod bach {
         fs::remove_dir_all(&config).unwrap();
         stage.colours = BUILT_IN.dark;
         stage.reads("the usual colours again");
+    }
+
+    #[test]
+    fn a_click_picks_the_mode_and_saves_it_also_without_bach() {
+        let mut stage = Stage::on(ROOM, false);
+        stage.page.is_lost("lost-no-session");
+        stage.reads("a session without Bach's socket");
+        let config = stage.control.path.with_extension("config");
+        stage.clicks(On::Tab(Tab::Colours));
+        stage.page.press(On::Tab(Tab::Colours), Instant::now());
+        stage.page.under = Some(On::Tab(Tab::Colours));
+        stage.page.worn = Worn {
+            themes: Followed::named(|name| {
+                (name == "XDG_CONFIG_HOME").then(|| config.clone().into_os_string())
+            })
+            .offers(),
+            name: "aurora".to_owned(),
+            mode: Shade::Dark,
+        };
+        stage.reads("the page of the colours");
+        stage.clicks(On::Mode(Shade::Light));
+        stage.page.under = Some(On::Mode(Shade::Light));
+        stage.page.worn.mode = Shade::Light;
+        stage.page.saved = Some(Ok(()));
+        stage.colours = BUILT_IN.light;
+        stage.reads("the light mode");
+        let saved = fs::read_to_string(config.join("bach/theme.kdl")).unwrap();
+        assert_eq!(saved, "version 1\ntheme \"aurora\"\nmode light\n");
+        fs::remove_dir_all(&config).unwrap();
     }
 
     #[test]

@@ -2,9 +2,11 @@ use std::time::{Duration, Instant};
 
 use bach_look::{Face, Faces, LONGEST, steered};
 
+use bach_theme::{Colours, Shade};
+
 use crate::desk::{Stand, Way};
 use crate::dialog::{About, Dialog};
-use crate::page::{Line, List, PROFILES_SHOWN, Page, ROWS_SHOWN, Row, Spot, scrolling};
+use crate::page::{Line, List, PROFILES_SHOWN, Page, ROWS_SHOWN, Row, Spot, Tab, scrolling};
 use crate::told::{Monitor, State, Turn};
 use crate::words::{self, Speech};
 
@@ -33,7 +35,14 @@ const DIALOG_REST: f32 = 206.0;
 const TITLE_LINE: f32 = 32.0;
 const TITLE_MIDDLE: f32 = 41.5;
 const COUNTER: f32 = 80.0;
+const TABS: [(&str, Tab); 2] = [("displays", Tab::Displays), ("colours", Tab::Colours)];
+const TAB: f32 = 48.0;
+const DESKS_TOP: f32 = 88.0;
+const DESK_NAME: f32 = 34.0;
+const DESK_GAP: f32 = 14.0;
+const NOTE: f32 = 46.0;
 const PROFILE_WIDE: f32 = 300.0;
+const PROFILE_NARROW: f32 = 268.0;
 const PROFILE_FIELD: f32 = 48.0;
 const CLOSE: f32 = PROFILE_FIELD;
 const CLOSE_GAP: f32 = 10.0;
@@ -138,6 +147,11 @@ pub enum Shape {
         area: Area,
         chosen: bool,
         ghost: bool,
+    },
+    Desk {
+        area: Area,
+        colours: Colours,
+        chosen: bool,
     },
     Text {
         text: String,
@@ -247,20 +261,14 @@ pub fn plan(page: &Page, faces: &Faces, board: (f32, f32), now: Instant) -> Plan
         mirrored: page.speech.texts.run_leftwards(),
         plan: Plan::default(),
     };
-    planner.text(
-        &page.speech.text("displays"),
-        (30.0, TITLE_MIDDLE),
-        26.0,
-        Ink::White,
-        Side::Left,
-    );
-    match (&page.state, &page.line) {
-        (_, Line::Lost(why)) => {
+    match (page.tab, &page.state, &page.line) {
+        (Tab::Colours, ..) => planner.colours(),
+        (_, _, Line::Lost(why)) => {
             planner.says(why);
-            planner.close();
+            planner.head();
         }
-        (None, Line::Waiting) => {}
-        (Some(state), _) => planner.whole(state),
+        (_, None, Line::Waiting) => planner.head(),
+        (_, Some(state), _) => planner.whole(state),
     }
     planner.focus();
     planner.plan
@@ -270,7 +278,9 @@ impl Planner<'_> {
     fn draw(&mut self, mut shape: Shape) {
         match &mut shape {
             _ if !self.mirrored => {}
-            Shape::Plate { area, .. } | Shape::Screen { area, .. } => *area = self.placed(*area),
+            Shape::Plate { area, .. } | Shape::Screen { area, .. } | Shape::Desk { area, .. } => {
+                *area = self.placed(*area)
+            }
             Shape::Chevron { middle, .. } | Shape::Cross { middle } => {
                 middle.0 = self.board.0 - middle.0;
             }
@@ -380,12 +390,12 @@ impl Planner<'_> {
     fn whole(&mut self, state: &State) {
         if state.plugged().next().is_none() {
             self.says(&self.speech.text("no-screen"));
-            self.close();
+            self.head();
             return;
         }
         self.trouble(state);
         self.profile(state);
-        self.close();
+        self.head();
         self.as_it_is(|planner| planner.picture(state));
         self.asides(state);
         if let Some(monitor) = self.page.monitor() {
@@ -409,7 +419,11 @@ impl Planner<'_> {
                 None => return,
             },
         };
-        let text = self.cut(&text, 15.0, self.inside() - 8.0);
+        self.note(&text, ink);
+    }
+
+    fn note(&mut self, text: &str, ink: Ink) {
+        let text = self.cut(text, 15.0, self.inside() - 8.0);
         let at = (EDGE + 4.0, self.board.1 - 22.5);
         self.text(&text, at, 15.0, ink, Side::Left);
     }
@@ -418,23 +432,140 @@ impl Planner<'_> {
         let Some(profiles) = &state.profiles else {
             return;
         };
+        let wide = self.board == WIDE;
+        let width = if wide { PROFILE_WIDE } else { PROFILE_NARROW };
         let area = Area::new(
-            self.board.0 - EDGE - CLOSE - CLOSE_GAP - PROFILE_WIDE,
+            self.board.0 - EDGE - CLOSE - CLOSE_GAP - width,
             TITLE_MIDDLE - PROFILE_FIELD / 2.0,
-            PROFILE_WIDE,
+            width,
             PROFILE_FIELD,
         );
-        let at = (area.x - 14.0, TITLE_MIDDLE);
-        self.text(
-            &self.speech.text("profile"),
-            at,
-            15.0,
-            Ink::Quiet,
-            Side::Right,
-        );
+        if wide {
+            let at = (area.x - 14.0, TITLE_MIDDLE);
+            let label = self.speech.text("profile");
+            self.text(&label, at, 15.0, Ink::Quiet, Side::Right);
+        }
         let name = profiles.in_use.clone();
         let name = name.unwrap_or_else(|| words::automatic(self.speech, state));
         self.opener(area, List::Profiles, &name);
+    }
+
+    fn head(&mut self) {
+        let (high, gap) = if self.board == WIDE {
+            (26.0, 28.0)
+        } else {
+            (22.0, 22.0)
+        };
+        let mut x = 30.0;
+        for (name, tab) in TABS {
+            let label = self.speech.text(name);
+            let width = self.face.width(&label, high);
+            let (spot, on) = (Spot::Tab(tab), self.page.tab == tab);
+            let ink = if on || self.page.under == Some(spot) {
+                Ink::White
+            } else {
+                Ink::Quiet
+            };
+            self.text(&label, (x, TITLE_MIDDLE), high, ink, Side::Left);
+            if on {
+                let line = Area::new(x, TITLE_MIDDLE + 19.0, width, 3.0);
+                self.plate(line, 1.5, Fill::Glow, Edge::Nothing);
+            }
+            let top = TITLE_MIDDLE - TAB / 2.0;
+            self.spot(spot, Area::new(x - 10.0, top, width + 20.0, TAB));
+            x += width + gap;
+        }
+        self.close();
+    }
+
+    fn colours(&mut self) {
+        let page = self.page;
+        self.head();
+        let (columns, gap, high) = if self.board == WIDE {
+            (3, 20.0, 146.0)
+        } else {
+            (2, 16.0, 102.0)
+        };
+        let width = (self.inside() - gap * (columns - 1) as f32) / columns as f32;
+        let step = high + DESK_NAME + DESK_GAP;
+        for (at, (name, theme)) in page.worn.themes.iter().enumerate() {
+            let (row, column) = (at / columns, at % columns);
+            let left = EDGE + column as f32 * (width + gap);
+            let area = Area::new(left, DESKS_TOP + row as f32 * step, width, high);
+            let chosen = *name == page.worn.name;
+            let colours = match page.worn.mode {
+                Shade::Dark => theme.dark,
+                Shade::Light => theme.light,
+            };
+            self.draw(Shape::Desk {
+                area,
+                colours,
+                chosen,
+            });
+            let spot = Spot::Theme(name);
+            let ink = if chosen || page.under == Some(spot) {
+                Ink::White
+            } else {
+                Ink::Soft
+            };
+            let label = words::theme(name);
+            let y = area.bottom() + 21.0;
+            self.text(&label, (left + 4.0, y), 16.0, ink, Side::Left);
+            let room = width - self.face.width(&label, 16.0) - 24.0;
+            let about = self.speech.text(&format!("theme-{name}"));
+            let about = self.cut(&about, 14.0, room);
+            let right = (area.right() - 4.0, y);
+            self.text(&about, right, 14.0, Ink::Mint, Side::Right);
+            let whole = high + DESK_NAME;
+            self.spot(
+                spot,
+                Area {
+                    height: whole,
+                    ..area
+                },
+            );
+        }
+        let below = |number: usize| Area {
+            y: self.cell(number).y - ROWS_TOP,
+            ..self.cell(number)
+        };
+        let (first, second) = (below(0), below(1));
+        let top = self.board.1 - NOTE - second.bottom();
+        let modes = [
+            (
+                "dark",
+                Spot::Mode(Shade::Dark),
+                page.worn.mode == Shade::Dark,
+            ),
+            (
+                "light",
+                Spot::Mode(Shade::Light),
+                page.worn.mode == Shade::Light,
+            ),
+        ];
+        let area = self.about("mode", "mode-does", first, top);
+        self.segments(area.right() - 8.0, area.y + 8.0, &modes);
+        self.about("lock-and-login", "always-dark", second, top);
+        let (note, ink) = match &page.saved {
+            None => return,
+            Some(Ok(())) => (self.speech.text("saved"), Ink::Quiet),
+            Some(Err(why)) => (self.speech.about("not-saved", "why", why), Ink::Troubled),
+        };
+        self.note(&note, ink);
+    }
+
+    fn about(&mut self, name: &str, does: &str, area: Area, top: f32) -> Area {
+        let area = Area {
+            y: area.y + top,
+            ..area
+        };
+        self.plate(area, 18.0, Fill::White(0.045), Edge::Nothing);
+        let (left, (_, y)) = (area.x + 20.0, area.middle());
+        let label = self.speech.text(name);
+        self.text(&label, (left, y - 10.0), 16.0, Ink::Soft, Side::Left);
+        let does = self.speech.text(does);
+        self.text(&does, (left, y + 12.0), 13.0, Ink::Quiet, Side::Left);
+        area
     }
 
     fn close(&mut self) {

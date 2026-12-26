@@ -653,6 +653,12 @@ fn end(frames: Vec<Frame>) -> Result<Vec<Node>, Fault> {
     Ok(document.map(|frame| frame.nodes).unwrap_or_default())
 }
 
+pub(crate) fn after_the_value(text: &str, at: usize) -> usize {
+    let mut lexer = Lexer { text, pos: at };
+    let _ = lexer.next();
+    lexer.pos
+}
+
 pub(crate) fn parse(text: &str) -> Result<Vec<Node>, Fault> {
     check_characters(text)?;
     let mut lexer = Lexer::new(text);

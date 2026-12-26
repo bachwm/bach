@@ -21,9 +21,10 @@ const SCREEN_SHINES: f32 = 25.0;
 const SHINING: f32 = 0.45;
 const FAINT: f32 = 0.45;
 const AROUND: u32 = 2;
-const KEPT: usize = 12;
+const KEPT: usize = 16;
 const LONGEST: f32 = 8192.0;
 const RING_WIDE: f32 = 4.0;
+const BAR: f32 = 0.085;
 
 fn grown(part: Dots, most: Dots) -> Dots {
     let (x, y) = (part.x.saturating_sub(AROUND), part.y.saturating_sub(AROUND));
@@ -39,6 +40,7 @@ fn grown(part: Dots, most: Dots) -> Dots {
 enum Kind {
     Glow { round: u32, spread: u32 },
     Screen { chosen: bool },
+    Desk { colours: Colours, chosen: bool },
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -187,7 +189,9 @@ impl Painter {
     fn reaches(&self, shape: &Shape) -> Area {
         match shape {
             Shape::Plate { area, shines, .. } => area.inset(-(3.0 * shines + 2.0)),
-            Shape::Screen { area, .. } => area.inset(-(3.0 * SCREEN_SHINES + 2.0)),
+            Shape::Screen { area, .. } | Shape::Desk { area, .. } => {
+                area.inset(-(3.0 * SCREEN_SHINES + 2.0))
+            }
             Shape::Text {
                 text,
                 at: (x, y),
@@ -271,6 +275,27 @@ impl Painter {
                     self.screen(brush, area, round, *chosen);
                 }
             }
+            Shape::Desk {
+                area,
+                colours,
+                chosen,
+            } => {
+                let area = brush.placed(*area);
+                let round = SCREEN_ROUND * brush.unit;
+                if *chosen {
+                    self.shines(brush, area, round, SCREEN_SHINES * brush.unit);
+                }
+                let (colours, chosen) = (*colours, *chosen);
+                self.pictured(
+                    brush,
+                    area,
+                    Kind::Desk { colours, chosen },
+                    colours,
+                    |brush, area| {
+                        brush.desk(area, round, chosen);
+                    },
+                );
+            }
             Shape::Text {
                 text,
                 at,
@@ -353,9 +378,23 @@ impl Painter {
     }
 
     fn screen(&mut self, brush: &mut Brush<'_>, area: Area, round: f32, chosen: bool) {
-        let (unit, colours) = (brush.unit, brush.colours);
-        let margin = (RING_WIDE * unit).ceil() + 1.0;
+        let colours = brush.colours;
         let kind = Kind::Screen { chosen };
+        self.pictured(brush, area, kind, colours, |brush, area| {
+            brush.screen(area, round, chosen);
+        });
+    }
+
+    fn pictured(
+        &mut self,
+        brush: &mut Brush<'_>,
+        area: Area,
+        kind: Kind,
+        colours: Colours,
+        draws: impl FnOnce(&mut Brush<'_>, Area),
+    ) {
+        let unit = brush.unit;
+        let margin = (RING_WIDE * unit).ceil() + 1.0;
         self.stamps(brush, area, margin, kind, |stamp, margin| {
             let mut brush = Brush {
                 colours,
@@ -365,7 +404,7 @@ impl Painter {
                 top: 0.0,
             };
             let area = Area::new(margin, margin, area.width, area.height);
-            brush.screen(area, round, chosen);
+            draws(&mut brush, area);
             Some(())
         });
     }
@@ -529,6 +568,90 @@ impl Brush<'_> {
     }
 
     fn screen(&mut self, area: Area, round: f32, chosen: bool) {
+        self.lit(area, round, chosen, self.colours.glow);
+        if !chosen {
+            self.fills(area, round, &tinted(self.shade(), 0.38));
+            self.lined(area, round);
+        }
+    }
+
+    fn desk(&mut self, area: Area, round: f32, chosen: bool) {
+        self.lit(area, round, chosen, self.colours.accent_end);
+        let unit = self.unit;
+        let ground = if self.colours.is_dark() {
+            self.colours.background
+        } else {
+            self.colours.card
+        };
+        let [red, green, blue] = ground;
+        let bar = Color::from_rgba8(red, green, blue, 224);
+        let none = Color::from_rgba8(red, green, blue, 0);
+        let bar = LinearGradient::new(
+            Point::from_xy(0.0, area.y),
+            Point::from_xy(0.0, area.bottom()),
+            vec![
+                GradientStop::new(0.0, bar),
+                GradientStop::new(BAR, bar),
+                GradientStop::new(BAR, none),
+            ],
+            SpreadMode::Pad,
+            Transform::identity(),
+        );
+        if let Some(paint) = shaded(bar) {
+            self.fills(area, round, &paint);
+        }
+        let edges = [self.colours.accent, self.colours.accent_end];
+        let (soft, quiet) = (self.colours.soft_text, self.colours.quiet_text);
+        let first = [
+            (self.colours.accent_text, 0.42),
+            (soft, 0.8),
+            (soft, 0.62),
+            (self.colours.focus, 0.3),
+        ];
+        let others = [(soft, 0.7), (soft, 0.5)];
+        let windows = [
+            (0.07, 0.47, first.as_slice()),
+            (0.58, 0.35, others.as_slice()),
+        ];
+        for (at, wide, lines) in windows {
+            let window = Area::new(
+                (area.x + area.width * at).round(),
+                (area.y + area.height * 0.2).round(),
+                (area.width * wide).round(),
+                (area.height * 0.66).round(),
+            );
+            let edge = if at < 0.5 {
+                fading(edges, window.x, window.y, window.width, window.height)
+            } else {
+                tinted(quiet, 0.33)
+            };
+            self.fills(window, 7.0 * unit, &edge);
+            let inner = window.inset((1.5 * unit).max(1.0));
+            self.fills(inner, 5.5 * unit, &tinted(ground, 1.0));
+            let mut y = inner.y + 13.0 * unit;
+            for (colour, part) in lines {
+                let room = inner.width - 28.0 * unit;
+                let line = Area::new(inner.x + 14.0 * unit, y, room * part, 4.0 * unit);
+                self.fills(line, 2.0 * unit, &tinted(*colour, 0.7));
+                y += 12.0 * unit;
+            }
+        }
+        if !chosen {
+            self.lined(area, round);
+        }
+    }
+
+    fn lined(&mut self, area: Area, round: f32) {
+        let stroke = Stroke {
+            width: self.unit.max(1.0),
+            ..Stroke::default()
+        };
+        let line = area.inset(stroke.width / 2.0);
+        let path = rounded(line.x, line.y, line.width, line.height, round);
+        self.strokes(path, &tinted(self.colours.text, 0.28), &stroke);
+    }
+
+    fn lit(&mut self, area: Area, round: f32, chosen: bool, other: Colour) {
         let unit = self.unit;
         let ground = self.colours.background;
         let dimly = u8::from(!self.colours.is_dark());
@@ -552,10 +675,7 @@ impl Brush<'_> {
             &tinted(between(ground, self.colours.accent, dimly), 1.0),
         );
         let reach = area.width.hypot(area.height) * 0.62;
-        let lights = [
-            ((0.14, 0.05), self.colours.accent),
-            ((0.92, 1.0), self.colours.glow),
-        ];
+        let lights = [((0.14, 0.05), self.colours.accent), ((0.92, 1.0), other)];
         for ((x, y), light) in lights {
             let [red, green, blue] = between(ground, light, LIT);
             let middle = Point::from_xy(area.x + area.width * x, area.y + area.height * y);
@@ -584,16 +704,6 @@ impl Brush<'_> {
         );
         if let Some(paint) = shaded(shade) {
             self.fills(area, round, &paint);
-        }
-        if !chosen {
-            self.fills(area, round, &tinted(self.shade(), 0.38));
-            let stroke = Stroke {
-                width: unit.max(1.0),
-                ..Stroke::default()
-            };
-            let line = area.inset(stroke.width / 2.0);
-            let path = rounded(line.x, line.y, line.width, line.height, round);
-            self.strokes(path, &tinted(self.colours.text, 0.28), &stroke);
         }
     }
 

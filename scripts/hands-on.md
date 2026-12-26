@@ -284,8 +284,10 @@ C12. Screenshots
 C13. The settings window
     Do:     `bach-settings`. Turn a monitor, change its scale, drag it to
             another side, and save a profile. Also with LC_ALL=he_IL.UTF-8.
+            Then open Colours and click a few themes, and Light.
     Expect: you find everything without this guide. The window is sharp on
             every monitor, and the question with the countdown is clear.
+            The colours of everything change about a second after a click.
 
 C14. The doctor
     Do:     `bachctl doctor`

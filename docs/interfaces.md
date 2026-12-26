@@ -184,7 +184,7 @@ Another program can answer to `org.freedesktop.ScreenSaver` in Bach's place, as 
 
 A laptop's own screen is dark while its lid is closed, and nothing but the lid or the setting `lid-closed-panel` lights it then (ADR 0500). While another monitor is plugged in, Bach holds logind's lock `handle-lid-switch`, unless logind's setting `HandleLidSwitchDocked` is something other than `ignore`; a program that puts the machine to sleep when the lid closes has to look at the lid itself.
 
-Bach's own settings window is `bach-settings` (ADR 0482). It uses `bach-control 1` alone, so another window can do all that it does.
+Bach's own settings window is `bach-settings` (ADR 0482). For the monitors it uses `bach-control 1` alone. A theme or a mode picked there is written into `theme.kdl` (ADR 0683). So another window can do all that it does.
 
 ## The control socket: `bach-control`
 

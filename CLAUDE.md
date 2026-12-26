@@ -37,7 +37,7 @@ This file is a map, the rules and the commands, and stays under 2,500 words (ADR
 
 **Programs for people**
 - `bachctl`: the command line tool, with the doctor. It never links `bach-core`.
-- `bach-settings`: the settings window for the monitors.
+- `bach-settings`: the settings window, for the monitors and the theme.
 - `bach-screenshot`: takes a window, an area or a monitor, and draws on the picture.
 - `bach-logout`: the menu to lock, log out, sleep, restart or shut down.
 - `bach-power`: puts an unused computer to sleep and watches the battery.

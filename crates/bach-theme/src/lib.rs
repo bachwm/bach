@@ -1,16 +1,22 @@
 use std::ffi::OsString;
+use std::fs::{self, File};
+use std::io::{self, Write};
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use bach_config::MAX_BYTES;
-use bach_config::theme::{Choice, PARTS, Theme, USUAL, read, read_choice};
+use bach_config::theme::{Choice, PARTS, USUAL, chosen_in, read, read_choice};
 use bach_file::{full, told, whole};
 
 pub use bach_config::theme::{
-    BUILT_IN, Colour, Colours, Part, SHADES, STEPS, Shade, between, contrast,
+    BUILT_IN, Colour, Colours, Part, SHADES, STEPS, Shade, Theme, between, contrast,
 };
 
 pub const LOOKS_EVERY: Duration = Duration::from_secs(1);
+
+pub const BROUGHT: [&str; 9] = [
+    USUAL, "glow", "lagoon", "reef", "ember", "gilt", "dusk", "fern", "ivory",
+];
 
 const FILE: &str = "theme.kdl";
 const BY_HAND: &str = "bach-theme-mode";
@@ -18,6 +24,7 @@ const THEMES: &str = "themes";
 const WALLPAPER: &str = "desktop/wallpaper.jpg";
 const WALLPAPERS: &str = "desktop/wallpapers";
 const SHARED: &str = "/usr/share/bach";
+const EMPTY: &[u8] = b"version 1\n";
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 struct Found {
@@ -75,6 +82,39 @@ impl Followed {
 
     pub fn dark(&self) -> Colours {
         self.theme.colours(Shade::Dark, self.choice.accent)
+    }
+
+    pub fn name(&self) -> &str {
+        &self.choice.theme
+    }
+
+    pub fn offers(&self) -> Vec<(&'static str, Theme)> {
+        let offered = |name: &'static str| {
+            let choice = Choice {
+                theme: name.to_owned(),
+                ..Choice::default()
+            };
+            let theme = self.worn(&choice).as_ref().map_or(Ok(BUILT_IN), worn);
+            let in_shade = |theme: &Theme, shade| theme.colours(shade, self.choice.accent);
+            theme.ok().map(|theme| Theme {
+                dark: in_shade(&theme, Shade::Dark),
+                light: in_shade(&theme, Shade::Light),
+            })
+        };
+        let each = BROUGHT.into_iter();
+        each.filter_map(|name| Some((name, offered(name)?)))
+            .collect()
+    }
+
+    pub fn picks(&self, name: &str, mode: Shade) -> Result<(), String> {
+        let own = self.own.as_ref();
+        let path = own
+            .ok_or("neither XDG_CONFIG_HOME nor HOME is set to a full path")?
+            .join(FILE);
+        let bytes = bach_file::read(&path)?.unwrap_or_else(|| EMPTY.to_vec());
+        let text = chosen_in(&bytes, name, mode)
+            .map_err(|errors| told(&path, &errors).into_iter().next().unwrap_or_default())?;
+        saves(&path, &text).map_err(|error| format!("{}: {error}", path.display()))
     }
 
     pub fn wallpaper(&self) -> PathBuf {
@@ -163,6 +203,25 @@ impl Followed {
         }
         Some(found(self.shared.join(THEMES).join(&name)))
     }
+}
+
+fn saves(path: &Path, text: &str) -> io::Result<()> {
+    let path = match fs::canonicalize(path) {
+        Ok(path) => path,
+        Err(error) if path.is_symlink() => return Err(error),
+        Err(_) => path.to_owned(),
+    };
+    if let Some(folder) = path.parent() {
+        fs::create_dir_all(folder)?;
+    }
+    let new = path.with_extension(format!("kdl.{}", std::process::id()));
+    let mut file = File::create_new(&new)?;
+    let written = file.write_all(text.as_bytes());
+    let saved = written.and_then(|()| fs::rename(&new, &path));
+    if saved.is_err() {
+        let _ = fs::remove_file(&new);
+    }
+    saved
 }
 
 pub fn by_hand(named: impl Fn(&str) -> Option<OsString>) -> Option<PathBuf> {

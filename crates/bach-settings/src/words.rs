@@ -145,6 +145,12 @@ pub fn details(speech: &Speech, state: &State, monitor: &Monitor) -> String {
     format!("{} · {port}", monitor.name)
 }
 
+pub fn theme(name: &str) -> String {
+    let mut letters = name.chars();
+    let first = letters.next().map(|first| first.to_ascii_uppercase());
+    first.into_iter().chain(letters).collect()
+}
+
 pub fn size((width, height): (impl std::fmt::Display, impl std::fmt::Display)) -> String {
     format!("{width} × {height}")
 }

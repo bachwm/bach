@@ -1,6 +1,8 @@
 use std::rc::Rc;
 use std::time::{Duration, Instant};
 
+use bach_theme::{Shade, Theme};
+
 use crate::asked::{self, Change, PERCENTS, Wish};
 use crate::desk::{Stand, Way, dropped};
 use crate::dialog::{About, Dialog};
@@ -32,8 +34,25 @@ impl List {
     }
 }
 
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Tab {
+    #[default]
+    Displays,
+    Colours,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Worn {
+    pub themes: Vec<(&'static str, Theme)>,
+    pub name: String,
+    pub mode: Shade,
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Spot {
+    Tab(Tab),
+    Theme(&'static str),
+    Mode(Shade),
     Screen(u64),
     Lit(bool),
     Opens(List),
@@ -123,6 +142,10 @@ pub struct Held {
 
 pub struct Page {
     pub speech: Rc<Speech>,
+    pub tab: Tab,
+    pub worn: Worn,
+    pub picked: Option<(String, Shade)>,
+    pub saved: Option<Result<(), String>>,
     pub line: Line,
     pub state: Option<State>,
     pub chosen: Option<u64>,
@@ -144,6 +167,10 @@ impl Default for Page {
     fn default() -> Self {
         Self {
             speech: Rc::new(Speech::named(|_| None)),
+            tab: Tab::default(),
+            worn: Worn::default(),
+            picked: None,
+            saved: None,
             line: Line::Waiting,
             state: None,
             chosen: None,
@@ -189,6 +216,7 @@ impl Page {
             self.open = None;
         }
         if self.trial().is_some() && self.trial() != before {
+            self.tab = Tab::Displays;
             self.open = None;
             self.dialog = None;
             self.drag = None;
@@ -216,6 +244,11 @@ impl Page {
         let speech = Rc::clone(&self.speech);
         *self = Self {
             line: Line::Lost(speech.text(why)),
+            tab: self.tab,
+            worn: std::mem::take(&mut self.worn),
+            picked: self.picked.take(),
+            saved: self.saved.take(),
+            focus: self.focus.filter(|_| self.tab == Tab::Colours),
             ..Self::with(speech)
         };
     }
@@ -479,6 +512,20 @@ impl Page {
 
     pub fn press(&mut self, spot: Spot, now: Instant) -> Option<Does> {
         match spot {
+            Spot::Tab(tab) => {
+                self.tab = tab;
+                self.trouble = None;
+                self.saved = None;
+                None
+            }
+            Spot::Theme(name) => {
+                self.picked = Some((name.to_owned(), self.worn.mode));
+                None
+            }
+            Spot::Mode(mode) => {
+                self.picked = Some((self.worn.name.clone(), mode));
+                None
+            }
             Spot::Screen(id) => {
                 self.chosen = Some(id);
                 self.trouble = None;

@@ -248,3 +248,87 @@ fn a_part_that_is_always_dark_stays_so_in_the_same_theme() {
     hears(&mut followed);
     assert_eq!(followed.mode_of(Part::Terminal), Shade::Dark);
 }
+
+#[test]
+fn a_picked_theme_is_saved_and_ends_the_choice_by_hand() {
+    let home = Home::new();
+    home.put("shared/themes/gilt.kdl", &sand());
+    let mut followed = home.followed();
+    hears(&mut followed);
+    assert_eq!(followed.name(), "aurora");
+    home.put("by-hand", "light");
+    hears(&mut followed);
+    assert_eq!(followed.mode(), Shade::Light);
+    std::thread::sleep(Duration::from_millis(20));
+    followed.picks("gilt", Shade::Dark).unwrap();
+    assert_eq!(hears(&mut followed), (true, vec![]));
+    assert_eq!((followed.name(), followed.mode()), ("gilt", Shade::Dark));
+    assert_eq!(followed.dark().background, [0x14, 0x10, 0x0b]);
+    let saved = std::fs::read_to_string(home.0.join("own/theme.kdl")).unwrap();
+    assert_eq!(saved, "version 1\ntheme \"gilt\"\nmode dark\n");
+    let left = std::fs::read_dir(home.0.join("own")).unwrap().count();
+    assert_eq!(left, 1);
+}
+
+#[test]
+fn picking_keeps_a_link_and_leaves_a_file_with_a_mistake_alone() {
+    let home = Home::new();
+    home.put("dots/theme.kdl", "version 1\naccent \"#ff8800\"\n");
+    std::fs::create_dir_all(home.0.join("own")).unwrap();
+    let link = home.0.join("own/theme.kdl");
+    std::os::unix::fs::symlink("../dots/theme.kdl", &link).unwrap();
+    let mut followed = home.followed();
+    hears(&mut followed);
+    followed.picks("aurora", Shade::Light).unwrap();
+    assert!(link.is_symlink());
+    let read = || std::fs::read_to_string(home.0.join("dots/theme.kdl")).unwrap();
+    assert_eq!(
+        read(),
+        "version 1\naccent \"#ff8800\"\ntheme \"aurora\"\nmode light\n"
+    );
+    let wrong = "version 1\nmode grey\n";
+    home.put("dots/theme.kdl", wrong);
+    let why = followed.picks("aurora", Shade::Dark).unwrap_err();
+    assert!(why.contains("theme.kdl:2"), "{why}");
+    assert_eq!(read(), wrong);
+    std::fs::remove_file(home.0.join("dots/theme.kdl")).unwrap();
+    assert!(followed.picks("aurora", Shade::Dark).is_err());
+    assert!(link.is_symlink());
+    let homeless = Followed::at(None, home.0.join("shared"), None);
+    assert!(homeless.picks("aurora", Shade::Dark).is_err());
+}
+
+#[test]
+fn saving_never_writes_over_a_file_that_lies_beside_it() {
+    let home = Home::new();
+    let beside = format!("own/theme.kdl.{}", std::process::id());
+    home.put(&beside, "a copy");
+    assert!(home.followed().picks("aurora", Shade::Dark).is_err());
+    let kept = std::fs::read_to_string(home.0.join(&beside)).unwrap();
+    assert_eq!(kept, "a copy");
+    assert!(!home.0.join("own/theme.kdl").exists());
+}
+
+#[test]
+fn the_themes_on_offer_are_those_that_can_be_read() {
+    let home = Home::new();
+    home.put("shared/themes/gilt.kdl", &sand());
+    home.put("shared/themes/reef.kdl", "version 1");
+    home.put("own/theme.kdl", "version 1\naccent \"#ff8800\"\n");
+    let mut followed = home.followed();
+    hears(&mut followed);
+    let offers = followed.offers();
+    let names: Vec<_> = offers.iter().map(|(name, _)| *name).collect();
+    assert_eq!(names, ["aurora", "gilt"]);
+    assert_eq!(offers[0].1.dark, followed.dark());
+    assert_eq!(offers[0].1.light.accent, [0xff, 0x88, 0x00]);
+}
+
+#[test]
+fn every_theme_that_bach_brings_is_on_offer() {
+    let share = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../share/bach");
+    let followed = Followed::at(None, share.clone(), None);
+    assert_eq!(followed.offers().len(), BROUGHT.len());
+    let files = std::fs::read_dir(share.join(THEMES)).unwrap().count();
+    assert_eq!(files, BROUGHT.len());
+}

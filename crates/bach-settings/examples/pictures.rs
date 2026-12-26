@@ -6,7 +6,7 @@ use std::time::Instant;
 use std::{env, error};
 
 use bach_look::Faces;
-use bach_settings::page::{Key, List, Page, Spot, scrolling};
+use bach_settings::page::{Key, List, Page, Spot, Tab, Worn, scrolling};
 use bach_settings::painter::Painter;
 use bach_settings::plan::{Fitted, plan};
 use bach_settings::told::{Refused, State};
@@ -228,7 +228,17 @@ fn main() -> Result<(), Box<dyn error::Error>> {
     );
     let mut main_asked = page(&told, now)?;
     main_asked.press(Spot::Screen(2), now);
+    let mut themes = page(&three(), now)?;
+    themes.press(Spot::Tab(Tab::Colours), now);
+    themes.worn = Worn {
+        themes: theme.offers(),
+        name: theme.name().to_owned(),
+        mode: theme.mode(),
+    };
+    themes.saved = Some(Ok(()));
     let pages = [
+        ("themes", &themes, WINDOW),
+        ("themes-narrow", &themes, (620.0, 1026.0)),
         ("main-this", &plain, WINDOW),
         ("main-for-now", &stand_in, WINDOW),
         ("main-other", &other, WINDOW),

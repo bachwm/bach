@@ -1,5 +1,7 @@
 use serde_json::{Value, json};
 
+use bach_theme::BUILT_IN;
+
 use super::*;
 use crate::told::tests::{big, lap, read, side, told, with_profiles};
 
@@ -457,4 +459,39 @@ fn keys_for_a_question_that_is_over_answer_that_one_and_the_next_ones_ask_anew()
     let spots = [Spot::Turn(Turn::Upright), Spot::Turn(Turn::Left)];
     page.key(Key::Left, &spots, now);
     asked(page.key(Key::Press, &spots, now));
+}
+
+#[test]
+fn a_theme_or_a_mode_is_picked_with_what_the_other_is_now() {
+    let (mut page, now) = page(&told(vec![big()]));
+    page.press(Spot::Tab(Tab::Colours), now);
+    page.worn = Worn {
+        themes: vec![("aurora", BUILT_IN), ("gilt", BUILT_IN)],
+        name: "sand".to_owned(),
+        mode: Shade::Light,
+    };
+    page.holds(Spot::Theme("gilt"));
+    page.worn.themes.remove(0);
+    assert_eq!(page.lets_go(Some(Spot::Theme("gilt")), now), None);
+    let gilt = Some(("gilt".to_owned(), Shade::Light));
+    assert_eq!(page.picked.take(), gilt);
+    page.press(Spot::Mode(Shade::Dark), now);
+    let sand = Some(("sand".to_owned(), Shade::Dark));
+    assert_eq!(page.picked.take(), sand);
+    page.holds(Spot::Theme("aurora"));
+    page.lets_go(Some(Spot::Theme("gilt")), now);
+    assert_eq!(page.picked, None);
+}
+
+#[test]
+fn the_colours_stay_when_bach_is_gone_and_make_way_for_a_question() {
+    let (mut page, now) = page(&told(vec![big()]));
+    page.press(Spot::Tab(Tab::Colours), now);
+    page.worn.name = "gilt".to_owned();
+    page.focus = Some(Spot::Mode(Shade::Dark));
+    page.is_lost("lost-silent");
+    assert_eq!((page.tab, page.worn.name.as_str()), (Tab::Colours, "gilt"));
+    assert_eq!(page.focus, Some(Spot::Mode(Shade::Dark)));
+    page.hears(read(&tried(7, 9_000)), now);
+    assert_eq!((page.tab, page.focus), (Tab::Displays, Some(Spot::Back)));
 }

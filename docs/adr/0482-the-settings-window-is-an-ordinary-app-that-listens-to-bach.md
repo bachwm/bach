@@ -1,6 +1,6 @@
 # 0482: The settings window is an ordinary app that listens to Bach
 
-Status: Accepted
+Status: Accepted, rule 8 superseded by 0683
 
 ## Context
 

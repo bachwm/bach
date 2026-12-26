@@ -13,7 +13,7 @@ A Wayland compositor and window manager for Linux, written in Rust on top of [Sm
 - **A lock that stays shut.** Bach keeps the screens locked also when the lock program crashes, and only a small program of its own that checks passwords can open it.
 - **Windows arrange themselves,** in halves, beside one large window, or in a row that scrolls. The keys are those of i3.
 - **An overview** of all workspaces, with live windows and a search.
-- **The rest of a desktop:** a settings window for the monitors, screenshots with an editor, a logout menu, screen sharing, X11 apps, and nine colour themes, each light and dark and with its wallpaper. `bachctl doctor` says what is wrong with a setup.
+- **The rest of a desktop:** a settings window for monitors and colours, screenshots with an editor, a logout menu, screen sharing, X11 apps, and nine colour themes, each light and dark and with its wallpaper. `bachctl doctor` says what is wrong with a setup.
 
 ![The overview: workspaces one below the other, with live windows](docs/pictures/overview.jpg)
 
