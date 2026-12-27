@@ -51,7 +51,7 @@ package_bach-desktop() {
   depends=(bach=$version-2 bach-login=$version-2)
   backup=(etc/xdg/bach/wm.kdl)
   _takes ${built[2]}
-  sed -i 's|^keys {|keys {\\n    bind "Mod+F2" run "touch" "/tmp/the-next-key"|' "\$pkgdir/etc/xdg/bach/wm.kdl"
+  sed -i 's|^keys {|keys {\\n    bind "Mod+F9" run "touch" "/tmp/the-next-key"|' "\$pkgdir/etc/xdg/bach/wm.kdl"
 }
 END
 cat >/build/cursor/PKGBUILD <<'END'

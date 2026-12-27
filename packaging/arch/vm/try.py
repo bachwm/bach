@@ -94,7 +94,7 @@ class Computer:
             + ["-device", "virtserialport,chardev=shell,name=bach"]
         )
         try:
-            _, self.qmp = self._reaches(self.sockets[0], 60 * SLOW)
+            self.control, self.qmp = self._reaches(self.sockets[0], 60 * SLOW)
             self.qmp.readline()
             self._asks("qmp_capabilities")
             self.line, self.shell = self._reaches(self.sockets[1], 100 * SLOW)
@@ -170,8 +170,12 @@ class Computer:
 
     def restarts(self):
         self.must("systemd-run --on-active=1 systemctl reboot")
-        while json.loads(self.qmp.readline()).get("event") != "RESET":
-            pass
+        try:
+            while json.loads(self.qmp.readline()).get("event") != "RESET":
+                pass
+        except TimeoutError:
+            self.qmp = self.control.makefile("rw")
+            raise Failed(f"no restart within {60 * SLOW} seconds") from None
         self.runs("true", within=100 * SLOW)
 
     def ends(self):
@@ -377,6 +381,7 @@ def while_open(vm):
         raise Failed("the update left a program as it was")
     comes_back_old(vm, "bach-wm", old)
     bach_is_there(vm, "bach-wm in control again")
+    vm.waits_for(f"{AS_TESTER} systemctl --user is-active bach-session.service", "the service of the session again")
     vm.must(f"{AS_TESTER} systemctl --user stop bach-session.service")
     comes_back_old(vm, "bach-wm", old)
     vm.waits_for(f"{AS_TESTER} systemctl --user is-active bach-session.service", "the service of the session")
@@ -572,7 +577,7 @@ def the_desktop(vm):
 
 def does_the_next_key(vm, wanted):
     vm.must("rm -f /tmp/the-next-key")
-    vm.presses("meta_l+f2")
+    vm.presses("meta_l+f9")
     time.sleep(3 * SLOW)
     code, _ = vm.runs("[ -e /tmp/the-next-key ]")
     if (code == 0) != wanted:
