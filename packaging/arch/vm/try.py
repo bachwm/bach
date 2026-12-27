@@ -169,7 +169,7 @@ class Computer:
         return path
 
     def restarts(self):
-        self.must("systemd-run --on-active=1 systemctl reboot")
+        self.must("systemd-run --on-active=1 --timer-property=AccuracySec=100ms systemctl reboot")
         try:
             while json.loads(self.qmp.readline()).get("event") != "RESET":
                 pass
