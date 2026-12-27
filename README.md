@@ -32,7 +32,7 @@ Unplug your monitor. Restart the window manager. Move to another desk. Your appl
 
 **Easy to diagnose.** `bachctl doctor` checks the whole setup, from the graphics card to screen sharing, and explains what is wrong.
 
-![The dwindle, master and scrolling layouts, the overview and a change of theme](docs/pictures/tour.webp)
+![The dwindle, master and scrolling layouts, tiles resized with the mouse, the overview and a change of theme](docs/pictures/tour.webp)
 
 ## Installation
 
