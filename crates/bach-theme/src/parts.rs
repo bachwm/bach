@@ -4,12 +4,13 @@ use std::io;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
-use bach_theme::{Colour, Colours, Followed, Part, Shade, between};
+use bach_theme::{Colour, Colours, Followed, Part, STEPS, Shade, between, contrast};
 
 const DESKTOP: &str = "/usr/share/bach/desktop";
 const FOLDER: &str = "bach-theme";
 const DIM: u8 = 4;
 const FAINT: u8 = 7;
+const READABLE: f64 = 4.5;
 const TERMINAL: [(Shade, [&str; 16]); 2] = [
     (
         Shade::Dark,
@@ -75,6 +76,16 @@ fn parts(followed: &Followed) -> [(&'static str, String); 4] {
     })
 }
 
+fn neon(colours: &Colours, ground: Colour) -> [Colour; 3] {
+    let middle = between(colours.accent, colours.accent_end, STEPS / 2);
+    [colours.accent, middle, colours.accent_end].map(|colour| {
+        (0..STEPS)
+            .map(|steps| between(colour, colours.text, steps))
+            .find(|colour| contrast(*colour, ground) >= READABLE)
+            .unwrap_or(colours.text)
+    })
+}
+
 fn in_colours(part: Part, shade: Shade, colours: &Colours) -> String {
     let ground = match shade {
         Shade::Dark => colours.background,
@@ -82,6 +93,7 @@ fn in_colours(part: Part, shade: Shade, colours: &Colours) -> String {
     };
     let dim = hex(between(colours.soft_text, ground, DIM));
     let faint = hex(between(colours.soft_text, ground, FAINT));
+    let [start, middle, end] = neon(colours, ground).map(hex);
     let ground = hex(ground);
     let text = hex(colours.text);
     let soft = hex(colours.soft_text);
@@ -145,6 +157,9 @@ border={focus}ff
                 ("strong", &text),
                 ("accent", &accent),
                 ("line", &focus),
+                ("start", &start),
+                ("middle", &middle),
+                ("end", &end),
                 ("good", &good),
                 ("warning", &warning),
                 ("urgent", &error),
@@ -154,5 +169,31 @@ border={focus}ff
             .collect();
             format!("@import url(\"file://{DESKTOP}/bar.css\");\n{bar}")
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use bach_theme::{BROUGHT, SHADES};
+
+    #[test]
+    fn the_glowing_colours_of_the_bar_can_be_read_in_every_theme() {
+        for name in BROUGHT {
+            let folder = concat!(env!("CARGO_MANIFEST_DIR"), "/../../share/bach/themes");
+            let file = fs::read(format!("{folder}/{name}.kdl")).unwrap();
+            let theme = bach_config::theme::read(&file).unwrap();
+            for (_, shade) in SHADES {
+                let colours = theme.colours(shade, None);
+                for ground in [colours.background, colours.card] {
+                    for colour in neon(&colours, ground) {
+                        assert!(contrast(colour, ground) >= READABLE, "{name} {colour:?}");
+                    }
+                }
+            }
+        }
+        let colours = bach_theme::BUILT_IN.colours(Shade::Dark, None);
+        let [start, _, end] = neon(&colours, colours.background);
+        assert_eq!([start, end], [colours.accent, colours.accent_end]);
     }
 }
