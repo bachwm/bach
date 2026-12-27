@@ -52,21 +52,15 @@ Bach currently drives one graphics chip. On laptops with two, a monitor connecte
 
 ### Arch Linux
 
-> The packages come with release 0.1.0, which is not out yet. Until then, [build them yourself](packaging/README.md#arch-linux).
-
 First the key that signs the packages:
 
 ```bash
 curl -LO https://github.com/bachwm/bach/releases/latest/download/bach.asc
-gpg --show-keys --fingerprint bach.asc
-```
-
-Compare the fingerprint with the one on the [release page](https://github.com/bachwm/bach/releases). Then:
-
-```bash
 sudo pacman-key --add bach.asc
-sudo pacman-key --lsign-key FINGERPRINT
+sudo pacman-key --lsign-key AE73F53E6D1E06ADA449D123BE1980BFF48DED06
 ```
+
+The last command names the key's fingerprint, so it fails if the download holds another key.
 
 Add this at the end of `/etc/pacman.conf`:
 
@@ -81,6 +75,8 @@ And install the whole desktop, with a bar, a launcher, a terminal and notificati
 ```bash
 sudo pacman -Syu bach-desktop
 ```
+
+This also updates the rest of your system, because Arch does not support installing new packages on an outdated one.
 
 With a bar and a launcher of your own, `bach` alone is enough. Log out and choose "Bach" at your login screen. `Super+F1` shows the most important keys. Later updates come with `sudo pacman -Syu`.
 

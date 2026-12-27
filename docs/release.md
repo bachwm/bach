@@ -13,13 +13,15 @@ gpg --armor --export-secret-keys 'Bach packages' > bach-key-secret.asc
 
 Put the second file and the file that `gpg` names as the revocation certificate on something that lies in a drawer, and delete the copy here. Whoever has them can sign in your name. Without them, a broken disk means a new key, which every person who uses Bach has to add by hand.
 
-Before the three years are over, `gpg --quick-set-expire FINGERPRINT 3y` gives the key more time. Give out `bach.asc` anew after that.
+Before the three years are over, `gpg --quick-set-expire FINGERPRINT 3y` gives the key more time. Give out `bach.asc` anew after that. The fingerprint stays the same. A new key has another one, and `README.md`, the website and this page name it.
 
 ## Which number comes next
 
 All of Bach has one version. The middle number grows when something is new or a setting changed, the last one when there are only repairs. `1.0.0` ends the beta.
 
 ## For each version
+
+The computer needs `podman` or `docker`, QEMU (`qemu-system-x86_64` and `qemu-img`), and the Rust that `rustup` installs. The Rust of a distribution lacks a file with licences that goes into the source, and `try.sh` then stops at its first step.
 
 1. Set the version in `Cargo.toml` and in `packaging/arch/PKGBUILD`, let `cargo update --workspace` write it into `Cargo.lock`, and give the heading "Not released yet" in `CHANGELOG.md` the number, as in `## 0.2.0`. Merge all four. A test compares them.
 2. Mark the commit and work from it:
@@ -73,7 +75,7 @@ When that shows the fingerprint you told them:
 
 ```bash
 sudo pacman-key --add bach.asc
-sudo pacman-key --lsign-key FINGERPRINT
+sudo pacman-key --lsign-key AE73F53E6D1E06ADA449D123BE1980BFF48DED06
 sed 's/^#* *LocalFileSigLevel.*/LocalFileSigLevel = Required/' /etc/pacman.conf > pacman-bach.conf
 sudo pacman --config pacman-bach.conf -Syu
 sudo pacman --config pacman-bach.conf -U bach-[0-9]*.pkg.tar.zst bach-login-*.pkg.tar.zst bach-desktop-*.pkg.tar.zst
