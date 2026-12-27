@@ -1,8 +1,11 @@
 <div align="center">
 
-<img src="docs/pictures/logo.svg" width="110" alt="Bach's logo">
-
-# Bach
+<h1>
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/pictures/logo-dark.svg">
+    <img src="docs/pictures/logo-light.svg" width="240" alt="Bach">
+  </picture>
+</h1>
 
 **A tiling Wayland desktop built to keep your session alive**
 
@@ -32,7 +35,7 @@ Unplug your monitor. Restart the window manager. Move to another desk. Your appl
 
 **Easy to diagnose.** `bachctl doctor` checks the whole setup, from the graphics card to screen sharing, and explains what is wrong.
 
-![Tiling, the overview and a change of theme](docs/pictures/tour.webp)
+![The dwindle, master and scrolling layouts, tiles resized with the mouse, the overview and a change of theme](docs/pictures/tour.webp)
 
 ## Installation
 
