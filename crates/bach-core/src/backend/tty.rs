@@ -2634,6 +2634,9 @@ impl State {
                     copies.accepted(bytes);
                 }
             }
+            Taken::LockLooks => {
+                self.life_with(|life, server, now| life.lock_looks_changed(server, now));
+            }
             Taken::Kept { trouble } => {
                 if let Some(journal) = &self.card.journal {
                     journal.record("settings", &settings::not_taken_told(trouble));

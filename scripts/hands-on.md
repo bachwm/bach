@@ -167,6 +167,11 @@ C1. Windows glide
             another monitor.
     Expect: it stays under the mouse all the way. It shares the place of the
             window on which you let go.
+    Do:     with three windows side by side and stacked, hold Super and drag
+            inside one with the right mouse button. Do it with a browser too.
+    Expect: the edge nearest to the mouse lights up and stays at the mouse,
+            and the neighbours give or take the room in the same moment.
+            Near a corner two edges light up. The light goes when you let go.
 
 C2. Workspaces glide
     Do:     write into wm.kdl and save:

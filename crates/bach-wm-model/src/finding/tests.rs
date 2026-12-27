@@ -1,8 +1,10 @@
 use super::*;
+use crate::keys::Way;
 use crate::keys::{
     Act, Action, KEY_0, KEY_DOWN, KEY_ESCAPE, KEY_LEFT, KEY_RETURN, KEY_RIGHT, Key, LOGO,
+    OVERVIEW_MODE, SHIFT,
 };
-use crate::tests::{o, open, press, round, w, wm};
+use crate::tests::{o, open, press, round, vim_keys, w, wm};
 use crate::{Render, Settings};
 
 const APPS: [(u32, &str, &str); 5] = [
@@ -313,11 +315,204 @@ fn a_plain_letter_of_a_mode_is_typed_while_the_overview_is_open() {
         settings.bindings.bind(crate::keys::DEFAULT_MODE, key);
     }
     let bindings = settings.bindings;
-    let on: Vec<_> = bindings.while_open(crate::keys::DEFAULT_MODE).collect();
+    let on: Vec<_> = bindings
+        .while_open(crate::keys::DEFAULT_MODE, true)
+        .collect();
     let bound = |keysym| {
         let mut keys = bindings.keys();
         keys.any(|(id, _, key)| key.keysym == keysym && key.modifiers == 0 && on.contains(&id))
     };
     assert!(!bound(letter));
     assert!(bound(play));
+}
+
+fn with_vim_keys() -> Wm {
+    let mut wm = full();
+    wm.act(Action::Overview);
+    let mut settings = wm.settings().clone();
+    for key in vim_keys() {
+        settings.bindings.bind(OVERVIEW_MODE, key);
+    }
+    wm.settings_changed(settings);
+    wm.act(Action::Overview);
+    round(&mut wm);
+    wm
+}
+
+fn has(wm: &Wm, letter: char, modifiers: u32) -> bool {
+    let bindings = &wm.settings().bindings;
+    let mut keys = bindings.keys();
+    keys.any(|(id, _, key)| {
+        wm.keys_enabled.contains(&id)
+            && key.keysym == u32::from(letter)
+            && key.modifiers == modifiers
+    })
+}
+
+#[test]
+fn letters_with_an_action_do_it_until_a_search_begins() {
+    let mut wm = with_vim_keys();
+    assert!(wm.finding().unwrap().waits);
+    types(&mut wm, "kitty");
+    assert_eq!(stands(&wm), (Some(2), Some(w(3)), None));
+    assert!(has(&wm, 'j', 0) && has(&wm, 'n', SHIFT));
+    hits(&mut wm, u32::from('k'));
+    assert_eq!(wm.in_view(), Some(1));
+    hits(&mut wm, u32::from('j'));
+    assert_eq!(wm.in_view(), Some(2));
+
+    hits(&mut wm, u32::from('/'));
+    round(&mut wm);
+    assert!(!wm.finding().unwrap().waits);
+    assert!(!has(&wm, 'j', 0) && !has(&wm, 'n', SHIFT) && !has(&wm, '/', 0));
+    assert!(has(&wm, 'o', LOGO));
+    types(&mut wm, "kitty");
+    assert_eq!(stands(&wm), (Some(1), Some(w(1)), Some(2)));
+    hits(&mut wm, KEY_RETURN);
+    assert!(!wm.is_open());
+    assert_eq!(wm.focused_window(), Some(w(1)));
+}
+
+#[test]
+fn escape_ends_the_typing_and_keeps_what_was_found_for_the_keys_of_the_next_match() {
+    let mut wm = with_vim_keys();
+    hits(&mut wm, u32::from('/'));
+    types(&mut wm, "kitty");
+    hits(&mut wm, KEY_ESCAPE);
+    round(&mut wm);
+    let finding = wm.finding().unwrap();
+    assert_eq!((finding.text.as_str(), finding.waits), ("kitty", true));
+    assert!(has(&wm, 'n', 0));
+    for (way, wanted) in [
+        (Way::Next, 4),
+        (Way::Next, 1),
+        (Way::Previous, 4),
+        (Way::Previous, 1),
+    ] {
+        wm.act(Action::Search(Some(way)));
+        assert_eq!(wm.focused_window(), Some(w(wanted)));
+    }
+    hits(&mut wm, u32::from('l'));
+    assert_eq!(wm.focused_window(), Some(w(2)));
+    hits(&mut wm, u32::from('/'));
+    assert_eq!(wm.finding().unwrap().text, "");
+    hits(&mut wm, KEY_ESCAPE);
+    assert!(wm.is_open());
+    hits(&mut wm, KEY_ESCAPE);
+    assert!(!wm.is_open());
+}
+
+#[test]
+fn escape_after_a_search_that_found_nothing_forgets_it() {
+    let mut wm = with_vim_keys();
+    hits(&mut wm, u32::from('/'));
+    types(&mut wm, "xyz");
+    hits(&mut wm, KEY_ESCAPE);
+    let (manage, _) = round(&mut wm);
+    assert_eq!(manage.focus, None);
+    assert_eq!(wm.finding().unwrap().found, None);
+    hits(&mut wm, u32::from('k'));
+    hits(&mut wm, KEY_RETURN);
+    assert_eq!((wm.is_open(), wm.in_view()), (false, Some(1)));
+}
+
+#[test]
+fn a_search_from_outside_opens_the_overview_and_types_at_once() {
+    let mut wm = with_vim_keys();
+    wm.act(Action::Overview);
+    assert!(!wm.is_open());
+    wm.act(Action::Search(Some(Way::Next)));
+    assert!(!wm.is_open());
+    wm.act(Action::Search(None));
+    types(&mut wm, "crab");
+    assert_eq!(stands(&wm), (Some(1), Some(w(2)), Some(1)));
+}
+
+#[test]
+fn keys_that_type_nothing_leave_typing_as_it_is() {
+    let mut bindings = Settings::i3(vec!["true".to_string()]).bindings;
+    let key = |keysym, modifiers| Key {
+        keysym,
+        modifiers,
+        action: Action::Overview.into(),
+        repeat: false,
+    };
+    bindings.bind(OVERVIEW_MODE, key(crate::keys::KEY_TAB, 0));
+    bindings.bind(OVERVIEW_MODE, key(u32::from('n'), LOGO));
+    assert!(!bindings.search_waits());
+    bindings.bind(OVERVIEW_MODE, key(u32::from('n'), SHIFT));
+    assert!(bindings.search_waits());
+    assert!(bindings.unbind(OVERVIEW_MODE, u32::from('n'), SHIFT));
+    assert!(!bindings.search_waits());
+    assert!(!bindings.has_mode(OVERVIEW_MODE));
+}
+
+#[test]
+fn a_key_with_the_modifier_does_in_the_overview_what_is_bound_there_and_typing_goes_on() {
+    let mut wm = full();
+    let mut settings = wm.settings().clone();
+    let next = Key {
+        keysym: u32::from('j'),
+        modifiers: LOGO,
+        action: Action::Search(Some(Way::Next)).into(),
+        repeat: false,
+    };
+    settings.bindings.bind(OVERVIEW_MODE, next);
+    wm.settings_changed(settings);
+    round(&mut wm);
+    types(&mut wm, "kitty");
+    round(&mut wm);
+    let of_j = |wm: &Wm| -> Vec<Act> {
+        let bindings = &wm.settings().bindings;
+        let keys = bindings.keys().filter(|(id, _, key)| {
+            wm.keys_enabled.contains(id) && (key.keysym, key.modifiers) == (u32::from('j'), LOGO)
+        });
+        keys.map(|(_, _, key)| key.action.clone()).collect()
+    };
+    assert_eq!(of_j(&wm), [Action::Search(Some(Way::Next)).into()]);
+    hits(&mut wm, u32::from('j'));
+    assert_eq!(wm.focused_window(), Some(w(4)));
+    wm.act(Action::Overview);
+    round(&mut wm);
+    assert_eq!(of_j(&wm), [Action::Focus(Dir::Left).into()]);
+}
+
+#[test]
+fn letters_change_what_they_do_with_the_settings_while_the_overview_stays_open() {
+    let mut wm = with_vim_keys();
+    let vim = wm.settings().clone();
+    let mut plain = vim.clone();
+    plain.bindings = Settings::i3(vec!["true".to_string()]).bindings;
+    wm.settings_changed(plain.clone());
+    round(&mut wm);
+    types(&mut wm, "kitty");
+    assert_eq!(stands(&wm), (Some(1), Some(w(1)), Some(2)));
+    wm.settings_changed(vim);
+    round(&mut wm);
+    let finding = wm.finding().unwrap();
+    assert_eq!((finding.text.as_str(), finding.waits), ("kitty", true));
+    assert!(has(&wm, 'j', 0));
+    hits(&mut wm, u32::from('/'));
+    types(&mut wm, "crab");
+    wm.settings_changed(plain);
+    round(&mut wm);
+    types(&mut wm, "x");
+    let finding = wm.finding().unwrap();
+    assert_eq!((finding.text.as_str(), finding.waits), ("crabx", false));
+}
+
+#[test]
+fn escape_also_ends_a_search_that_was_asked_for_where_letters_type_anyway() {
+    let mut wm = full();
+    wm.act(Action::Search(None));
+    types(&mut wm, "kitty");
+    hits(&mut wm, KEY_ESCAPE);
+    assert!(wm.is_open());
+    let mut settings = wm.settings().clone();
+    for key in vim_keys() {
+        settings.bindings.bind(OVERVIEW_MODE, key);
+    }
+    wm.settings_changed(settings);
+    round(&mut wm);
+    assert!(wm.finding().unwrap().waits && has(&wm, 'j', 0));
 }

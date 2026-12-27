@@ -1,3 +1,5 @@
+use std::path::PathBuf;
+
 use bach_status::{About, Line, Status};
 
 use super::machine::{Bach, Machine, Process, Seen};
@@ -18,7 +20,8 @@ pub fn worst(line: &Line) -> Option<Verdict> {
 pub fn troubles(machine: &Machine, wanted: impl Fn(About) -> bool) -> Vec<Finding> {
     let lines = machine.status().map(Status::lines).unwrap_or_default();
     let wanted = lines.iter().filter(|line| wanted(line.about));
-    let found = wanted.filter_map(|line| Some(Finding::of(worst(line)?, line.plain().trim())));
+    let found =
+        wanted.filter_map(|line| Some(Finding::of(worst(line)?, line.plain().trim().to_string())));
     found.collect()
 }
 
@@ -28,10 +31,10 @@ pub fn findings(machine: &Machine, files: &Files) -> Vec<Finding> {
         Bach::RunsNot => vec![Finding::not_checked(
             "no Bach runs now, so what only a running one can tell is left out",
         )],
-        Bach::Unclear(why) => vec![Finding::not_checked(why)],
+        Bach::Unclear(why) => vec![Finding::not_checked(why.clone())],
     };
     findings.push(match machine.hidden() {
-        Some(why) => Finding::not_checked(format!("past errors: {why}")),
+        Some(why) => Finding::not_checked(told!("past errors: {why}")),
         None => written_down(machine),
     });
     findings
@@ -41,7 +44,7 @@ fn running(machine: &Machine, seen: &Seen, files: &Files) -> Vec<Finding> {
     let mut findings = Vec::new();
     match &seen.status {
         Err(why) => findings.push(
-            Finding::problem(format!(
+            Finding::problem(told!(
                 "Bach runs as process {} and does not say how it stands",
                 seen.pid
             ))
@@ -57,7 +60,7 @@ fn running(machine: &Machine, seen: &Seen, files: &Files) -> Vec<Finding> {
                     "answers; what troubles it stands in the groups below"
                 };
                 findings.push(
-                    Finding::fine(format!("Bach runs as process {} and {reports}", seen.pid))
+                    Finding::fine(told!("Bach runs as process {} and {reports}", seen.pid))
                         .in_short("runs"),
                 );
             }
@@ -111,13 +114,13 @@ fn age(machine: &Machine, seen: &Seen, files: &Files) -> Finding {
     }
 }
 
-struct Entry<'a> {
-    ms: u64,
-    kind: &'a str,
-    text: &'a str,
+pub struct Entry<'a> {
+    pub ms: u64,
+    pub kind: &'a str,
+    pub text: &'a str,
 }
 
-fn entry(line: &str) -> Option<Entry<'_>> {
+pub fn entry(line: &str) -> Option<Entry<'_>> {
     let (body, _) = line.rsplit_once(" #")?;
     let mut parts = body.splitn(4, ' ');
     parts.next()?.parse::<u64>().ok()?;
@@ -137,8 +140,12 @@ fn ago(ms: u64) -> String {
     }
 }
 
+pub fn logs(machine: &Machine) -> PathBuf {
+    machine.state_home().join("bach")
+}
+
 fn written_down(machine: &Machine) -> Finding {
-    let folder = machine.state_home().join("bach");
+    let folder = logs(machine);
     let text: String = ["blackbox.old", "blackbox"]
         .into_iter()
         .filter_map(|name| machine.text(&folder.join(name)))
@@ -147,7 +154,7 @@ fn written_down(machine: &Machine) -> Finding {
     let begun = entries.iter().rposition(|entry| entry.kind == "start");
     let run = entries.get(begun.unwrap_or(0)..).unwrap_or_default();
     let Some(last) = run.last() else {
-        return Finding::not_checked(format!(
+        return Finding::not_checked(told!(
             "past errors: Bach has written nothing into {} yet",
             folder.display()
         ));
@@ -165,19 +172,17 @@ fn written_down(machine: &Machine) -> Finding {
         _ => false,
     });
     let Some(latest) = latest else {
-        return Finding::fine(format!("no errors and no standstills {which}"))
-            .in_short("no errors");
+        return Finding::fine(told!("no errors and no standstills {which}")).in_short("no errors");
     };
     let what: String = latest.text.chars().take(LONGEST_TEXT).collect();
-    Finding::warning(format!(
+    Finding::warning(told!(
         "{errors} errors and {stalls} standstills were written down {which}"
     ))
     .with(vec![format!(
         "the latest, {} before the last entry: {what}",
         ago(last.ms.saturating_sub(latest.ms))
     )])
-    .fixed_by(format!(
-        "nothing to do if all works; otherwise the files `blackbox` in {} tell the developers more",
-        folder.display()
-    ))
+    .fixed_by(
+        "nothing to do if all works; otherwise write to the developers with bachctl doctor report",
+    )
 }

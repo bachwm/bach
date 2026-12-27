@@ -82,7 +82,7 @@ impl<T> Read<T> {
         match &self.found {
             Ok(None) => None,
             Ok(Some(_)) => Some(
-                Finding::fine(format!("{name} has no mistakes"))
+                Finding::fine(told!("{name} has no mistakes"))
                     .in_short(last_part(&name.to_string())),
             ),
             Err(mistakes) => Some(broken(&self.path, mistakes, checks)),
@@ -96,7 +96,7 @@ fn broken(path: &Path, mistakes: &[String], checks: &str) -> Finding {
     if left > 0 {
         more.push(format!("and {left} more"));
     }
-    Finding::problem(format!("{} cannot be used", path.display()))
+    Finding::problem(told!("{file} cannot be used", file = path.display()))
         .with(more)
         .fixed_by(format!("correct the file; `{checks}` checks it again"))
 }
@@ -105,7 +105,7 @@ pub struct Files {
     pub bach: Read<Settings>,
     pub wm: Read<WmSettings>,
     pub power: Read<bach_config::power::Power>,
-    theme: Read<Choice>,
+    pub theme: Read<Choice>,
     worn: Read<Theme>,
     autoname: Read<bach_config::autoname::Autoname>,
 }
@@ -143,6 +143,10 @@ impl Files {
             Ok(None) => Some(&Locking::Unsaid),
             Err(_) => None,
         }
+    }
+
+    pub fn theme_is_broken(&self) -> bool {
+        self.theme.found.is_err() || self.worn.found.is_err()
     }
 
     fn has_own_wm_kdl(&self, machine: &Machine) -> bool {
@@ -271,19 +275,19 @@ fn bach_wm_s_own_check(machine: &Machine, files: &Files) -> Option<Finding> {
     }
     let shown = path.to_str()?;
     let Some(program) = program else {
-        return Some(Finding::not_checked(format!(
+        return Some(Finding::not_checked(told!(
             "whether `{BACH_WM}` takes {shown}: `{BACH_WM}` is not installed"
         )));
     };
     let unclear = |why: &str| {
-        Some(Finding::not_checked(format!(
+        Some(Finding::not_checked(told!(
             "whether `{program}` takes {shown}: {why}"
         )))
     };
     match machine.runs_to_its_end(&program, &["check", shown]) {
         Ok((Some(0), _)) => files.wm.finding(&checks),
         Ok((Some(1), _)) => Some(
-            Finding::problem(format!("`{program} check` refuses {shown}")).fixed_by(format!(
+            Finding::problem(told!("`{program} check` refuses {shown}")).fixed_by(format!(
                 "run `{} check {}`, which says why",
                 quoted(&program),
                 quoted(shown)
@@ -332,14 +336,14 @@ fn named_programs(machine: &Machine, files: &Files) -> Vec<Finding> {
     };
     if let Some(program) = manager {
         findings.push(
-            Finding::problem(format!("the window manager {program} is not installed"))
+            Finding::problem(told!("the window manager {program} is not installed"))
                 .fixed_by("install it, or name another one in the `window-manager` line"),
         );
     }
     let settings = files.bach.values();
     if let Some(program) = settings.and_then(|settings| of(&settings.emergency_terminal)) {
         findings.push(
-                Finding::warning(format!(
+                Finding::warning(told!(
                     "the emergency terminal {program} of config.kdl is not installed, so Ctrl+Alt+Shift+Return opens nothing"
                 ))
                 .fixed_by("install it, or name another one in the `emergency-terminal` line"),
@@ -348,7 +352,7 @@ fn named_programs(machine: &Machine, files: &Files) -> Vec<Finding> {
     let with_bach = not_there(machine, &files.started_with_bach());
     if !with_bach.is_empty() {
         findings.push(
-            Finding::warning(format!(
+            Finding::warning(told!(
                 "wm.kdl starts programs that are not installed: {}",
                 with_bach.join(", ")
             ))
@@ -358,7 +362,7 @@ fn named_programs(machine: &Machine, files: &Files) -> Vec<Finding> {
     let later = not_there(machine, &files.started_later());
     if !later.is_empty() {
         findings.push(
-            Finding::warning(format!(
+            Finding::warning(told!(
                 "keys or scratchpads of wm.kdl start programs that are not installed: {}",
                 later.join(", ")
             ))
@@ -387,7 +391,7 @@ fn named_programs(machine: &Machine, files: &Files) -> Vec<Finding> {
         );
     }
     if unclear > 0 {
-        findings.push(Finding::not_checked(format!(
+        findings.push(Finding::not_checked(told!(
             "{unclear} shell commands of wm.kdl: they do not tell plainly which program they start"
         )));
     }
@@ -413,7 +417,7 @@ fn terminal(machine: &Machine, files: &Files) -> Option<Finding> {
     };
     let missing = not_there(machine, &choices);
     (missing.len() == choices.len()).then(|| {
-        Finding::problem(format!(
+        Finding::problem(told!(
             "no terminal can open: {} is not installed",
             missing.join(" or ")
         ))
@@ -424,7 +428,7 @@ fn terminal(machine: &Machine, files: &Files) -> Option<Finding> {
 pub fn findings(machine: &Machine, files: &Files) -> Vec<Finding> {
     let bach = files.bach.finding("bachctl config check");
     let mut findings = vec![bach.unwrap_or_else(|| {
-        Finding::fine(format!(
+        Finding::fine(told!(
             "there is no {}, so Bach goes by its built-in settings",
             files.bach.path.display()
         ))

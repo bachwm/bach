@@ -4,7 +4,7 @@ use bach_config::wm::{
     Action, Dir, Edge, Layout, Length, Looks, Match, PassStyle, Place, Rule, Wanted,
 };
 use bach_wm_model::keys::{Act, Drag, LOGO, SHIFT};
-use bach_wm_model::{Border, Halo, Opacity, Shade};
+use bach_wm_model::{Border, Halo, Opacity, Shade, ToastPlace};
 
 fn terminal() -> Vec<String> {
     vec!["kitty".to_string()]
@@ -55,6 +55,35 @@ fn no_file_means_the_built_in_settings() {
     assert_eq!(standing.how, How::BuiltIn);
     assert_eq!(standing.file, Some(file));
     assert_eq!(settings, Settings::i3(terminal()));
+}
+
+#[test]
+fn what_tells_the_layout_reaches_the_model_and_can_be_switched_off() {
+    let given = |written: &str| {
+        let settings = from(&format!("version 1\n{written}")).unwrap();
+        (settings.overview_layouts, settings.toast)
+    };
+    let usual = (Some(Showing::Both), Some(Toast::USUAL));
+    assert_eq!(given(""), usual);
+    assert_eq!(
+        given("overview-layouts off\nlayout-toast off\n"),
+        (None, None)
+    );
+    let toast = Toast {
+        show: Showing::Name,
+        all: true,
+        at: ToastPlace::Center,
+        ms: 800,
+    };
+    assert_eq!(
+        given("overview-layouts picture\nlayout-toast show=name all=yes at=center ms=800\n"),
+        (Some(Showing::Picture), Some(toast))
+    );
+    let longer = Toast {
+        ms: 2000,
+        ..Toast::USUAL
+    };
+    assert_eq!(given("layout-toast ms=2000\n"), (usual.0, Some(longer)));
 }
 
 #[test]
@@ -767,4 +796,31 @@ fn a_look_means_the_same_in_a_rule_as_in_the_whole_file() {
         other: 80,
     };
     assert_eq!(look.opacity, opacity);
+}
+
+#[test]
+fn keys_inside_the_overview_are_added_taken_away_and_checked() {
+    let settings =
+        from("version 1\nmode \"overview\" {\n  bind \"slash\" search\n  unbind \"Left\"\n}\n")
+            .unwrap();
+    let slash = action(&settings, "overview", u32::from('/'), 0);
+    assert_eq!(slash, Some(Action::Search(None)));
+    let mut keys = settings.bindings.keys();
+    assert!(!keys.any(|(_, mode, key)| mode == "overview" && key.keysym == 0xff51));
+    let problems = from(
+        "version 1\nkeys { bind \"Mod+a\" mode \"overview\"; }\nmode \"overview\" {\n  bind \"b\" mode \"gone\"\n  unbind \"c\"\n}\n",
+    )
+    .unwrap_err();
+    assert_eq!(problems.len(), 3, "{problems:?}");
+    let wanted = [
+        ("2:", "the action `overview` opens it"),
+        ("4:3:", "`gone`"),
+        ("5:3:", "unbind"),
+    ];
+    for (problem, (at, why)) in problems.iter().zip(wanted) {
+        assert!(
+            problem.starts_with(at) && problem.contains(why),
+            "{problem}"
+        );
+    }
 }

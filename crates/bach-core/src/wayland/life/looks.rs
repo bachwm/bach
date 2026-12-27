@@ -23,6 +23,7 @@ use crate::control::OnLogin;
 
 pub const LOOKS: &str = "/var/lib/bach-looks";
 pub(in crate::wayland) const PICTURE_BYTES: usize = (256 * 160 + 3) * 3;
+const COLOURS_BYTES: usize = 3 * 3;
 const WRONG_SIZE: &str = "it is not 256 by 160 dots of plain colour and three colours after them";
 const WRONG_FILE: &str = "it is no plain file of at most 16 KiB";
 const WRONG_WORDS: &str = "it does not say where monitors stand";
@@ -54,6 +55,7 @@ impl Leaf {
 
 pub(super) enum Job {
     Shares(OwnedFd),
+    SharesColours(OwnedFd),
     Writes(Vec<u8>),
     TakesBack(Option<String>),
 }
@@ -64,7 +66,9 @@ impl Job {
             Job::Shares(_) | Job::Writes(_) => {
                 OnLogin::Lacks("Bach is still writing it".to_string())
             }
-            Job::TakesBack(_) => OnLogin::Stays("Bach is still removing it".to_string()),
+            Job::SharesColours(_) | Job::TakesBack(_) => {
+                OnLogin::Stays("Bach is still removing it".to_string())
+            }
         }
     }
 }
@@ -214,6 +218,10 @@ impl Drop for Looks {
 fn does(job: Job, leaf: &Leaf, has_a_newer_one: impl Fn() -> bool) -> Option<OnLogin> {
     let bytes = match job {
         Job::Shares(file) => given(&file).map_err(Some),
+        Job::SharesColours(file) => takes_back(leaf)
+            .map_err(|error| error.to_string())
+            .and_then(|()| given(&file).map(without_its_dots))
+            .map_err(Some),
         Job::Writes(bytes) => Ok(bytes),
         Job::TakesBack(why) => Err(why),
     };
@@ -248,6 +256,13 @@ fn given(file: &OwnedFd) -> Result<Vec<u8>, String> {
         return Err("it did not come in a sealed memory file".to_string());
     }
     whole(file).map_err(|error| error.to_string())
+}
+
+fn without_its_dots(mut picture: Vec<u8>) -> Vec<u8> {
+    if let Some((dots, _)) = picture.split_last_chunk_mut::<COLOURS_BYTES>() {
+        dots.fill(0);
+    }
+    picture
 }
 
 fn whole(file: &OwnedFd) -> io::Result<Vec<u8>> {
@@ -498,6 +513,22 @@ mod tests {
             me(),
         );
         assert_eq!(lacks(why), "it gave none");
+    }
+
+    #[test]
+    fn a_wallpaper_from_before_goes_before_the_colours_alone_are_written() {
+        let folder = Folder::new();
+        let colours = || Job::SharesColours(sealed(&picture(7)).unwrap());
+        fs::write(folder.own(), picture(1)).unwrap();
+        assert_eq!(does(colours(), &leaf(&folder.0, me()), || true), None);
+        assert!(folder.names().is_empty());
+        assert_eq!(acts(colours(), &folder.0, me()), Some(OnLogin::Shown));
+        let only_colours = [vec![0; PICTURE_BYTES - 9], vec![7; 9]].concat();
+        assert_eq!(fs::read(folder.own()).unwrap(), only_colours);
+        fs::remove_file(folder.own()).unwrap();
+        fs::create_dir(folder.own()).unwrap();
+        let found = acts(colours(), &folder.0, me());
+        assert!(matches!(found, Some(OnLogin::Stays(_))), "{found:?}");
     }
 
     #[test]

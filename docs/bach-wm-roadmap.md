@@ -37,7 +37,7 @@ W3 and W5 can run beside W2. The order of W5 and W6 is fixed because animations 
 - Window states: floating, fullscreen, maximize, fake fullscreen (the app believes it is fullscreen inside its tile), pin.
 - Focus follows the mouse by default, click to focus as a setting. The mouse goes with a focus that the keys change (ADR 0370). A new window takes focus. An app takes focus only with a valid activation token; otherwise it is marked urgent and a key jumps to it.
 - Keys: i3's default key set (Mod+Enter opens a terminal), every key overridable; press, release and repeat; modes, with the current mode's name shown the i3 way.
-- Mouse: Mod+left drag moves a window, also to another screen, where a tile tiles again (ADR 0279), Mod+right drag resizes it.
+- Mouse: Mod+left drag moves a window, also to another screen, where a tile tiles again (ADR 0279), Mod+right drag resizes it, a tile in its place (ADR 0589).
 - Dialogs float centred over their parent; popups and menus stay Bach's.
 - Gaps and a solid border on the focused window (the protocol's plain borders).
 - A fullscreen window gets no effects and no animation, and a popup cannot take its focus.
@@ -120,6 +120,7 @@ In rough order, each decided when it comes:
 - Tabbed groups.
 - Layout programs outside `bach-wm`, with dwindle as the fallback when one misses its deadline.
 - Restoring apps after a reboot through the session management protocol.
+- Resizing tiles by the gap between them, without a key.
 - Touch and pen gestures, a magnifier.
 
 ## What bach-wm asks of Bach

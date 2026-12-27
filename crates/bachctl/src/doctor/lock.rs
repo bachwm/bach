@@ -229,25 +229,25 @@ impl Ours {
             Some(_) => to_stand_in.extend(self.lack_of_the_lock),
         }
         let needed = needed.into_iter().map(|lack| {
-            Finding::problem(format!("{}, so a lock could not be opened", lack.what))
+            Finding::problem(told!("{}, so a lock could not be opened", lack.what))
                 .fixed_by(lack.fix)
         });
         let program = lock.program.iter().map(|named| named.program.as_str());
         let program = program.collect::<String>();
         let to_stand_in = to_stand_in.into_iter().map(|lack| {
-            Finding::warning(format!(
+            Finding::warning(told!(
                 "{}, so nothing can stand in for `{program}` when it keeps failing",
                 lack.what
             ))
             .fixed_by(lack.fix)
         });
         let unseen = self.unseen.then(|| {
-            Finding::not_checked(format!(
+            Finding::not_checked(told!(
                 "whether `{GUARD}` and `{OUR_LOCK}` are there: they belong beside bach, and where that lies is not known"
             ))
         });
         let account = self.account.map(|why| {
-            Finding::not_checked(format!(
+            Finding::not_checked(told!(
                 "whether your account has a password that opens the lock: {why}"
             ))
         });
@@ -260,13 +260,11 @@ fn of_the_program(machine: &Machine, lock: &Lock, program: &str, ours: &Ours) ->
     if machine.program(program).is_none() {
         let missing = format!("the lock program `{program}` is not installed");
         let finding = match ours.takes_the_place(lock) {
-            true if ours.unasked => Finding::warning(format!(
+            true if ours.unasked => Finding::warning(told!(
                 "{missing}, and whether Bach's own lock can take its place is not known"
             )),
-            true => Finding::warning(format!("{missing}, so Bach's own lock takes its place")),
-            false => Finding::problem(format!(
-                "{missing}, so a locked session could not be opened"
-            )),
+            true => Finding::warning(told!("{missing}, so Bach's own lock takes its place")),
+            false => Finding::problem(told!("{missing}, so a locked session could not be opened")),
         };
         return Some(finding.fixed_by("install it, or name another one in the `lock` block"));
     }
@@ -275,7 +273,7 @@ fn of_the_program(machine: &Machine, lock: &Lock, program: &str, ours: &Ours) ->
         && NEED_A_SERVICE.contains(&name)
         && !has_service(machine, name);
     lacks_its_service.then(|| {
-        Finding::problem(format!(
+        Finding::problem(told!(
             "{name} cannot check a password: there is no /etc/pam.d/{name}, so a locked session could not be opened"
         ))
         .fixed_by(format!("install the package `{name}` anew, which brings the file"))
@@ -315,8 +313,7 @@ impl Used {
             None => ("its own lock screen".to_string(), OWN_LOCK),
             Some(command) => (format!("`{command}`"), name_of(command)),
         };
-        Finding::fine(format!("Bach locks with {with}, {when}"))
-            .in_short(format!("{brief}, {when}"))
+        Finding::fine(told!("Bach locks with {with}, {when}")).in_short(format!("{brief}, {when}"))
     }
 }
 
@@ -478,13 +475,13 @@ fn beside_ours(machine: &Machine, files: &Files, lock: &Lock, basis: Basis) -> V
         .filter(|name| LOCK_PROGRAMS.contains(&name.as_str()))
         .collect();
     let started = names.into_iter().map(|name| {
-        Finding::warning(format!(
+        Finding::warning(told!(
             "a line of wm.kdl starts {name} itself, and Bach refuses that lock when it goes by a `lock` block or the session is locked already"
         ))
         .fixed_by("let that line run `bachctl lock` instead")
     });
     let idle = idle_tool(machine, files, basis).map(|tool| {
-        Finding::not_checked(format!(
+        Finding::not_checked(told!(
             "whether {tool} starts a lock beside Bach's: bachctl does not read its settings. Let it run `bachctl lock`, or take it out: Bach locks by itself {}",
             by_itself(lock)
         ))
@@ -516,10 +513,10 @@ fn never(machine: &Machine, files: &Files, basis: Basis) -> Finding {
         }
     };
     let finding = match idle_tool(machine, files, basis) {
-        Some(tool) => Finding::not_checked(format!(
+        Some(tool) => Finding::not_checked(told!(
             "whether {tool} locks the screen: {whose} {LOCK_NONE}, and bachctl does not read the settings of {tool}"
         )),
-        None => Finding::warning(format!(
+        None => Finding::warning(told!(
             "nothing locks the screen by itself: {whose} {LOCK_NONE}, and {no_tool}"
         )),
     };
@@ -576,7 +573,7 @@ fn of_the_lock(
             return why_nothing_locks.then(finding);
         }
         _ if may_be_old(machine)(part) => {
-            return Some(Finding::not_checked(format!("{MAY_BE_OLD}: {plain}")));
+            return Some(Finding::not_checked(told!("{MAY_BE_OLD}: {plain}")));
         }
         OfTheLock::Guard => Finding::problem(plain).fixed_by(LOOKS_AGAIN),
         OfTheLock::CouldNotStandIn => Finding::warning(plain).fixed_by(LOOKS_AGAIN),
@@ -631,7 +628,7 @@ pub fn not_known(machine: &Machine) -> Option<Finding> {
         return None;
     }
     match asked(machine) {
-        Err(NoCheck::NotKnown(why)) => Some(Finding::not_checked(format!(
+        Err(NoCheck::NotKnown(why)) => Some(Finding::not_checked(told!(
             "whether the next lock would work: {why}"
         ))),
         Err(NoCheck::NoLock(_)) | Ok(_) => None,
@@ -682,7 +679,7 @@ fn stands(machine: &Machine, files: &Files, by: Told) -> Vec<Finding> {
             (found, other)
         }
         Told::NotRead(why) => {
-            let not_read = Finding::not_checked(format!("the lock: {why}"));
+            let not_read = Finding::not_checked(told!("the lock: {why}"));
             return told().chain([not_read]).collect();
         }
         Told::Nothing => {

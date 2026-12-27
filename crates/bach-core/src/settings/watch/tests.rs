@@ -32,6 +32,10 @@ impl Folder {
         self.root.join("config.kdl")
     }
 
+    fn looks(&self) -> [Saved; 2] {
+        LOCK_LOOKS.map(|name| Saved::new(self.root.join(name)))
+    }
+
     fn save(&self, text: &str) {
         let new = self.root.join("config.kdl.new");
         fs::write(&new, text).unwrap();
@@ -52,14 +56,14 @@ fn holds(text: &str) -> Read {
 fn taken_grace(taken: &Taken) -> Option<u64> {
     match taken {
         Taken::Accepted { settings, .. } => settings.grace_period_ms,
-        Taken::Kept { .. } => panic!("not taken: {taken:?}"),
+        _ => panic!("not taken: {taken:?}"),
     }
 }
 
 fn why(taken: Taken) -> Trouble {
     match taken {
         Taken::Kept { trouble } => trouble,
-        Taken::Accepted { .. } => panic!("taken: {taken:?}"),
+        _ => panic!("taken: {taken:?}"),
     }
 }
 
@@ -71,13 +75,13 @@ struct Watcher {
 }
 
 impl Watcher {
-    fn new(saved: Saved, every: Duration) -> Self {
+    fn new(saved: Saved, looks: [Saved; 2], every: Duration) -> Self {
         let (asks, asked) = sync_channel(1);
         let (say, said) = mpsc::channel();
         let (tell, told) = mpsc::channel();
         let thread = std::thread::spawn(move || {
             let says = |note: &str| say.send(note.to_owned()).unwrap();
-            watch(saved, (&asked, every), says, |taken| {
+            watch(saved, looks, (&asked, every), says, |taken| {
                 tell.send(taken).is_ok()
             });
         });
@@ -138,7 +142,11 @@ fn what_is_read_is_taken_with_its_bytes_or_told_with_its_reason() {
 fn each_save_is_told_once_and_the_watcher_ends_when_nobody_listens() {
     let folder = Folder::new();
     folder.save(OTHER);
-    let watcher = Watcher::new(Saved::known(folder.file(), holds(GOOD)), SOON);
+    let watcher = Watcher::new(
+        Saved::known(folder.file(), holds(GOOD)),
+        folder.looks(),
+        SOON,
+    );
     assert_eq!(taken_grace(&watcher.hears()), Some(5000), "saved before");
     let shown = folder.file().display().to_string();
     assert_eq!(
@@ -161,6 +169,20 @@ fn each_save_is_told_once_and_the_watcher_ends_when_nobody_listens() {
     drop(watcher.told);
     folder.save(OTHER);
     watcher.thread.join().unwrap();
+}
+
+#[test]
+fn a_saved_theme_or_lock_wallpaper_is_told_once_and_leaves_the_settings_alone() {
+    let folder = Folder::new();
+    folder.save(GOOD);
+    let watcher = Watcher::new(Saved::new(folder.file()), folder.looks(), SOON);
+    for name in ["theme.kdl", "lock.kdl"] {
+        fs::write(folder.root.join(name), "version 1\n").unwrap();
+        assert_eq!(watcher.hears(), Taken::LockLooks);
+    }
+    std::thread::sleep(SOON * 10);
+    assert!(watcher.told.try_recv().is_err(), "nothing changed");
+    assert_eq!(watcher.notes(), [""; 0]);
 }
 
 #[test]
@@ -195,7 +217,7 @@ fn what_the_start_did_not_read_is_looked_at_and_not_taken() {
 fn a_watcher_that_is_asked_reads_at_once_whether_the_file_changed_or_not() {
     let folder = Folder::new();
     let missing = Saved::known(folder.file(), Ok(None));
-    let watcher = Watcher::new(missing, NEVER);
+    let watcher = Watcher::new(missing, folder.looks(), NEVER);
     assert!(watcher.asks.ask());
     let said = watcher.said.recv_timeout(PATIENCE).unwrap();
     assert!(said.contains("there is no settings file at"), "{said}");

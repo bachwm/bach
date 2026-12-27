@@ -325,7 +325,7 @@ It does this for the person who logged in last, in a thread of its own, and hand
 
 Whatever fails while reading, the login screen shows the plain gradient. There is no picture format to decode, so a bad file cannot attack a decoder.
 
-**It is off unless the person asks for it** with `show-on-login yes`, since others can then see it. Without that line Bach removes the file, at each start and each time it reads its settings, also when these have a mistake and Bach has no copy that worked. What another user copied before that cannot be taken back.
+**It is off unless the person asks for it** with `show-on-login yes`, since others can then see it. Without that line Bach removes the file, and leaves only the three colours of the theme (ADR 0684), at each start and each time it reads its settings, also when these have a mistake and Bach has no copy that worked. What another user copied before that cannot be taken back.
 
 The monitor part can only place, scale and turn, and name the main screen. It cannot switch a monitor off or make it mirror another, so nobody can make the login invisible. It counts only when `/etc/bach/login.kdl` says nothing about monitors.
 
@@ -624,7 +624,7 @@ A rule of its own, not an exception to any of these: **`bach --login` ends by it
 - It runs as the user `greeter`, who owns nothing and can log in nowhere.
 - `greetd` is the only part that runs as root. We add no root code of our own. `bachctl login setup` is a command that the person runs with `sudo`.
 - It shows the name of the last person. `show-last-name no` hides it.
-- With `show-on-login yes`, a very blurred version of the wallpaper can be seen by anyone at the machine and read by its other users. Without it, the login shows the plain gradient.
+- With `show-on-login yes`, a very blurred version of the wallpaper can be seen by anyone at the machine and read by its other users. Without it, the login shows the plain gradient in the colours of the theme (ADR 0684).
 - A finger does not log in (question 2): the password also opens the person's store of saved passwords, which a finger cannot.
 - The text login that comes when ours fails keeps the same rules, since it is the same guard. The system's own `login` on console 2 does not: a password typed there without Enter waits over a sleep, as it always has.
 

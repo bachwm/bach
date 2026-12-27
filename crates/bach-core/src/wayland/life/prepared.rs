@@ -279,10 +279,15 @@ impl<P: Programs> Life<P> {
         self.lock.named().is_some_and(|named| named.show_on_login)
     }
 
-    pub(super) fn looks_go_unless_wanted(&mut self) {
+    pub(super) fn looks_go_unless_wanted(&mut self, changed: bool) {
+        let left = self
+            .looks
+            .as_ref()
+            .is_some_and(|looks| looks.is_busy() || looks.found() == Some(OnLogin::Shown));
         let why = match (self.shows_on_login(), &self.programs) {
             (true, Some(_)) => return,
             (true, None) => Some(NOBODY_GIVES_ONE.to_string()),
+            (false, _) if left && !changed && self.who_gives_looks().is_some() => return,
             (false, _) => None,
         };
         self.looks_do(Job::TakesBack(why));
@@ -303,7 +308,8 @@ impl<P: Programs> Life<P> {
     }
 
     pub fn picture_on_login(&self) -> Option<OnLogin> {
-        self.looks.as_ref().and_then(Looks::found)
+        let found = self.looks.as_ref().and_then(Looks::found);
+        found.filter(|found| self.shows_on_login() || matches!(found, OnLogin::Stays(_)))
     }
 
     pub fn monitors_on_login(&self) -> Option<OnLogin> {
@@ -316,11 +322,9 @@ impl<P: Programs> Life<P> {
     }
 
     pub(super) fn looks_failed(&self) -> bool {
-        if !self.shows_on_login() || self.looks.as_ref().is_some_and(Looks::is_busy) {
-            return false;
-        }
+        let is_busy = self.looks.as_ref().is_some_and(Looks::is_busy);
         let found = self.picture_on_login();
-        found.is_some_and(|found| found != OnLogin::Shown)
+        !is_busy && found.is_some_and(|found| found != OnLogin::Shown)
     }
 
     pub(super) fn looks_end(&mut self) {
@@ -340,23 +344,21 @@ impl<P: Programs> Life<P> {
     }
 
     fn looks_get(&mut self, asked: Asked, found: &Prepared, picture: Option<OwnedFd>) {
-        let Some(named) = self.lock.named().filter(|named| named.show_on_login) else {
-            return;
-        };
-        let guarded = named.contract == LockContract::Guarded;
-        let gives = match named.program.is_some() && guarded {
-            true => Asked::Theirs,
-            false => Asked::Ours,
-        };
-        if asked != gives {
+        if self.who_gives_looks() != Some(asked) {
             return;
         }
         let who = called(asked);
         self.looks_do(match (found, picture) {
             (Prepared::Misfits(how), _) => Job::TakesBack(Some(format!("{who} {how}"))),
             (Prepared::Fits(_), None) => Job::TakesBack(Some(format!("{who} gave none"))),
-            (Prepared::Fits(_), Some(picture)) => Job::Shares(picture),
+            (Prepared::Fits(_), Some(picture)) if self.shows_on_login() => Job::Shares(picture),
+            (Prepared::Fits(_), Some(picture)) => Job::SharesColours(picture),
         });
+    }
+
+    fn who_gives_looks(&self) -> Option<Asked> {
+        let mut asked = self.who_is_asked_beforehand().into_iter();
+        asked.find(|asked| *asked != Asked::Guard)
     }
 
     pub(super) fn lock_prepares(&mut self, server: &mut Server, now: Instant) {

@@ -64,6 +64,12 @@ impl Mark {
     }
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub enum Line {
+    First,
+    Second,
+}
+
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Workspace {
     pub name: String,
@@ -117,6 +123,8 @@ pub struct Workspaces {
     wished_labels: BTreeMap<WindowId, Option<Label>>,
     marks: BTreeMap<WindowId, Mark>,
     wished_marks: BTreeMap<WindowId, Mark>,
+    lights: BTreeMap<(WindowId, Line), Mark>,
+    wished_lights: BTreeMap<(WindowId, Line), Mark>,
 }
 
 pub(crate) fn seen_on(
@@ -218,6 +226,15 @@ impl Workspaces {
         self.marks.get(&window).copied()
     }
 
+    pub fn light(&mut self, window: WindowId, line: Line, light: Mark) {
+        self.wished_lights.insert((window, line), light);
+    }
+
+    pub fn lights_of(&self, window: WindowId) -> impl Iterator<Item = Mark> {
+        let both = [Line::First, Line::Second].into_iter();
+        both.filter_map(move |line| self.lights.get(&(window, line)).copied())
+    }
+
     pub fn label_of(&self, window: WindowId) -> Option<Label> {
         self.labels.get(&window).copied()
     }
@@ -266,6 +283,8 @@ impl Workspaces {
         self.labels.remove(&window);
         self.wished_marks.remove(&window);
         self.marks.remove(&window);
+        self.wished_lights.retain(|(id, _), _| *id != window);
+        self.lights.retain(|(id, _), _| *id != window);
         self.members.remove(&window).is_some()
     }
 
@@ -350,6 +369,8 @@ impl Workspaces {
         }
         self.marks.extend(std::mem::take(&mut self.wished_marks));
         self.marks.retain(|_, mark| !mark.is_empty());
+        self.lights.extend(std::mem::take(&mut self.wished_lights));
+        self.lights.retain(|_, light| !light.is_empty());
         let shown = &self.shown;
         self.members.retain(|_, on| shown.contains_key(on));
         changed
@@ -365,6 +386,8 @@ impl Workspaces {
         self.wished_labels.clear();
         self.marks.clear();
         self.wished_marks.clear();
+        self.lights.clear();
+        self.wished_lights.clear();
         let had = !self.shown.is_empty() || self.making;
         self.shown.clear();
         self.making = false;

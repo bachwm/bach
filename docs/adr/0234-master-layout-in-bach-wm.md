@@ -1,6 +1,6 @@
 # 0234: The master layout in bach-wm
 
-Status: Accepted; a tile that a direction key of rule 2 sends to the next screen enters on the side it came from (0374); a third layout stands beside these two (0431)
+Status: Accepted; a tile that a direction key of rule 2 sends to the next screen enters on the side it came from (0374); a third layout stands beside these two (0431); the mouse moves the edge of rule 4 too (0589)
 
 ## Context
 

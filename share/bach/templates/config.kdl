@@ -320,9 +320,9 @@ version 1
     // the network can rescue it, so set that up first.
     console-keys yes
 
-    // Whether the login screen shows the wallpaper of your lock, blurred, has
-    // the colours of your theme, and places, scales and turns your monitors as
-    // you do, with your main screen.
+    // Whether the login screen shows the wallpaper of your lock, blurred, and
+    // places, scales and turns your monitors as you do, with your main screen.
+    // The colours of your theme it has also without this line.
     // Anyone who comes to this computer sees it then, also while you are
     // logged out. Other people with an account here can read it, also what
     // your monitors are called. Without this line it is no. Example:

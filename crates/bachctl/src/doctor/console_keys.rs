@@ -59,14 +59,14 @@ impl ConsoleKeys {
         match self {
             ConsoleKeys::Work | ConsoleKeys::DoNothing => None,
             ConsoleKeys::WorkAfter(way) => Some(
-                Finding::warning(format!(
+                Finding::warning(told!(
                     "{PASSED_BY}: after {}, Ctrl+Alt+F1 to F12 lead to the text consoles again (kernel.sysrq)",
                     way.keys
                 ))
                 .fixed_by(way.fix.clone()),
             ),
             ConsoleKeys::NotKnownOfBach => Some(Finding::not_checked(WHAT_BACH_DOES)),
-            ConsoleKeys::NotKnownOfTheKernel(why) => Some(Finding::not_checked(format!(
+            ConsoleKeys::NotKnownOfTheKernel(why) => Some(Finding::not_checked(told!(
                 "whether keys of the kernel pass `console-keys no` by: {why}"
             ))),
         }

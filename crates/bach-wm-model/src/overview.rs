@@ -208,7 +208,7 @@ impl Wm {
         self.puts_back();
     }
 
-    pub(crate) fn zooms(&self) -> bool {
+    pub fn zooms(&self) -> bool {
         self.overview.open || self.hand_on_overview().is_some()
     }
 

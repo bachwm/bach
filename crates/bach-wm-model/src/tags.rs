@@ -1,5 +1,5 @@
 use crate::overview::Card;
-use crate::{Layout, WindowId, Wm};
+use crate::{Layout, Showing, WindowId, Wm};
 
 pub const CARD_CORNERS: u32 = 11;
 pub const CARD_FRAME: u32 = 2;
@@ -16,6 +16,7 @@ pub struct CardTag {
     pub number: u32,
     pub name: Option<String>,
     pub layout: Layout,
+    pub layouts: Option<Showing>,
     pub empty: bool,
     pub here: bool,
 }
@@ -78,6 +79,7 @@ impl Wm {
             number,
             name: self.name_of(number).map(str::to_string),
             layout: self.layout_of(number),
+            layouts: self.settings.overview_layouts,
             empty: !self.has_windows(number),
             here: in_view == Some(number),
         });

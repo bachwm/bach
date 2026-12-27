@@ -4,18 +4,22 @@ Newest version first. New settings are named, because an older Bach does not kno
 
 ## 0.1.0
 
-The first version, a beta for Arch Linux.
+The first version, a beta. Arch Linux has packages; elsewhere Bach is built from its source.
 
 - Monitors can be plugged in, pulled out, switched off and moved to another dock while you work. Windows and apps stay, and a monitor that comes back gets its windows again.
 - Monitors are arranged in a settings window or in a file: place, size, turn and mirroring. Profiles remember the arrangement for each desk.
-- Windows arrange themselves in three layouts: each new one halves the last (`dwindle`), one large beside a stack (`master`), or a row that scrolls to the side (`scrolling`). They can also float.
+- Windows arrange themselves in three layouts: each new one halves the last (`dwindle`), one large beside a stack (`master`), or a row that scrolls to the side (`scrolling`). They can also float. Super and the right mouse button change their size, also inside a layout, and the edge that moves lights up.
+- A key for another layout shows for a moment, at the bottom left, which one it now is, with a small drawing and the name. The overview shows the same beside each workspace. `layout-toast` and `overview-layouts` in `wm.kdl` change both or switch them off.
 - Workspaces, an overview of all of them, rules for windows, and the keys of i3 from the start.
+- The keys inside the overview can be changed with `mode "overview"` in `wm.kdl`, for example to go from window to window with `h` `j` `k` `l` as in vim. The new action `search` begins a search there, for example on `/`, and `search next` and `search previous` go through what it found.
 - Apps made for X11 run as well.
 - `bachctl logout` asks every app to close, so that each can still save, and then logs you out. If one stays open, it names it and you stay logged in.
 - A menu to lock, log out, sleep, restart or shut down, on Super and Escape. Before anything ends, the apps are asked to close.
-- A lock screen, which also locks before the computer sleeps, and a login screen that you can switch on.
-- Screenshots with a small editor, and sharing of screens and windows.
+- A lock screen, which also locks before the computer sleeps, and a login screen that you can switch on. Both have the colours of your theme.
+- Screenshots with a small editor, and sharing of screens and windows. The question what to share has the colours of your theme when the `fuzzel` of `bach-desktop` asks it; `rofi` and `wofi` come first where they are installed and keep their own look.
 - Light and dark colours for Bach and for the apps. Bach starts in Aurora, green to violet. The settings window has a page with eight other themes and with dark or light, one click each; `theme` and `mode` in `theme.kdl` do the same. In `bach-desktop` the wallpaper changes with the theme.
 - `bach-desktop` brings a bar, a launcher, a terminal, notifications and a wallpaper.
-- `bachctl doctor` looks at the whole setup and says what is wrong.
+- `bachctl doctor` looks at the whole setup and says what is wrong: whether screens can be shared, apps follow your theme, and notifications, sound and password prompts work.
+- `bachctl doctor report` makes a report for the developers when something is wrong. It saves and shows a text file with the versions, the graphics card, the setup and the newest log, but without names of people, programs, monitors or files, and opens a new issue in the browser to drag the file into.
+- `packaging/install.sh` builds and installs Bach on Ubuntu 26.04, Debian 13 and Fedora 45, and takes it away again. `docs/install.md` has the commands for each. `bachctl login setup` works on Fedora as well.
 - Bach's own windows and screens speak English, Russian and Hebrew.

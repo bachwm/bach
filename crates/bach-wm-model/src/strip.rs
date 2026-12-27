@@ -108,6 +108,11 @@ impl Strip {
         columns.find(|column| column.window == window).copied()
     }
 
+    pub(crate) fn ends_of(&self, window: WindowId) -> Option<(i32, i32)> {
+        let column = self.column(window)?;
+        Some((column.x, column.x.saturating_add(column.width)))
+    }
+
     fn ends(&self) -> (i32, i32) {
         let length = self
             .columns
@@ -313,7 +318,9 @@ impl Wm {
             .map(|id| (id, self.share_of(id)))
             .collect();
         let strip = Strip::new(&windows, area, screen, self.settings.gaps_inner);
-        let eye = strip.followed(workspace.eye, self.last_tiled(number, None));
+        let eye = self
+            .row_held(number, &strip, workspace.eye)
+            .unwrap_or_else(|| strip.followed(workspace.eye, self.last_tiled(number, None)));
         Some((strip, eye))
     }
 

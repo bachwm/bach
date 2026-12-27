@@ -3,7 +3,7 @@ use proptest::prelude::*;
 use super::*;
 use crate::keys::{
     BUTTON_LEFT, CTRL, FLOAT_STEP, KEY_0, KEY_ESCAPE, KEY_RETURN, KEY_SEMICOLON, KEY_SPACE,
-    KEY_TAB, LOGO, SHIFT,
+    KEY_TAB, Key, LOGO, OVERVIEW_MODE, SHIFT,
 };
 use crate::keys::{Drag, Way};
 use crate::rules::{Behind, Edge, Length, Looks, Match, Wanted};
@@ -767,6 +767,7 @@ fn a_drag_floats_moves_and_ends() {
 fn a_resize_drag_never_goes_below_the_smallest_float() {
     let mut wm = wm();
     open(&mut wm, 1);
+    press(&mut wm, KEY_SPACE, LOGO | SHIFT);
     wm.pointer_entered(Some(w(1)));
     wm.pointer_moved();
     wm.button_pressed(1);
@@ -2698,8 +2699,8 @@ fn under_a_bar(wm: &Wm) -> Option<String> {
         } else if on_a_strip {
             let number = window.workspace;
             let glanced = wm.workspaces.get(&number).and_then(|one| one.eye.glanced);
-            let in_view =
-                wm.last_tiled(number, None) == Some(*id) && glanced.is_none() && !wm.pulls_a_row();
+            let moves = wm.pulls_a_row() || wm.grip_in_row(number).is_some();
+            let in_view = wm.last_tiled(number, None) == Some(*id) && glanced.is_none() && !moves;
             let part = Rect { x: room.x, ..rect };
             let whole = if in_view { rect } else { part };
             whole.within(room) == whole
@@ -3087,6 +3088,11 @@ fn other_settings(now: &Settings, n: u8, rules: u32) -> Settings {
     } else {
         Bindings::i3(LOGO, vec!["kitty".to_string()])
     };
+    if n.is_multiple_of(2) {
+        for key in vim_keys() {
+            settings.bindings.bind(OVERVIEW_MODE, key);
+        }
+    }
     match n % 4 {
         0 => settings.ties.clear(),
         1 => {
@@ -3096,6 +3102,24 @@ fn other_settings(now: &Settings, n: u8, rules: u32) -> Settings {
         _ => {}
     }
     settings
+}
+
+pub(crate) fn vim_keys() -> Vec<Key> {
+    let key = |letter: char, modifiers, action| Key {
+        keysym: u32::from(letter),
+        modifiers,
+        action: Act::Named(action),
+        repeat: false,
+    };
+    vec![
+        key('h', 0, Action::Focus(Dir::Left)),
+        key('j', 0, Action::Focus(Dir::Down)),
+        key('k', 0, Action::Focus(Dir::Up)),
+        key('l', 0, Action::Focus(Dir::Right)),
+        key('/', 0, Action::Search(None)),
+        key('n', 0, Action::Search(Some(Way::Next))),
+        key('n', SHIFT, Action::Search(Some(Way::Previous))),
+    ]
 }
 
 fn led_astray(wm: &Wm, render: &Render) -> Option<String> {
@@ -3214,7 +3238,7 @@ fn take(wm: &mut Wm, step: Step, open: &mut BTreeSet<u8>) {
             wm.typed(typed, BTreeMap::new);
             let lit = wm.lit_windows().unwrap_or_default();
             let chosen = wm.chosen().filter(|_| !lit.is_empty());
-            assert!(chosen.is_none_or(|chosen| lit.contains(&chosen)));
+            assert!(!wm.is_typing() || chosen.is_none_or(|chosen| lit.contains(&chosen)));
         }
         Step::Finds(goes) => {
             wm.act(match (goes, wm.is_open()) {
@@ -3388,6 +3412,10 @@ proptest! {
         prop_assert_eq!(pin_out_of_sight(&wm, &pins), None);
         if wm.pulls_a_row() {
             take(&mut wm, Step::SwipeEnds(false), &mut open);
+            take(&mut wm, Step::Round, &mut open);
+        }
+        if wm.grip().is_some() {
+            take(&mut wm, Step::Release, &mut open);
             take(&mut wm, Step::Round, &mut open);
         }
         let restarted = restarted_from_note(&wm, &screens, &open);

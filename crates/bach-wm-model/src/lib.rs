@@ -3,6 +3,7 @@ mod dragging;
 pub mod dwindle;
 pub mod finding;
 pub mod geometry;
+mod gripping;
 mod homes;
 pub mod keys;
 mod leading;
@@ -20,7 +21,8 @@ mod swiping;
 mod switch;
 pub mod tags;
 
-pub use bach_config::wm::{Layout, Motion, PassStyle};
+pub use bach_config::wm::{Layout, Motion, PassStyle, Showing, ToastPlace};
+pub use carrying::Mark;
 pub use homes::HOMES_MOST;
 pub use note::{NOTE_MOST, NOTE_PART};
 pub use overview::{Backdrop, Card, CardsRun, Stage, Zoom};
@@ -28,7 +30,7 @@ pub use overview::{Backdrop, Card, CardsRun, Stage, Zoom};
 use std::collections::{BTreeMap, BTreeSet};
 use std::time::Duration;
 
-use carrying::{IN_HAND, Mark};
+use carrying::IN_HAND;
 use dragging::Dragging;
 use dwindle::Dwindle;
 use finding::UNLIT;
@@ -77,11 +79,37 @@ pub struct Settings {
     pub back_and_forth: bool,
     pub workspace_swipe: Option<u32>,
     pub overview_swipe: Option<u32>,
+    pub overview_layouts: Option<Showing>,
+    pub toast: Option<Toast>,
     pub rules: Vec<Rule>,
     pub autostart: Vec<Vec<String>>,
     pub autostart_always: Vec<Vec<String>>,
     pub scratchpads: BTreeMap<String, Vec<String>>,
     pub bindings: Bindings,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Toast {
+    pub show: Showing,
+    pub all: bool,
+    pub at: ToastPlace,
+    pub ms: u32,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct News {
+    pub toast: Toast,
+    pub layout: Layout,
+    pub on: OutputId,
+}
+
+impl Toast {
+    pub const USUAL: Toast = Toast {
+        show: Showing::Both,
+        all: false,
+        at: ToastPlace::BottomLeft,
+        ms: 1200,
+    };
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -335,6 +363,8 @@ impl Settings {
             back_and_forth: false,
             workspace_swipe: Some(3),
             overview_swipe: Some(4),
+            overview_layouts: Some(Showing::Both),
+            toast: Some(Toast::USUAL),
             rules: Vec::new(),
             autostart: Vec::new(),
             autostart_always: Vec::new(),
@@ -447,6 +477,7 @@ pub struct Render {
     pub cards: Vec<(u32, Card)>,
     pub card_looks: Vec<(u32, CardLook)>,
     pub marks: Vec<(WindowId, Option<Mark>)>,
+    pub lights: Vec<(WindowId, usize, Option<Mark>)>,
     pub cards_run: Vec<(OutputId, CardsRun)>,
     pub backdrop: Option<Backdrop>,
     pub again: bool,
@@ -624,6 +655,13 @@ struct Placement {
     kept: bool,
 }
 
+impl Placement {
+    fn tile(&self) -> Option<Rect> {
+        let border = self.look.border.around();
+        Some(self.rect?.inset(border.saturating_neg()))
+    }
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 struct Crossed {
     home: OutputId,
@@ -634,6 +672,7 @@ struct Crossed {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Wm {
     settings: Settings,
+    new_layout: Option<Layout>,
     windows: BTreeMap<WindowId, Window>,
     outputs: BTreeMap<OutputId, Output>,
     main: Option<OutputId>,
@@ -642,6 +681,7 @@ pub struct Wm {
     mode: String,
     pointer_over: Option<WindowId>,
     drag: Option<Dragging>,
+    grip: Option<gripping::Grip>,
     drag_sent: bool,
     focus_sent: Option<Option<WindowId>>,
     default_sent: Option<OutputId>,
@@ -680,12 +720,14 @@ pub struct Wm {
     overview: overview::Overview,
     press: Option<carrying::Press>,
     mark_sent: Option<(WindowId, Mark)>,
+    lights_sent: [Option<(WindowId, Mark)>; 2],
     leads: Leads,
 }
 
 impl Wm {
     pub fn new(settings: Settings) -> Wm {
         Wm {
+            new_layout: None,
             settings,
             windows: BTreeMap::new(),
             outputs: BTreeMap::new(),
@@ -695,6 +737,7 @@ impl Wm {
             mode: DEFAULT_MODE.to_string(),
             pointer_over: None,
             drag: None,
+            grip: None,
             drag_sent: false,
             focus_sent: None,
             default_sent: None,
@@ -733,6 +776,7 @@ impl Wm {
             overview: overview::Overview::default(),
             press: None,
             mark_sent: None,
+            lights_sent: [None; 2],
             leads: Leads::default(),
         }
     }
@@ -1821,6 +1865,7 @@ impl Wm {
         self.dress();
         self.swipe_goes_on();
         self.stand_new_floats(false);
+        self.grip_ends_by_a_change();
         self.eyes_follow();
         self.placements = self.place();
         let beside = self.placed_beside();
@@ -1886,7 +1931,7 @@ impl Wm {
         }
         let bindings = &self.settings.bindings;
         let wanted: BTreeSet<BindingId> = match self.is_open() {
-            true => bindings.while_open(&self.mode).collect(),
+            true => bindings.while_open(&self.mode, self.is_typing()).collect(),
             false => bindings.of_mode(&self.mode).collect(),
         };
         for id in self.keys_enabled.difference(&wanted) {
@@ -2037,14 +2082,15 @@ impl Wm {
                 },
             ))
         });
-        if self.mark_sent != mark {
-            let before = self.mark_sent.map(|(id, _)| id);
-            let left = before.filter(|id| mark.is_none_or(|(now, _)| now != *id));
-            let left = left.filter(|id| self.windows.contains_key(id));
-            plan.marks.extend(left.map(|id| (id, None)));
-            plan.marks.extend(mark.map(|(id, mark)| (id, Some(mark))));
-            self.mark_sent = mark;
+        plan.marks = self.changed(self.mark_sent, mark);
+        self.mark_sent = mark;
+        let lights = self.lights();
+        for (line, (sent, light)) in self.lights_sent.into_iter().zip(lights).enumerate() {
+            let changed = self.changed(sent, light).into_iter();
+            plan.lights
+                .extend(changed.map(|(id, light)| (id, line, light)));
         }
+        self.lights_sent = lights;
         let mut stack = self.stack();
         if let Some(aim) = aim {
             stack.retain(|id| *id != aim.window);
@@ -2398,6 +2444,13 @@ impl Wm {
                     return vec![Order::Mode(name)];
                 }
             }
+            Action::Search(None) => self.search_begins(),
+            Action::Search(Some(way)) => {
+                self.goes_through_the_hits(match way {
+                    keys::Way::Next => Dir::Right,
+                    keys::Way::Previous => Dir::Left,
+                });
+            }
             Action::Focus(dir) => self.focus_towards(dir),
             Action::Move(dir) => {
                 if let Some(id) = focused {
@@ -2541,6 +2594,7 @@ impl Wm {
                     .or_else(|| self.in_view())
                     .unwrap_or(1);
                 self.workspaces.entry(number).or_default().layout = Some(layout);
+                self.new_layout = Some(layout);
             }
             Action::SwapMaster => {
                 if let Some(id) = focused {
@@ -2790,6 +2844,15 @@ impl Wm {
             workspace.tree.insert(id, beside);
         }
         self.end_maximize_under_focus(number);
+    }
+
+    pub fn toast(&mut self) -> Option<News> {
+        let layout = self.new_layout.take().filter(|_| !self.zooms())?;
+        Some(News {
+            toast: self.settings.toast?,
+            layout,
+            on: self.focused_output?,
+        })
     }
 
     fn layout_of(&self, number: u32) -> Layout {
@@ -3122,7 +3185,7 @@ impl Wm {
                 }
                 Layout::Master => {
                     let share = workspace.share.unwrap_or(master::DEFAULT_SHARE);
-                    workspace.share = Some(master::shared(share, dx, area.width));
+                    workspace.share = Some(dwindle::pushed(share, dx, area.width));
                 }
                 Layout::Scrolling => {}
             }
@@ -4061,9 +4124,26 @@ impl Wm {
         }
     }
 
+    fn changed(
+        &self,
+        sent: Option<(WindowId, Mark)>,
+        now: Option<(WindowId, Mark)>,
+    ) -> Vec<(WindowId, Option<Mark>)> {
+        if sent == now {
+            return Vec::new();
+        }
+        let left = sent.map(|(id, _)| id);
+        let left = left.filter(|id| now.is_none_or(|(now, _)| now != *id));
+        let left = left.filter(|id| self.windows.contains_key(id));
+        let left = left.map(|id| (id, None));
+        let now = now.map(|(id, mark)| (id, Some(mark)));
+        left.into_iter().chain(now).collect()
+    }
+
     fn stack(&self) -> Vec<WindowId> {
         let mut stack = Vec::new();
         let mut above = Vec::new();
+        let held = self.held_tile();
         let beside = self.beside_in_view();
         let beside = beside.into_iter().map(|(_, number)| number);
         let shown = self.outputs.values().filter_map(|output| output.shown);
@@ -4071,7 +4151,8 @@ impl Wm {
             let Some(workspace) = self.workspaces.get(&number) else {
                 continue;
             };
-            let tiled = workspace.tree.windows();
+            let mut tiled = workspace.tree.windows();
+            tiled.sort_by_key(|id| Some(*id) == held);
             let fullscreen: Vec<WindowId> = tiled
                 .iter()
                 .chain(&workspace.floats)

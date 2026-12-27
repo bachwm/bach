@@ -2,7 +2,7 @@ use super::*;
 use crate::Stage;
 use crate::keys::{Action, KEY_0, LOGO};
 use crate::tests::{o, open, press, round, w, wm};
-use crate::{Motion, Wm};
+use crate::{Motion, Toast, Wm};
 
 fn on_two() -> Wm {
     let mut wm = wm();
@@ -24,6 +24,32 @@ fn look(frame: u32, color: u32) -> CardLook {
 fn shown(tags: &Tags) -> Vec<(u32, bool, bool)> {
     let cards = tags.cards.iter();
     cards.map(|tag| (tag.number, tag.empty, tag.here)).collect()
+}
+
+#[test]
+fn a_new_layout_is_told_once_and_not_while_the_overview_shows_it() {
+    let mut wm = on_two();
+    assert_eq!(wm.toast(), None);
+    for layout in [Layout::Scrolling, Layout::Master, Layout::Master] {
+        wm.act(Action::Layout(layout));
+        let news = wm.toast().unwrap();
+        assert_eq!((news.toast, news.layout), (Toast::USUAL, layout));
+        assert_eq!(Some(news.on), wm.focused_output());
+        assert_eq!(wm.toast(), None);
+    }
+    wm.act(Action::Layout(Layout::Scrolling));
+    wm.act(Action::Overview);
+    round(&mut wm);
+    assert_eq!(wm.toast(), None);
+    wm.act(Action::Layout(Layout::Dwindle));
+    assert_eq!(wm.toast(), None);
+    wm.act(Action::Overview);
+    round(&mut wm);
+    wm.settings.toast = None;
+    wm.act(Action::Layout(Layout::Scrolling));
+    assert_eq!(wm.toast(), None);
+    wm.settings.toast = Some(Toast::USUAL);
+    assert_eq!(wm.toast(), None);
 }
 
 #[test]

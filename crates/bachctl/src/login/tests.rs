@@ -372,7 +372,22 @@ fn a_build_needs_a_system_whose_way_to_check_passwords_is_known() {
     fs::remove_file(made.0.at("etc/pam.d/system-local-login")).unwrap();
     let why = made.0.scan(Kind::Gui).unwrap_err();
     assert!(why.contains("not known"), "{why}");
-    made.has("etc/pam.d/common-auth", "");
-    let plan = made.0.scan(Kind::Tui).unwrap();
-    assert_eq!(plan.copies.unwrap().pam, DEBIAN.pam);
+    for system in [DEBIAN, FEDORA] {
+        made.has(system.sign, "");
+        let plan = made.0.scan(Kind::Tui).unwrap();
+        assert_eq!(plan.copies.unwrap().pam, system.pam);
+        fs::remove_file(made.0.at(system.sign)).unwrap();
+    }
+}
+
+#[test]
+fn greetd_runs_under_the_account_that_each_distribution_gives_it() {
+    let made = Made::new("account");
+    for name in USERS {
+        made.has(
+            "etc/passwd",
+            &format!("root:x:0:0::/:/bin/sh\n{name}:x:990:991::/:/bin/sh\n"),
+        );
+        assert_eq!(made.0.account().unwrap(), (name.to_string(), 990, 991));
+    }
 }

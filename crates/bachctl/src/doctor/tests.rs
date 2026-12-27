@@ -1,4 +1,5 @@
 mod around_the_lock;
+mod reporting;
 
 use crate::look::Look;
 use bach_status::{
@@ -52,6 +53,7 @@ const PROGRAMS: [&str; 15] = [
 ];
 const OURS: &str = include_str!("../../../../share/xdg-desktop-portal/bach-portals.conf");
 const CHOOSER: &str = include_str!("../../../../share/xdg-desktop-portal-wlr/Bach");
+const AGENT: &str = "/usr/lib/mate-polkit/polkit-mate-authentication-agent-1";
 const CHOOSER_AT: &str = "/h/.config/xdg-desktop-portal-wlr/Bach";
 
 fn words_of(command: &str) -> Vec<String> {
@@ -258,6 +260,9 @@ impl Fake {
         fake.below(PID, 1);
         fake.process(701, &["/usr/bin/pipewire"], "/usr/bin/pipewire");
         fake.process(702, &["/usr/bin/wireplumber"], "/usr/bin/wireplumber");
+        fake.put("/run/me/pulse/native", "");
+        fake.put("/usr/share/polkit-1/actions/x.policy", "");
+        fake.process(704, &[AGENT], AGENT);
         fake
     }
 
@@ -426,7 +431,7 @@ impl Fake {
         self.tool(
             "busctl",
             &format!(
-                "case $1 in get-property) [ \"$2 $4 $5\" = 'org.freedesktop.systemd1 {command}' ] && case $3 in /org/freedesktop/systemd1/unit/*) read -r said < \"${{0%/usr/bin/busctl}}/started/${{3##*/}}\"; [ \"$said\" = {HANGS} ] && echo hung >> \"${{0%/usr/bin/busctl}}/hung\" && exec sleep 60; printf '%s\\n' \"$said\"; exit;; esac; exit 1;; esac; {does}"
+                "case $1 in get-property) [ \"$2 $4 $5\" = 'org.freedesktop.systemd1 {command}' ] && case $3 in /org/freedesktop/systemd1/unit/*) read -r said < \"${{0%/usr/bin/busctl}}/started/${{3##*/}}\"; [ \"$said\" = {HANGS} ] && echo hung >> \"${{0%/usr/bin/busctl}}/hung\" && exec sleep 60; printf '%s\\n' \"$said\"; exit;; esac; exit 1;; esac; case \"$*\" in *AvailableSourceTypes) echo 'u 3'; exit;; *NameHasOwner*) echo 'b true'; exit;; esac; {does}"
             ),
         );
     }
@@ -595,7 +600,7 @@ fn a_healthy_machine_has_no_warning_and_no_problem() {
         text.ends_with("0 problems, 0 warnings, 0 not checked\n"),
         "{text}"
     );
-    assert_eq!(report.groups.len(), 8);
+    assert_eq!(report.groups.len(), 9);
     assert!(report.groups.iter().all(|group| !group.findings.is_empty()));
 }
 
@@ -3151,8 +3156,7 @@ fn a_quiet_group_is_one_line_and_a_loud_one_tells_only_what_is_wrong() {
     fs::remove_dir_all(fake.root.join("usr/share/themes")).unwrap();
     let report = fake.report();
     let text = report.drawn(&look(80), false);
-    let sharing =
-        "✓ Screen sharing  PipeWire · the portal · its settings · picking with the mouse\n";
+    let sharing = "✓ Screen sharing  PipeWire · the portal · its settings · it answers · picking\n                  with the mouse\n";
     assert!(text.contains(sharing), "{text}");
     assert!(text.contains("! Theme           "), "{text}");
     assert!(
@@ -3356,6 +3360,7 @@ fn nothing_in_a_name_can_change_the_terminal() {
 
 const STARTS_POWER: &str = "version 1\nautostart \"/usr/bin/bach-power\"\n";
 const FILES: &str = "Settings files";
+const HELPERS: &str = "Desktop helpers";
 
 fn with_power(names: &str) -> Fake {
     let fake = Fake::healthy();
@@ -3371,18 +3376,17 @@ fn with_power(names: &str) -> Fake {
 }
 
 #[test]
-fn bach_power_without_a_program_that_shows_its_warnings_is_a_warning() {
+fn a_session_without_a_program_that_shows_notifications_is_a_warning() {
     let says = "no program shows notifications";
     let fake = with_power("as 1 \"org.freedesktop.DBus\"");
-    fake.finds(FILES, Verdict::Warning, says, "autostart \"mako\"");
+    fake.finds(HELPERS, Verdict::Warning, says, "autostart \"mako\"");
     let fake = with_power("as 2 \"org.freedesktop.DBus\" \"org.freedesktop.Notifications\"");
-    fake.finds(FILES, Verdict::Fine, "shows the warnings", "");
+    fake.finds(HELPERS, Verdict::Fine, "a program shows notifications", "");
     fake.tool("busctl", "echo 'b true'");
-    fake.finds(FILES, Verdict::Fine, "shows the warnings", "");
+    fake.finds(HELPERS, Verdict::Fine, "a program shows notifications", "");
     fake.tool("busctl", "exit 1");
     let unclear = "whether a program shows notifications";
-    fake.finds(FILES, Verdict::NotChecked, unclear, "");
-    Fake::healthy().says_nothing_of("notifications");
+    fake.finds(HELPERS, Verdict::NotChecked, unclear, "");
 }
 
 #[test]
@@ -3392,10 +3396,7 @@ fn a_power_file_without_bach_power_is_a_warning() {
     let says = "power.kdl changes nothing";
     fake.finds(FILES, Verdict::Warning, says, "autostart \"bach-power\"");
     fake.process(703, &["bach-power"], "/usr/bin/bach-power");
-    fake.tool("busctl", "echo 'b false'");
     fake.says_nothing_of(says);
-    let unseen = "no program shows notifications";
-    fake.finds(FILES, Verdict::Warning, unseen, "autostart \"mako\"");
     let fake = with_power("as 0");
     fake.put("/h/.config/bach/power.kdl", "version 1\nbattery-low 20\n");
     fake.says_nothing_of(says);
@@ -3432,9 +3433,9 @@ fn an_installed_bach_is_mended_with_its_package_and_not_from_the_source() {
             assert!(told.starts_with(fix), "{says}: {told}");
         }
     };
-    looks(&fake, "install the package `bach` again");
+    looks(&fake, "install Bach again");
     let runs = fake.status.take();
-    looks(&fake, "install the package `bach` again");
+    looks(&fake, "install Bach again");
     fake.status = runs;
     fake.put(
         "/h/.config/xdg-desktop-portal/portals.conf",
@@ -3489,4 +3490,205 @@ fn a_wm_kdl_that_starts_no_bar_beside_bach_desktop_is_a_warning() {
         "version 1\nwindow-manager \"river\"\n",
     );
     fake.says_nothing_of(says);
+}
+
+#[test]
+fn the_portal_is_asked_whether_apps_can_share_now() {
+    let mut fake = Fake::healthy();
+    let sharing = "Screen sharing";
+    let anew = "systemctl --user stop '*xdg-desktop-portal*.service'";
+    let asked = "case \"$*\" in *'org.freedesktop.portal.ScreenCast AvailableSourceTypes')";
+    fake.finds(sharing, Verdict::Fine, "screens and windows to share", "");
+    for (does, verdict, says, fix) in [
+        (
+            "echo u 7",
+            Verdict::Fine,
+            "screens and windows to share",
+            "",
+        ),
+        ("echo u 1", Verdict::Warning, "no single windows", anew),
+        (
+            "echo u 0",
+            Verdict::Problem,
+            "cannot share a screen now",
+            anew,
+        ),
+        (
+            "exit 1",
+            Verdict::Problem,
+            "cannot share a screen now",
+            anew,
+        ),
+        ("echo s x", Verdict::NotChecked, "cannot read what", ""),
+        ("exec sleep 60", Verdict::NotChecked, "in time", ""),
+        ("kill -9 $$", Verdict::NotChecked, "was ended", ""),
+    ] {
+        fake.tool("busctl", &format!("{asked} {does};; esac"));
+        fake.finds(sharing, verdict, says, fix);
+    }
+    fake.tool("busctl", "echo \"$*\" >> \"${0%/*}/heard\"");
+    let was_asked = |fake: &Fake| {
+        fake.report();
+        let heard = fs::read_to_string(fake.root.join("usr/bin/heard")).unwrap_or_default();
+        heard.contains("AvailableSourceTypes")
+    };
+    fake.systemd("wayland-1", "active", "");
+    fake.finds(
+        sharing,
+        Verdict::NotChecked,
+        "does not serve this session",
+        "",
+    );
+    assert!(!was_asked(&fake));
+    fake.tool(
+        "systemctl",
+        "echo WAYLAND_DISPLAY=wayland-2; echo XDG_CURRENT_DESKTOP=KDE",
+    );
+    assert!(!was_asked(&fake));
+    fake.systemd("wayland-2", "active", "");
+    let wlr = "/usr/share/xdg-desktop-portal/portals/wlr.portal";
+    fake.take(wlr);
+    assert!(!was_asked(&fake));
+    fake.put(wlr, "");
+    let service = "/usr/share/dbus-1/services/org.freedesktop.impl.portal.desktop.wlr.service";
+    fake.take(service);
+    assert!(!was_asked(&fake));
+    fake.put(service, "Exec=/usr/lib/wlr\n");
+    let runs = fake.status.take();
+    assert!(!was_asked(&fake));
+    fake.status = runs;
+    assert!(was_asked(&fake));
+}
+
+#[test]
+fn a_session_without_a_program_that_asks_for_passwords_is_a_warning() {
+    let mut fake = Fake::healthy();
+    let says = "bachctl sees no program that asks for your password";
+    fake.finds(HELPERS, Verdict::Fine, "asks for your password", "");
+    fake.take("/proc/704/cmdline");
+    fake.finds(HELPERS, Verdict::Warning, says, "mate-polkit");
+    fake.process(704, &["/usr/lib/lxqt-policykit-agent"], "/x");
+    fake.says_nothing_of(says);
+    fake.take("/proc/704/cmdline");
+    fs::remove_dir_all(fake.root.join("usr/share/polkit-1")).unwrap();
+    fake.says_nothing_of(says);
+    fake.put("/usr/share/polkit-1/x", "");
+    fake.status = None;
+    fake.says_nothing_of(says);
+    fake.finds(HELPERS, Verdict::NotChecked, "password prompts", "");
+}
+
+#[test]
+fn sound_without_what_most_apps_play_it_through_is_a_warning() {
+    let fake = Fake::healthy();
+    fake.finds(HELPERS, Verdict::Fine, "sound", "");
+    fake.take("/run/me/pulse/native");
+    let install = "sudo pacman -S pipewire-pulse";
+    fake.finds(HELPERS, Verdict::Warning, "may have no sound", install);
+    fake.tool("pipewire-pulse", "");
+    let start = "enable --now pipewire-pulse.socket";
+    fake.finds(HELPERS, Verdict::Warning, "does not run", start);
+    fake.process(705, &["/usr/bin/pipewire-pulse"], "/usr/bin/pipewire-pulse");
+    fake.finds(HELPERS, Verdict::Fine, "sound", "");
+}
+
+#[test]
+fn a_bach_theme_that_nobody_tells_the_apps_is_a_warning() {
+    let mut fake = Fake::healthy();
+    fake.says_nothing_of("bach-theme");
+    fake.put("/h/.config/bach/theme.kdl", "version 1\n");
+    let line = "autostart \"bach-theme\"";
+    let nobody = "nothing starts bach-theme";
+    fake.finds("Theme", Verdict::Warning, nobody, line);
+    fake.tool("bach-theme", "");
+    let own = "/h/.config/bach/wm.kdl";
+    fake.put(own, "version 1\nautostart \"bach-theme\" \"wallpaper\"\n");
+    fake.process(711, &["bach-theme", "wallpaper"], "/usr/bin/bach-theme");
+    fake.finds("Theme", Verdict::Warning, nobody, line);
+    fake.put(own, "version 1\nautostart \"bach-theme\"\n");
+    let run = "bach-wm msg run bach-theme";
+    fake.finds("Theme", Verdict::Warning, "does not run now", run);
+    let runs = fake.status.take();
+    fake.says_nothing_of("does not run now");
+    fake.status = runs;
+    fake.process(712, &["bach-theme"], "/usr/bin/bach-theme");
+    fake.finds("Theme", Verdict::Fine, "tells apps your Bach theme", "");
+}
+
+#[test]
+fn apps_that_something_else_took_from_the_bach_theme_are_told() {
+    let fake = Fake::healthy();
+    let theme = "/h/.config/bach/theme.kdl";
+    let differs = "something else changed";
+    fake.put(theme, "version 1\nmode light\n");
+    fake.says_nothing_of(differs);
+    fake.process(712, &["bach-theme"], "/usr/bin/bach-theme");
+    fake.finds(
+        "Theme",
+        Verdict::Warning,
+        "wants `prefer-light`",
+        "color-scheme prefer-light",
+    );
+    let missing = "the GTK theme `adw-gtk3` is not installed";
+    fake.finds("Theme", Verdict::Warning, missing, "adw-gtk-theme");
+    fake.put("/usr/share/themes/adw-gtk3/gtk-3.0/gtk.css", "");
+    fake.finds(
+        "Theme",
+        Verdict::Warning,
+        "wants `adw-gtk3`",
+        "gtk-theme adw-gtk3",
+    );
+    fake.put("/run/me/bach-theme-mode", "dark");
+    fake.says_nothing_of(differs);
+    fake.take("/run/me/bach-theme-mode");
+    fake.put(theme, "version 1\nmode light\nalways-dark \"apps\"\n");
+    fake.says_nothing_of(differs);
+    fake.take(theme);
+    fake.says_nothing_of(differs);
+    fake.put("/h/.config/bach/themes/own.kdl", "nonsense");
+    fake.put(theme, "version 1\nmode light\ntheme \"own\"\n");
+    fake.says_nothing_of(differs);
+    fake.put(theme, "nonsense");
+    fake.themes("prefer-light", "adw-gtk3");
+    fake.says_nothing_of(differs);
+    fake.put(theme, "version 1\n");
+    fake.finds(
+        "Theme",
+        Verdict::Warning,
+        "wants `prefer-dark`",
+        "color-scheme prefer-dark",
+    );
+}
+
+#[test]
+fn what_keeps_gtk_or_qt_apps_from_the_theme_is_told() {
+    let mut fake = Fake::healthy();
+    let plugins = "/usr/lib/qt6/plugins";
+    let helper = format!("{plugins}/platformthemes/libqgtk3.so");
+    fake.finds("Theme", Verdict::Fine, "Qt apps follow `gtk3`", "");
+    fake.put(&helper, "");
+    fake.finds("Theme", Verdict::Fine, "Qt apps follow `gtk3`", "");
+    fake.take(&helper);
+    let missing = "libqgtk3.so";
+    fake.finds(
+        "Theme",
+        Verdict::Warning,
+        missing,
+        "sudo pacman -S qt6-base",
+    );
+    fake.put("/usr/lib64/qt6/plugins/platformthemes/libqgtk3.so", "");
+    fake.says_nothing_of(missing);
+    fake.take("/usr/lib64/qt6/plugins/platformthemes/libqgtk3.so");
+    fake.bach_knows("QT_QPA_PLATFORMTHEME", "qt6ct");
+    fake.says_nothing_of(missing);
+    fake.bach_knows("GTK_THEME", "Arc:dark");
+    fake.finds(
+        "Theme",
+        Verdict::Warning,
+        "GTK_THEME is `Arc:dark`",
+        "take it out",
+    );
+    fake.tool("gsettings", "exit 1");
+    fake.finds("Theme", Verdict::Warning, "GTK_THEME is `Arc:dark`", "");
+    fake.finds("Theme", Verdict::NotChecked, "the rest of the theme", "");
 }

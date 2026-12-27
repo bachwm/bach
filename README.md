@@ -1,25 +1,57 @@
+<div align="center">
+
+<img src="docs/pictures/logo.svg" width="110" alt="Bach's logo">
+
 # Bach
 
-A Wayland compositor and window manager for Linux, written in Rust on top of [Smithay](https://github.com/Smithay/smithay). Plugging in, pulling out or switching off a monitor never costs you the session or an app.
+**A tiling Wayland desktop built to keep your session alive**
 
-**Bach is a beta.** It is new, and few computers have run it so far. Keep your present desktop installed beside it.
+[Website](https://bachwm.org) · [Installation](#installation) · [Documentation](#documentation) · [Report a bug](https://github.com/bachwm/bach/issues/new?template=bug.md)
 
-![Three windows side by side under Bach's bar](docs/pictures/desktop.jpg)
+</div>
 
-## What it does
+Bach is a tiling Wayland compositor and window manager for Linux, written in Rust. It brings the whole desktop with it, from the bar to the lock screen, and is built so that one failing part does not take the others down.
 
-- **Monitors come and go.** Windows and apps stay. A monitor that returns gets its windows back, and profiles remember the arrangement for each desk.
-- **Nothing takes the session along.** The window manager is a program of its own: when it crashes, your windows stay where they are and it starts again. When the graphics driver restarts, Bach draws on.
-- **A lock that stays shut.** Bach keeps the screens locked also when the lock program crashes, and only a small program of its own that checks passwords can open it.
-- **Windows arrange themselves,** in halves, beside one large window, or in a row that scrolls. The keys are those of i3.
-- **An overview** of all workspaces, with live windows and a search.
-- **The rest of a desktop:** a settings window for monitors and colours, screenshots with an editor, a logout menu, screen sharing, X11 apps, and nine colour themes, each light and dark and with its wallpaper. `bachctl doctor` says what is wrong with a setup.
+Unplug your monitor. Restart the window manager. Move to another desk. Your applications stay open.
 
-![The overview: workspaces one below the other, with live windows](docs/pictures/overview.jpg)
+![A code editor, a file manager and Bach's settings window side by side, above the Aurora wallpaper](docs/pictures/desktop.jpg)
 
-## Install it
+> **Bach is in beta.** It is under active development and has been tested on a limited range of hardware. Keep your existing desktop installed alongside it.
 
-For now there are packages for Arch Linux only. First the key that signs them:
+## Why Bach?
+
+**Your session survives failures.** The window manager runs as a separate process. If it crashes, Bach restarts it and your windows stay open. Bach resumes rendering after a graphics driver reset, and the session stays locked even if the lock screen crashes.
+
+**Plug and unplug freely.** When a monitor disappears, its workspaces move to one that is still there. When it comes back, they return to it. Profiles remember the arrangement for each desk.
+
+**Ready out of the box.** The full desktop includes a bar, a launcher, notifications, a lock screen, a settings window, screenshots with an editor and screen sharing. Nine colour themes, each light and dark, change everything with one click. X11 applications run as well.
+
+**Keyboard-driven by design.** Familiar i3-style shortcuts, three tiling layouts (dwindle, master and a scrolling row) and a live overview of all workspaces that you can search.
+
+**Integrated, yet replaceable.** Bach's own window manager, lock screen and settings window use only [documented interfaces](docs/interfaces.md). You can replace any of them with a program of your own.
+
+**Easy to diagnose.** `bachctl doctor` checks the whole setup, from the graphics card to screen sharing, and explains what is wrong.
+
+![Tiling, the overview and a change of theme](docs/pictures/tour.webp)
+
+## Installation
+
+Bach adds a session to your login screen and leaves the others alone, so you can try it without giving up your current desktop. To go back, log out and choose the other session.
+
+| Distribution | How | Tested |
+|---|---|---|
+| [Arch Linux](#arch-linux) | packages | used every day |
+| [Ubuntu 26.04](#ubuntu-2604) | from source, with one script | in a virtual machine |
+| [Debian 13](#debian-13) | from source, with one script | in a virtual machine, without screen sharing |
+| [Fedora 45](#fedora-45) | from source, with one script | in a virtual machine |
+
+Bach currently drives one graphics chip. On laptops with two, a monitor connected to the second one stays dark. NVIDIA's driver has not been tested yet.
+
+### Arch Linux
+
+> The packages come with release 0.1.0, which is not out yet. Until then, [build them yourself](packaging/README.md#arch-linux).
+
+First the key that signs the packages:
 
 ```bash
 curl -LO https://github.com/bachwm/bach/releases/latest/download/bach.asc
@@ -49,25 +81,168 @@ sudo pacman -Syu bach-desktop
 
 With a bar and a launcher of your own, `bach` alone is enough. Log out and choose "Bach" at your login screen. `Super+F1` shows the most important keys. Later updates come with `sudo pacman -Syu`.
 
-On another distribution, or to work on Bach, build it from source. [`CLAUDE.md`](CLAUDE.md) lists what that needs, under "Building", and `cargo run -p bach-core` then opens Bach as a window inside the desktop you have.
+### Ubuntu 26.04
 
-## Settings
+1. Install the packages Bach needs:
 
-Each settings file has a template in [`share/bach/templates`](share/bach/templates) with every setting in it, explained and switched off. Copy the one you want to `~/.config/bach` and read it from top to bottom; [`config.kdl`](share/bach/templates/config.kdl) and [`wm.kdl`](share/bach/templates/wm.kdl) are the two to start with.
+```bash
+sudo apt install git rustup build-essential pkg-config clang libclang-dev \
+  libxkbcommon-dev libudev-dev libseat-dev libinput-dev libpixman-1-dev \
+  libdrm-dev libgbm-dev libxcb1-dev libxcb-cursor-dev
+sudo apt install xwayland waybar fuzzel mako-notifier swaybg kitty mate-polkit \
+  pipewire pipewire-pulse wireplumber wl-clipboard jq slurp playerctl brightnessctl \
+  xdg-desktop-portal xdg-desktop-portal-gtk xdg-desktop-portal-wlr \
+  fonts-dejavu adwaita-icon-theme gsettings-desktop-schemas libglib2.0-bin
+```
 
-## When something does not work
+2. [Build and install Bach](#build-and-install).
 
-`bachctl doctor` looks at the whole setup first. For a fault, [open an issue](https://github.com/bachwm/bach/issues/new/choose). A way around the lock or between apps goes [another way](SECURITY.md).
+### Debian 13
 
-## Read more
+1. Install the packages Bach needs:
 
-- [What is new](CHANGELOG.md)
-- [What other programs can rely on](docs/interfaces.md): every tool of Bach can be replaced by one of yours
-- [The plan](docs/bach-roadmap.md) and [why things are as they are](docs/adr)
+```bash
+sudo apt install git rustup build-essential pkg-config clang libclang-dev \
+  libxkbcommon-dev libudev-dev libseat-dev libinput-dev libpixman-1-dev \
+  libdrm-dev libgbm-dev libxcb1-dev libxcb-cursor-dev
+sudo apt install xwayland waybar fuzzel mako-notifier swaybg kitty mate-polkit \
+  pipewire pipewire-pulse wireplumber wl-clipboard jq slurp playerctl brightnessctl \
+  xdg-desktop-portal xdg-desktop-portal-gtk \
+  fonts-dejavu adwaita-icon-theme gsettings-desktop-schemas libglib2.0-bin
+```
+
+2. [Build and install Bach](#build-and-install).
+
+Do not install `xdg-desktop-portal-wlr` on Debian 13. Its version is too old for Bach and keeps the bar from starting, so screens cannot be shared there.
+
+### Fedora 45
+
+1. Install the packages Bach needs:
+
+```bash
+sudo dnf install git rust cargo gcc pkgconf-pkg-config clang \
+  libxkbcommon-devel systemd-devel libseat-devel libinput-devel pixman-devel \
+  libdrm-devel mesa-libgbm-devel pam-devel libxcb-devel xcb-util-cursor-devel
+sudo dnf install xorg-x11-server-Xwayland waybar fuzzel mako swaybg kitty mate-polkit \
+  pipewire pipewire-pulseaudio wireplumber wl-clipboard jq slurp playerctl brightnessctl \
+  xdg-desktop-portal xdg-desktop-portal-gtk xdg-desktop-portal-wlr \
+  dejavu-sans-mono-fonts adwaita-icon-theme gsettings-desktop-schemas adw-gtk3-theme
+```
+
+2. [Build and install Bach](#build-and-install).
+
+### Build and install
+
+For Ubuntu, Debian and Fedora. First the font with the icons of the bar:
+
+```bash
+mkdir -p ~/.local/share/fonts
+curl -L https://github.com/ryanoasis/nerd-fonts/releases/latest/download/NerdFontsSymbolsOnly.tar.xz |
+  tar xJ -C ~/.local/share/fonts --wildcards '*.ttf'
+fc-cache
+```
+
+Then Bach itself, as yourself and not as root:
+
+```bash
+git clone https://github.com/bachwm/bach.git
+cd bach
+packaging/install.sh
+```
+
+The build takes several minutes, and the script asks for your password to install the result. Log out and choose "Bach" at your login screen. To update, run `git pull` and the script again. To remove Bach, log out of it and run `packaging/install.sh --remove`.
+
+[More about installing](docs/install.md): other versions, differences between distributions, and Bach as the login screen.
+
+## Getting started
+
+| Keys | Action |
+|---|---|
+| `Super+Return` | Open a terminal |
+| `Super+D` | Open the launcher |
+| `Super+Shift+Q` | Close the window |
+| `Super+arrows` | Go to another window |
+| `Super+Shift+arrows` | Move the window |
+| `Super+1` to `Super+0` | Go to a workspace |
+| `Super+Shift+1` to `Super+Shift+0` | Send the window to a workspace |
+| `Super+E`, `Super+S`, `Super+W` | Dwindle, master or scrolling layout |
+| `Super+O` | Overview of all workspaces |
+| `Super+F1` | Show the most important keys |
+| `Super+Escape` | Log out, sleep, restart or shut down |
+
+If something looks wrong, run `bachctl doctor` first.
+
+## Configuration
+
+`bach-settings` arranges monitors and changes the theme. Everything else is in text files in `~/.config/bach`:
+
+- [`config.kdl`](share/bach/templates/config.kdl): monitors, keyboard, mouse, touchpad, locking and the window manager to run.
+- [`wm.kdl`](share/bach/templates/wm.kdl): keys, layouts, workspaces, window rules and appearance.
+
+Each has a [template](share/bach/templates) that lists every setting with an explanation. Copy the one you need and uncomment what you want to change.
+
+## Reliability
+
+Bach's tests break things on purpose:
+
+- **More than 6,000 automated tests** cover the compositor, the window manager and the lock screen.
+- **[Virtual machine tests](docs/ci/vm-test.md)** run the real compositor in ten VMs. They connect and disconnect monitors, remove the graphics card, suspend the machine, and crash the window manager and the lock screen.
+- **Around 600 planted bugs** check the tests themselves: each one breaks Bach in a known way, and a test must notice.
+- **Every fixed bug gets a regression test** where one is feasible.
+
+[BUILDING.md](BUILDING.md) explains how to run them. The [failure model](docs/adr/0013-failure-model.md) describes what should survive which failure.
+
+## Feedback
+
+Bug reports, hardware testing and feedback are welcome. Attach the file that `bachctl doctor report` creates to your [bug report](https://github.com/bachwm/bach/issues/new?template=bug.md). Please [report security vulnerabilities privately](SECURITY.md).
+
+Code contributions are currently closed while the project stabilises.
+
+## Roadmap
+
+Bach is a beta. This is what we work on, in this order. The order can change when your bug reports show something more urgent.
+
+**Now: a first release you can rely on**
+
+- **More real computers.** AMD graphics, other docks, other monitors. Tell us what works on yours.
+- **A guide** for installing Bach and for your first day with it.
+- **`bachctl doctor`** finds more mistakes in a setup and says how to repair them.
+
+**Next**
+
+- **Bach's own bar.** Small, in Bach's look, and ready without any setup. Waybar keeps working.
+- **Laptops with two graphics chips.** Today Bach drives one chip, so monitors wired to the other stay dark.
+- **NVIDIA.** Bach isn't tested on NVIDIA's driver yet.
+- **Night light.**
+
+**Later**
+
+- **Virtual screens,** so that you can use your desktop from another device, for example with Sunshine.
+- **Packages for more distributions** than Arch, and a USB stick to try Bach without installing it.
+- **Touchscreens and pen tablets.**
+- **Typing Chinese and Japanese.**
+- **Accessibility:** a magnifier, sticky keys and colour filters.
+- **HDR and variable refresh rate.**
+
+Do you want one of these sooner? Say so in the [discussions](https://github.com/bachwm/bach/discussions).
+
+## Documentation
+
+- [Installing, updating and removing Bach](docs/install.md)
+- [Settings templates](share/bach/templates)
+- [Interfaces for other programs](docs/interfaces.md)
+- [Building and testing](BUILDING.md)
+- [Changelog](CHANGELOG.md)
+- [Development plan](docs/bach-roadmap.md) and [architecture decisions](docs/adr)
+
+Bach is built on [Smithay](https://github.com/Smithay/smithay).
 
 ## Licence
 
-Copyright (c) 2026 Konstantin Rybakov. Bach is free software under the GNU General Public License, version 3 or any later version ([LICENSE](LICENSE)). It comes without any warranty. These parts have licences of their own (ADR 0540):
+Copyright (c) 2026 Konstantin Rybakov. Bach is free software under the GNU General Public License, version 3 or any later version ([LICENSE](LICENSE)). It comes without any warranty.
+
+<details>
+<summary>Parts with licences of their own</summary>
 
 | Part | Licence |
 |---|---|
@@ -77,4 +252,4 @@ Copyright (c) 2026 Konstantin Rybakov. Bach is free software under the GNU Gener
 | `crates/bach-look/font` | SIL Open Font License 1.1, see `OFL.txt` there for Manrope and `OFL-Heebo.txt` for Heebo |
 | `share/bach/icons`, the SVG files | Logos of their owners, see the `README.md` there |
 
-Contributions from outside are not taken yet; `CONTRIBUTING.md` holds a draft of the rule for them.
+</details>

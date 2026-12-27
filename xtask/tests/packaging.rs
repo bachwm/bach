@@ -5,11 +5,12 @@
 
 use std::collections::BTreeSet;
 use std::fs;
+use std::process::Command;
 use xtask::source::PROGRAMS;
 use xtask::workspace_root;
 
-fn recipe() -> String {
-    fs::read_to_string(workspace_root().join("packaging/arch/PKGBUILD")).unwrap()
+fn in_packaging(name: &str) -> String {
+    fs::read_to_string(workspace_root().join("packaging").join(name)).unwrap()
 }
 
 fn told<'a>(recipe: &'a str, name: &str) -> &'a str {
@@ -20,13 +21,46 @@ fn told<'a>(recipe: &'a str, name: &str) -> &'a str {
 
 #[test]
 fn the_recipe_builds_the_version_and_the_crates_whose_licences_are_collected() {
-    let recipe = recipe();
+    let recipe = in_packaging("arch/PKGBUILD");
     assert_eq!(told(&recipe, "pkgver"), env!("CARGO_PKG_VERSION"));
-    let crates = told(&recipe, "_crates").trim_matches(['(', ')']);
+    let script = in_packaging("install.sh");
+    let crates = told(&script, "crates").trim_matches(['(', ')']);
     assert_eq!(
         crates.split(' ').collect::<BTreeSet<_>>(),
         BTreeSet::from(PROGRAMS)
     );
+}
+
+#[test]
+fn the_desktop_fits_the_system_that_it_is_installed_on() {
+    let agent = "polkit-mate-authentication-agent-1";
+    for (system, folder) in [
+        ("arch", "/usr/lib/mate-polkit"),
+        ("debian", "/usr/libexec"),
+        ("fedora", "/usr/libexec"),
+    ] {
+        let name = format!("bach-installs-{}-{system}", std::process::id());
+        let to = std::env::temp_dir().join(name);
+        let _ = fs::remove_dir_all(&to);
+        let done = Command::new(workspace_root().join("packaging/install.sh"))
+            .arg("--into")
+            .arg(&to)
+            .args([system, "bach-desktop"])
+            .status()
+            .unwrap();
+        assert!(done.success(), "{system}");
+        let settings = fs::read_to_string(to.join("etc/xdg/bach/wm.kdl")).unwrap();
+        let starts = format!("\nautostart \"{folder}/{agent}\"\n");
+        assert!(settings.contains(&starts), "{system}");
+        for service in ["waybar", "mako"] {
+            let path = format!("usr/lib/systemd/user/{service}.service.d/bach.conf");
+            let condition = fs::read_to_string(to.join(path)).ok();
+            let only_elsewhere = "[Unit]\nConditionEnvironment=!XDG_CURRENT_DESKTOP=Bach\n";
+            let wanted = (system == "debian").then_some(only_elsewhere);
+            assert_eq!(condition.as_deref(), wanted, "{system}: {service}");
+        }
+        fs::remove_dir_all(to).unwrap();
+    }
 }
 
 #[test]

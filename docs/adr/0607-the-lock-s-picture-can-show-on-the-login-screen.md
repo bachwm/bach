@@ -1,6 +1,6 @@
 # 0607: The lock's picture can show on the login screen
 
-Status: Accepted, partly superseded by 0645 (the file has three colours after the dots, and `bach-lock` gives a plain background when there is no wallpaper)
+Status: Accepted, partly superseded by 0645 (the file has three colours after the dots, and `bach-lock` gives a plain background when there is no wallpaper) and by 0684 (rule 6: without the line the three colours stay)
 
 ## Context
 

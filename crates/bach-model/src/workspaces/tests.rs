@@ -567,3 +567,36 @@ fn a_mark_comes_with_its_round_and_goes_when_it_is_empty_or_its_window_closes() 
     workspaces.apply();
     assert_eq!(workspaces.mark_of(first), None);
 }
+
+#[test]
+fn a_window_has_two_lights_that_come_with_their_round_and_go_with_it() {
+    let mut workspaces = Workspaces::new();
+    let light = |width| Mark {
+        at: Point { x: 1, y: 2 },
+        width,
+        height: 4,
+        color: 5,
+    };
+    let seen = |workspaces: &Workspaces| -> Vec<u32> {
+        let lights = workspaces.lights_of(WindowId(1));
+        lights.map(|light| light.width).collect()
+    };
+    let window = WindowId(1);
+    workspaces.light(window, Line::Second, light(6));
+    workspaces.light(window, Line::First, light(3));
+    assert_eq!(seen(&workspaces), []);
+    workspaces.apply();
+    assert_eq!(seen(&workspaces), [3, 6]);
+    assert_eq!(workspaces.lights_of(WindowId(2)).count(), 0);
+    workspaces.light(window, Line::First, light(0));
+    workspaces.apply();
+    assert_eq!(seen(&workspaces), [6]);
+    workspaces.light(window, Line::First, light(3));
+    workspaces.closed(window);
+    workspaces.apply();
+    assert_eq!(seen(&workspaces), []);
+    workspaces.light(window, Line::First, light(3));
+    workspaces.clear();
+    workspaces.apply();
+    assert_eq!(seen(&workspaces), []);
+}

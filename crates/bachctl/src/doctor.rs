@@ -1,3 +1,12 @@
+macro_rules! told {
+    ($plain:literal $($rest:tt)*) => {
+        $crate::doctor::Words {
+            shown: format!($plain $($rest)*),
+            plain: $plain,
+        }
+    };
+}
+
 mod account;
 mod bach;
 mod checked;
@@ -6,12 +15,14 @@ mod console_keys;
 mod consoles;
 mod drawn;
 mod graphics;
+mod helpers;
 mod keyboards;
 mod lock;
 mod login_screens;
 mod machine;
 mod pam;
 mod power;
+mod report;
 mod session;
 mod settings;
 mod sharing;
@@ -30,10 +41,12 @@ use bach_status::Line;
 pub use bach::builds;
 use checked::Checked;
 use machine::Machine;
+pub use report::Written;
 use settings::Files;
 
 const COLUMN: usize = 13;
 const LONGEST_LINE: usize = 400;
+const LEFT_OUT: &str = "(left out, because it can hold a name)";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub enum Verdict {
@@ -54,39 +67,72 @@ impl Verdict {
     }
 }
 
+pub struct Words {
+    shown: String,
+    plain: &'static str,
+}
+
+impl From<&'static str> for Words {
+    fn from(plain: &'static str) -> Words {
+        Words {
+            shown: plain.to_string(),
+            plain,
+        }
+    }
+}
+
+impl From<String> for Words {
+    fn from(shown: String) -> Words {
+        Words {
+            shown,
+            plain: LEFT_OUT,
+        }
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Finding {
     pub verdict: Verdict,
     pub says: String,
+    plain: &'static str,
     pub brief: Option<String>,
     pub more: Vec<String>,
     pub fix: Option<String>,
 }
 
 impl Finding {
-    fn of(verdict: Verdict, says: impl Into<String>) -> Finding {
+    fn of(verdict: Verdict, says: impl Into<Words>) -> Finding {
+        let Words { shown, plain } = says.into();
         Finding {
             verdict,
-            says: says.into(),
+            says: shown,
+            plain,
             brief: None,
             more: Vec::new(),
             fix: None,
         }
     }
 
-    fn fine(says: impl Into<String>) -> Finding {
+    fn fine(says: impl Into<Words>) -> Finding {
         Finding::of(Verdict::Fine, says)
     }
 
-    fn not_checked(says: impl Into<String>) -> Finding {
+    fn not_checked(says: impl Into<Words>) -> Finding {
         Finding::of(Verdict::NotChecked, says)
     }
 
-    fn warning(says: impl Into<String>) -> Finding {
+    fn not_known(what: &'static str, why: &str) -> Finding {
+        Finding::not_checked(Words {
+            shown: format!("{what}: {why}"),
+            plain: what,
+        })
+    }
+
+    fn warning(says: impl Into<Words>) -> Finding {
         Finding::of(Verdict::Warning, says)
     }
 
-    fn problem(says: impl Into<String>) -> Finding {
+    fn problem(says: impl Into<Words>) -> Finding {
         Finding::of(Verdict::Problem, says)
     }
 
@@ -147,6 +193,22 @@ impl Report {
         text
     }
 
+    fn without_names(&self) -> String {
+        let mut text = String::new();
+        for group in &self.groups {
+            for finding in &group.findings {
+                if finding.verdict != Verdict::Fine {
+                    let word = finding.verdict.word();
+                    text.push_str(&format!(
+                        "{word:COLUMN$}{}: {}\n",
+                        group.name, finding.plain
+                    ));
+                }
+            }
+        }
+        text
+    }
+
     fn groups_told(&self) -> String {
         let mut text = String::new();
         for group in &self.groups {
@@ -187,14 +249,14 @@ pub fn colour_of(line: &Line) -> Option<&'static str> {
 
 fn known(
     machine: &Machine,
-    what: &str,
+    what: &'static str,
     look: &dyn Fn() -> Vec<Finding>,
     told: &dyn Fn() -> Vec<Finding>,
 ) -> Vec<Finding> {
     let Some(why) = machine.hidden() else {
         return look();
     };
-    let mut findings = vec![Finding::not_checked(format!("{what}: {why}"))];
+    let mut findings = vec![Finding::not_known(what, &why)];
     findings.extend(told());
     findings
 }
@@ -220,9 +282,10 @@ fn reported(groups: impl IntoIterator<Item = (&'static str, Vec<Finding>)>) -> R
 
 fn examined(machine: &Machine) -> Report {
     let settings = settings::read(machine);
-    let known = |what: &str, look: &dyn Fn() -> Vec<Finding>, told: &dyn Fn() -> Vec<Finding>| {
-        known(machine, what, look, told)
-    };
+    let known =
+        |what: &'static str, look: &dyn Fn() -> Vec<Finding>, told: &dyn Fn() -> Vec<Finding>| {
+            known(machine, what, look, told)
+        };
     let (of_the_lock, mut lock) = of_the_lock(machine, &settings);
     lock.extend(lock::not_known(machine));
     let groups = [
@@ -255,6 +318,14 @@ fn examined(machine: &Machine) -> Report {
                 &Vec::new,
             ),
         ),
+        (
+            "Desktop helpers",
+            known(
+                "the helpers of the desktop",
+                &|| helpers::findings(machine),
+                &Vec::new,
+            ),
+        ),
         (of_the_lock, lock),
         ("Graphics", graphics::findings(machine)),
         (
@@ -277,6 +348,10 @@ fn lock_checked(machine: &Machine) -> Checked {
 
 pub fn run(given: Option<PathBuf>) -> Report {
     examined(&Machine::this_one(given))
+}
+
+pub fn reports(given: Option<PathBuf>) -> Written {
+    Written::on(&Machine::this_one(given))
 }
 
 pub fn checks_the_lock(given: Option<PathBuf>) -> Checked {

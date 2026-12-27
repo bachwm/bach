@@ -2,8 +2,8 @@ use bach_locale::Texts;
 use bach_look::{Face, Faces, fading, fill, flat, rounded};
 use bach_signs::{Ink, Sign, draws};
 use bach_theme::{Colour, Colours, between};
-use bach_wm_model::Layout;
 use bach_wm_model::tags::CardTag;
+use bach_wm_model::{Layout, Showing, Toast, ToastPlace};
 use tiny_skia::{LineCap, Paint, Path, PathBuilder, Pixmap, Stroke, Transform};
 
 use super::ONE;
@@ -42,6 +42,16 @@ const BOX_ROUND: f32 = 7.0;
 const NAME: f32 = 15.0;
 const NAME_GAP: f32 = 10.0;
 const NAME_MOST: f32 = 340.0;
+const APART: f32 = 18.0;
+
+pub const TOAST_SIZE: (u32, u32) = (560, 44);
+const TOAST_END: f32 = 16.0;
+const TOAST_GAP: f32 = 12.0;
+const TOAST_SPACE: f32 = 5.0;
+const CELL_ROUND: f32 = 9.0;
+const PLAN: (f32, f32) = (26.0, 18.0);
+const PLAN_ROUND: f32 = 2.0;
+const PLAN_DIM: u8 = 8;
 
 #[derive(Clone, Copy)]
 pub struct Look<'a> {
@@ -55,6 +65,8 @@ pub enum Shown {
     Card {
         number: u32,
         name: String,
+        plan: Option<Layout>,
+        layout: String,
         here: bool,
     },
     Window {
@@ -64,6 +76,7 @@ pub enum Shown {
         lit: bool,
     },
     Field(Text),
+    Toast(Toast, Layout),
 }
 
 pub struct Picture {
@@ -77,21 +90,55 @@ pub fn card(tag: &CardTag, texts: &Texts) -> Shown {
     let plain = |letter: &char| !matches!(letter, '\u{e000}'..='\u{f8ff}' | '\u{f0000}'..);
     let given: String = given.chars().filter(plain).collect();
     let given = given.split_whitespace().collect::<Vec<_>>().join(" ");
-    let layout = match tag.layout {
-        _ if tag.empty => "new-workspace",
-        Layout::Dwindle => "dwindle",
-        Layout::Master => "master",
-        Layout::Scrolling => "scrolling",
+    let name = match (tag.empty, given.is_empty()) {
+        (true, true) => texts.text("new-workspace"),
+        _ => given,
     };
-    let name = if given.is_empty() {
-        texts.text(layout)
-    } else {
-        given
+    let named = match tag.layouts {
+        Some(showing) => showing.name(),
+        None => name.is_empty(),
     };
+    let layout = match named && !tag.empty {
+        true => texts.text(called_layout(tag.layout)),
+        false => String::new(),
+    };
+    let pictured = tag.layouts.is_some_and(Showing::picture) && !tag.empty;
     Shown::Card {
         number: tag.number,
         name,
+        plan: pictured.then_some(tag.layout),
+        layout,
         here: tag.here,
+    }
+}
+
+fn called_layout(layout: Layout) -> &'static str {
+    match layout {
+        Layout::Dwindle => "dwindle",
+        Layout::Master => "master",
+        Layout::Scrolling => "scrolling",
+    }
+}
+
+fn plan(layout: Layout) -> &'static [(f32, f32, f32, f32)] {
+    match layout {
+        Layout::Dwindle => &[
+            (14.0, 0.0, 12.0, 8.0),
+            (0.0, 0.0, 12.0, 18.0),
+            (14.0, 10.0, 5.0, 8.0),
+            (21.0, 10.0, 5.0, 8.0),
+        ],
+        Layout::Master => &[
+            (0.0, 0.0, 15.0, 18.0),
+            (17.0, 0.0, 9.0, 4.7),
+            (17.0, 6.7, 9.0, 4.7),
+            (17.0, 13.3, 9.0, 4.7),
+        ],
+        Layout::Scrolling => &[
+            (6.0, 0.0, 14.0, 18.0),
+            (0.0, 2.0, 4.0, 14.0),
+            (22.0, 2.0, 4.0, 14.0),
+        ],
     }
 }
 
@@ -150,14 +197,32 @@ pub fn drawn(look: Look<'_>, shown: &Shown, scale: u32) -> Option<Picture> {
     let Look { faces, colours, .. } = look;
     let grows = scale as f32 / ONE as f32;
     match shown {
-        Shown::Card { number, name, here } => {
+        Shown::Card {
+            number,
+            name,
+            plan,
+            layout,
+            here,
+        } => {
             let digits = number.to_string();
             let face = &faces.medium;
             let wide = (face.width(&digits, TEXT) + 10.0).max(BOX);
             let name = face.broken(name, NAME, NAME_MOST, 1).pop();
             let name = name.unwrap_or_default();
-            let whole = wide + NAME_GAP + face.width(&name, NAME);
-            let mut picture = Picture::new(whole, BOX, grows)?;
+            let mut end = wide;
+            let mut next = |width: f32, gap: f32| {
+                let at = end + gap;
+                if width > 0.0 {
+                    end = at + width;
+                }
+                at
+            };
+            let name_at = next(face.width(&name, NAME), NAME_GAP);
+            let apart = if name.is_empty() { NAME_GAP } else { APART };
+            let plan_at = next(plan.map_or(0.0, |_| PLAN.0), apart);
+            let apart = if plan.is_some() { NAME_GAP } else { apart };
+            let layout_at = next(face.width(layout, NAME), apart);
+            let mut picture = Picture::new(end, BOX, grows)?;
             let behind = match here {
                 true => fading(
                     [colours.accent, colours.accent_end],
@@ -181,10 +246,16 @@ pub fn drawn(look: Look<'_>, shown: &Shown, scale: u32) -> Option<Picture> {
             } else {
                 colours.soft_text
             };
-            picture.written(face, &name, (wide + NAME_GAP, NAME), named, grows);
+            picture.written(face, &name, (name_at, NAME), named, grows);
+            if let Some(plan) = plan {
+                let lit = if *here { colours.accent } else { named };
+                picture.planned(*plan, plan_at, [lit, dim(&colours)], grows);
+            }
+            picture.written(face, layout, (layout_at, NAME), named, grows);
             Some(picture)
         }
         Shown::Field(text) => field(look, text, grows),
+        Shown::Toast(toast, layout) => toasted(look, toast, *layout, grows),
         Shown::Window {
             sign,
             text,
@@ -222,6 +293,9 @@ fn field(look: Look<'_>, text: &Text, grows: f32) -> Option<Picture> {
     let face = &faces.medium;
     let (width, height) = FIELD_SIZE;
     let (whole, high) = (width as f32, height as f32);
+    if text.waits && text.typed.is_empty() {
+        return Picture::new(whole, high, grows);
+    }
     let found = match text.found {
         None => String::new(),
         Some(0) => texts.text("no-window"),
@@ -253,7 +327,7 @@ fn field(look: Look<'_>, text: &Text, grows: f32) -> Option<Picture> {
     let leftwards = texts.run_leftwards();
     let from = |x: f32, width: f32| if leftwards { whole - x - width } else { x };
     picture.boxed_at(from(0.0, wide), (wide, high), FIELD_ROUND, &behind, grows);
-    let edge = match typed.is_empty() {
+    let edge = match text.waits || typed.is_empty() {
         true => see_through(colours.text, FAINT),
         false => flat(colours.accent),
     };
@@ -263,6 +337,73 @@ fn field(look: Look<'_>, text: &Text, grows: f32) -> Option<Picture> {
     picture.written(face, said, (from(start, long), FIELD_TEXT), ink, grows);
     let at = from(start + long + FIELD_GAP, face.width(&found, NAME));
     picture.written(face, &found, (at, NAME), colours.quiet_text, grows);
+    Some(picture)
+}
+
+fn dim(colours: &Colours) -> Colour {
+    between(colours.card, colours.quiet_text, PLAN_DIM)
+}
+
+fn toasted(look: Look<'_>, toast: &Toast, layout: Layout, grows: f32) -> Option<Picture> {
+    let Look {
+        faces,
+        texts,
+        colours,
+    } = look;
+    let face = &faces.medium;
+    let (width, height) = TOAST_SIZE;
+    let (whole, high) = (width as f32, height as f32);
+    let all = [Layout::Dwindle, Layout::Scrolling, Layout::Master];
+    let (cells, size) = match toast.all {
+        true => (all.to_vec(), NAME),
+        false => (vec![layout], FIELD_TEXT),
+    };
+    let cells = cells.into_iter().map(|one| {
+        let name = match toast.show.name() {
+            true => texts.text(called_layout(one)),
+            false => String::new(),
+        };
+        let pictured = if toast.show.picture() { PLAN.0 } else { 0.0 };
+        let gap = if toast.show == Showing::Both {
+            TOAST_GAP
+        } else {
+            0.0
+        };
+        let to_name = TOAST_END + pictured + gap;
+        let wide = to_name + face.width(&name, size) + TOAST_END;
+        (one, name, to_name, wide)
+    });
+    let cells: Vec<_> = cells.collect();
+    let around = if toast.all { TOAST_SPACE } else { 0.0 };
+    let wide = cells.iter().map(|(.., wide)| wide).sum::<f32>() + 2.0 * around;
+    let left = match toast.at {
+        ToastPlace::BottomLeft => 0.0,
+        ToastPlace::Bottom | ToastPlace::Center => (whole - wide) / 2.0,
+        ToastPlace::BottomRight => whole - wide,
+    };
+    let mut picture = Picture::new(whole, high, grows)?;
+    let behind = see_through(colours.card, FIELD_SEEN);
+    picture.boxed_at(left, (wide, high), FIELD_ROUND, &behind, grows);
+    let edge = see_through(colours.text, FAINT);
+    picture.edged(left, (wide, high), &edge, grows);
+    let mut at = left + around;
+    for (one, name, to_name, wide) in cells {
+        let new = one == layout;
+        if toast.all && new {
+            let place = (at, around, wide, high - 2.0 * around);
+            let raised = flat(between(colours.chosen, colours.text, LIFTED));
+            picture.block(place, CELL_ROUND, &raised, grows);
+        }
+        let [ink, lit] = match new {
+            true => [colours.text, colours.accent],
+            false => [colours.soft_text; 2],
+        };
+        if toast.show.picture() {
+            picture.planned(one, at + TOAST_END, [lit, dim(&colours)], grows);
+        }
+        picture.written(face, &name, (at + to_name, size), ink, grows);
+        at += wide;
+    }
     Some(picture)
 }
 
@@ -295,13 +436,27 @@ impl Picture {
         paint: &Paint,
         grows: f32,
     ) {
-        let path = rounded(
-            left * grows,
-            0.0,
-            width * grows,
-            height * grows,
-            round * grows,
-        );
+        self.block((left, 0.0, width, height), round, paint, grows);
+    }
+
+    fn planned(&mut self, layout: Layout, left: f32, [lit, dim]: [Colour; 2], grows: f32) {
+        let top = (self.height as f32 - PLAN.1) / 2.0;
+        for (at, (x, y, width, height)) in plan(layout).iter().enumerate() {
+            let ink = if at == 0 { lit } else { dim };
+            let place = (left + x, top + y, *width, *height);
+            self.block(place, PLAN_ROUND, &flat(ink), grows);
+        }
+    }
+
+    fn block(
+        &mut self,
+        (left, top, width, height): (f32, f32, f32, f32),
+        round: f32,
+        paint: &Paint,
+        grows: f32,
+    ) {
+        let [x, y, wide, high, round] = [left, top, width, height, round].map(|side| side * grows);
+        let path = rounded(x, y, wide, high, round);
         if let Some(path) = path {
             fill(&mut self.pixels, &path, paint, 0.0, 0.0);
         }

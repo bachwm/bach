@@ -1,8 +1,9 @@
 use std::path::{Path, PathBuf};
 
-use super::Finding;
 use super::machine::{Machine, Package};
+use super::session::STARTS_ANEW;
 use super::theme::value_in;
+use super::{Finding, Verdict, Words, session};
 use crate::choosing;
 
 const SERVICES: &str = "dbus-1/services";
@@ -14,6 +15,8 @@ const OLD_CAPTURE: &[u8] = b"zwlr_screencopy_manager_v1";
 const SCREEN_CAST: &str = "org.freedesktop.impl.portal.ScreenCast";
 const OF_WLR: &str = "xdg-desktop-portal-wlr";
 const PICKERS: [&str; 5] = ["slurp", "wmenu", "wofi", "rofi", "bemenu"];
+const SCREENS: u32 = 1;
+const WINDOWS: u32 = 2;
 const OURS: &str = "bachctl";
 
 fn in_data(machine: &Machine, name: &str) -> Option<PathBuf> {
@@ -24,7 +27,7 @@ fn in_data(machine: &Machine, name: &str) -> Option<PathBuf> {
         .find(|path| machine.is_there(path))
 }
 
-fn missing(machine: &Machine, says: &str, package: &Package) -> Finding {
+fn missing(machine: &Machine, says: impl Into<Words>, package: &Package) -> Finding {
     Finding::problem(says).fixed_by(machine.installs(package))
 }
 
@@ -79,7 +82,7 @@ fn wlr(machine: &Machine) -> Finding {
             line.split_whitespace().next().map(PathBuf::from)
         });
     let unclear = |why: &str| {
-        Finding::not_checked(format!(
+        Finding::not_checked(told!(
             "whether xdg-desktop-portal-wlr is new enough for Bach (0.8 or later): {why}"
         ))
     };
@@ -89,7 +92,7 @@ fn wlr(machine: &Machine) -> Finding {
     if !machine.is_there(&program) {
         return missing(
             machine,
-            &format!(
+            told!(
                 "xdg-desktop-portal-wlr cannot start: its program {} is not there",
                 program.display()
             ),
@@ -172,21 +175,21 @@ fn portals_file(machine: &Machine) -> Finding {
         .find(|name| ["wlr", "*", "none"].contains(name) || shares_screens(machine, name));
     match chosen {
         Some("wlr") => {
-            return Finding::fine(format!(
+            return Finding::fine(told!(
                 "{} has the portal share Bach's screens",
                 path.display()
             ))
             .in_short("its settings");
         }
         Some("*") => {
-            return Finding::not_checked(format!(
+            return Finding::not_checked(told!(
                 "who shares Bach's screens: {} leaves it to the portal",
                 path.display()
             ));
         }
         _ => {}
     }
-    let finding = Finding::problem(format!(
+    let finding = Finding::problem(told!(
         "{} does not have `wlr` share screens, so sharing fails in Bach",
         path.display()
     ));
@@ -246,7 +249,7 @@ fn own_picker(machine: &Machine) -> Option<Picker> {
 
 fn of_bachctl(machine: &Machine, program: &str, file: &Path) -> Finding {
     if machine.program(program).is_none() {
-        return Finding::problem(format!(
+        return Finding::problem(told!(
             "nothing can be shared: the portal is to let you pick with {program}, which is not there"
         ))
         .fixed_by(format!(
@@ -256,7 +259,7 @@ fn of_bachctl(machine: &Machine, program: &str, file: &Path) -> Finding {
     }
     let list = choosing::lists().find(|name| machine.program(name).is_some());
     match (machine.program(choosing::POINTING), list) {
-        (Some(_), Some(list)) => Finding::fine(format!(
+        (Some(_), Some(list)) => Finding::fine(told!(
             "you pick a screen or a window to share with the mouse, and windows out of sight from a list in {list}"
         )).in_short("picking with the mouse"),
         (Some(_), None) => Finding::warning(
@@ -266,7 +269,7 @@ fn of_bachctl(machine: &Machine, program: &str, file: &Path) -> Finding {
             "install one of {}",
             choosing::lists().collect::<Vec<_>>().join(", ")
         )),
-        (None, Some(list)) => Finding::warning(format!(
+        (None, Some(list)) => Finding::warning(told!(
             "slurp is not installed, so you pick what to share from a list in {list} and not with the mouse"
         ))
         .fixed_by(machine.installs(&Package::Slurp)),
@@ -295,7 +298,7 @@ fn picker(machine: &Machine) -> Finding {
     let own = match own_picker(machine) {
         Some(Picker::Ours(program, file)) => return of_bachctl(machine, &program, &file),
         Some(Picker::Other(path)) => {
-            return Finding::not_checked(format!(
+            return Finding::not_checked(told!(
                 "how you pick the screen to share: {} has its own way",
                 path.display()
             ));
@@ -311,13 +314,63 @@ fn picker(machine: &Machine) -> Finding {
             Finding::warning("slurp lets you pick a screen with the mouse, but not a window")
                 .fixed_by(chooser_file(machine, own.as_deref()))
         }
-        Some(other) => Finding::warning(format!(
+        Some(other) => Finding::warning(told!(
             "slurp is not installed, so you pick a shared screen from a list in {other} and not with the mouse"
         ))
         .fixed_by(machine.installs(&Package::Slurp)),
         None => Finding::warning("nothing lets you pick which screen to share")
             .fixed_by(machine.installs(&Package::Slurp)),
     }
+}
+
+fn offered(machine: &Machine) -> Finding {
+    if !session::is_bach_s(machine) {
+        return Finding::not_checked(
+            "whether apps can share now: systemd does not serve this session of Bach",
+        );
+    }
+    let asked = machine.runs_to_its_end(
+        "busctl",
+        &[
+            "--user",
+            "get-property",
+            "org.freedesktop.portal.Desktop",
+            "/org/freedesktop/portal/desktop",
+            "org.freedesktop.portal.ScreenCast",
+            "AvailableSourceTypes",
+        ],
+    );
+    let kinds = match asked {
+        Ok((Some(0), said)) => {
+            let kinds = said.trim().strip_prefix("u ");
+            match kinds.and_then(|kinds| kinds.parse::<u32>().ok()) {
+                Some(kinds) => kinds,
+                None => {
+                    return Finding::not_checked(
+                        "whether apps can share now: bachctl cannot read what the portal said",
+                    );
+                }
+            }
+        }
+        Ok((Some(_), _)) => 0,
+        Ok((None, _)) => {
+            return Finding::not_checked("whether apps can share now: `busctl` was ended");
+        }
+        Err(why) => return Finding::not_checked(told!("whether apps can share now: {why}")),
+    };
+    let finding = match (kinds & SCREENS != 0, kinds & WINDOWS != 0) {
+        (true, true) => {
+            return Finding::fine("the portal offers apps your screens and windows to share")
+                .in_short("it answers");
+        }
+        (true, false) => {
+            Finding::warning("the portal offers apps your screens to share, but no single windows")
+        }
+        (false, _) => Finding::problem(
+            "apps cannot share a screen now: the portal was asked and does not offer it",
+        ),
+    };
+    finding.fixed_by(STARTS_ANEW)
 }
 
 pub fn findings(machine: &Machine) -> Vec<Finding> {
@@ -330,8 +383,13 @@ pub fn findings(machine: &Machine) -> Vec<Finding> {
         ));
         return findings;
     }
-    findings.push(wlr(machine));
-    findings.push(portals_file(machine));
+    let parts = [wlr(machine), portals_file(machine)];
+    let is_whole = parts.iter().all(|one| one.verdict != Verdict::Problem)
+        && in_data(machine, &format!("{SERVICES}/{WLR}")).is_some();
+    findings.extend(parts);
+    if is_whole && machine.display().is_some() {
+        findings.push(offered(machine));
+    }
     if in_data(machine, &format!("{PORTALS}/portals/gtk.portal")).is_none() {
         findings.push(
             Finding::warning("xdg-desktop-portal-gtk is not installed, so apps such as Chrome do not hear about dark mode and have no file dialogs")

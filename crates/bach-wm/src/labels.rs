@@ -1,17 +1,20 @@
 mod drawing;
 pub mod field;
 mod painter;
+mod panel;
 #[cfg(test)]
 mod tests;
+pub mod toast;
 
 use std::collections::BTreeMap;
 use std::sync::Arc;
+use std::time::Instant;
 
 use bach_signs::icons::Places;
 use bach_theme::{BUILT_IN, Colours};
-use bach_wm_model::WindowId;
 use bach_wm_model::finding::Finding;
 use bach_wm_model::tags::{CardTag, Tags, WindowTag};
+use bach_wm_model::{Layout, News, Toast, WindowId};
 use wayland_client::protocol::wl_buffer::{self, WlBuffer};
 use wayland_client::protocol::wl_compositor::WlCompositor;
 use wayland_client::protocol::wl_shm::WlShm;
@@ -30,6 +33,9 @@ use crate::protocol::bach_wm_v1::BachWmV1;
 use crate::shell::Shell;
 use field::{Field, Text};
 use painter::{Life, Painter, Sheet, Wanted};
+use toast::Toaster;
+
+pub use drawing::{CARD_AT, WINDOW_AT};
 
 pub const ONE: u32 = 120;
 const LABELS: usize = 128;
@@ -40,6 +46,7 @@ pub enum On {
     Card(u32),
     Window(WindowId),
     Field,
+    Toast,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -47,6 +54,7 @@ pub enum Tag {
     Card(CardTag),
     Window(WindowTag),
     Field(Text),
+    Toast(Toast, Layout),
 }
 
 impl Tag {
@@ -55,6 +63,7 @@ impl Tag {
             Tag::Card(tag) => On::Card(tag.number),
             Tag::Window(tag) => On::Window(tag.window),
             Tag::Field(_) => On::Field,
+            Tag::Toast(..) => On::Toast,
         }
     }
 }
@@ -85,6 +94,7 @@ pub struct Labels {
     pub viewporter: Option<WpViewporter>,
     pub fractions: Option<WpFractionalScaleManagerV1>,
     pub field: Field,
+    pub toaster: Toaster,
     icons: Places,
     painter: Option<Painter>,
     labels: BTreeMap<On, Label>,
@@ -178,6 +188,25 @@ impl Labels {
         }
     }
 
+    pub fn tells(&mut self, news: Option<News>, handle: &QueueHandle<Shell>) {
+        if self
+            .toaster
+            .until()
+            .is_some_and(|until| until <= Instant::now())
+        {
+            self.toaster.goes();
+        }
+        let compositor = self.compositor.clone().filter(|_| self.painter.is_some());
+        let shell = self.field.shell.as_ref().zip(compositor.as_ref());
+        if let Some((news, shell)) = news.zip(shell) {
+            let offers = self.viewporter.as_ref().zip(self.fractions.as_ref());
+            let fits = |surface: &WlSurface| fits(offers, surface, On::Toast, handle);
+            if self.toaster.says(news, shell, self.scale, handle, fits) {
+                self.paints();
+            }
+        }
+    }
+
     pub fn programs(&self) -> BTreeMap<WindowId, String> {
         let painter = self.painter.as_ref();
         painter.map(Painter::programs).unwrap_or_default()
@@ -205,8 +234,13 @@ impl Labels {
 
     fn scaled(&mut self, on: On, scale: u32) {
         self.scale = Some(scale);
-        if on == On::Field {
-            if self.field.scaled(scale) {
+        let panel = match on {
+            On::Field => Some(self.field.scaled(scale)),
+            On::Toast => Some(self.toaster.scaled(scale)),
+            On::Card(_) | On::Window(_) => None,
+        };
+        if let Some(changed) = panel {
+            if changed {
                 self.paints();
             }
             return;
@@ -233,7 +267,12 @@ impl Labels {
         });
         painter.paints(
             self.colours.unwrap_or(BUILT_IN.dark),
-            self.field.wanted().into_iter().chain(wanted).collect(),
+            self.toaster
+                .wanted()
+                .into_iter()
+                .chain(self.field.wanted())
+                .chain(wanted)
+                .collect(),
         );
     }
 }
@@ -243,7 +282,7 @@ fn fits(
     surface: &WlSurface,
     on: On,
     handle: &QueueHandle<Shell>,
-) -> field::Fits {
+) -> panel::Fits {
     let (viewporter, fractions) = offers?;
     let viewport = viewporter.get_viewport(surface, handle, ());
     let fraction = fractions.get_fractional_scale(surface, handle, on);
@@ -260,14 +299,6 @@ impl Label {
             }
             self.surface.destroy();
         });
-    }
-}
-
-pub fn stands_at(on: On) -> (i32, i32) {
-    match on {
-        On::Card(_) => drawing::CARD_AT,
-        On::Window(_) => drawing::WINDOW_AT,
-        On::Field => drawing::FIELD_AT,
     }
 }
 

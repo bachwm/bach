@@ -17,7 +17,7 @@ use std::os::unix::fs::{FileTypeExt, OpenOptionsExt};
 use std::os::unix::net::UnixStream;
 use std::os::unix::process::{CommandExt, ExitStatusExt};
 use std::path::{Path, PathBuf};
-use std::process::{ExitCode, ExitStatus};
+use std::process::{Command, ExitCode, ExitStatus, Stdio};
 use std::sync::mpsc::{Receiver, sync_channel};
 use std::time::Duration;
 
@@ -28,7 +28,7 @@ use look::Look;
 use rustix::event::{PollFd, PollFlags, poll};
 use rustix::net::{RecvAncillaryBuffer, RecvAncillaryMessage, RecvFlags};
 
-const USAGE: &str = "usage: bachctl status [--socket PATH]\n       bachctl doctor [--all] [--socket PATH]\n       bachctl state|watch [--version N] [--socket PATH]\n       bachctl output retry [--socket PATH]\n       bachctl output PLACE|NAME mode WxH[@HZ] | scale S | turned right|left|upside-down|upright\n                                 | position x=X y=Y | screen off|on | flipped yes|no\n                                 | mirror NAME|none | main yes [--socket PATH]\n       bachctl keep|revert [--socket PATH]\n       bachctl profile [--socket PATH]\n       bachctl profile use NAME|--automatic [--socket PATH]\n       bachctl profile save|show|delete NAME [--socket PATH]\n       bachctl profile rename NAME NEW-NAME [--socket PATH]\n       bachctl config check [FILE]\n       bachctl config show|reload [--socket PATH]\n       bachctl screens off|on [--socket PATH]\n       bachctl wm [restart] [--socket PATH]\n       bachctl wm take [--socket PATH] PROGRAM [ARGS...]\n       bachctl lock [check|take] [--socket PATH]\n       bachctl lock take [--contract plain] [--socket PATH] PROGRAM [ARGS...]\n       bachctl logout [--anyway] [--socket PATH]\n       bachctl screenshot [FOLDER] [--socket PATH]\n       bachctl choose [--socket PATH]\n       bachctl login setup gui|tui\n       bachctl crab\n       bachctl --version";
+const USAGE: &str = "usage: bachctl status [--socket PATH]\n       bachctl doctor [--all] [--socket PATH]\n       bachctl doctor report [--socket PATH]\n       bachctl state|watch [--version N] [--socket PATH]\n       bachctl output retry [--socket PATH]\n       bachctl output PLACE|NAME mode WxH[@HZ] | scale S | turned right|left|upside-down|upright\n                                 | position x=X y=Y | screen off|on | flipped yes|no\n                                 | mirror NAME|none | main yes [--socket PATH]\n       bachctl keep|revert [--socket PATH]\n       bachctl profile [--socket PATH]\n       bachctl profile use NAME|--automatic [--socket PATH]\n       bachctl profile save|show|delete NAME [--socket PATH]\n       bachctl profile rename NAME NEW-NAME [--socket PATH]\n       bachctl config check [FILE]\n       bachctl config show|reload [--socket PATH]\n       bachctl screens off|on [--socket PATH]\n       bachctl wm [restart] [--socket PATH]\n       bachctl wm take [--socket PATH] PROGRAM [ARGS...]\n       bachctl lock [check|take] [--socket PATH]\n       bachctl lock take [--contract plain] [--socket PATH] PROGRAM [ARGS...]\n       bachctl logout [--anyway] [--socket PATH]\n       bachctl screenshot [FOLDER] [--socket PATH]\n       bachctl choose [--socket PATH]\n       bachctl login setup gui|tui\n       bachctl crab\n       bachctl --version";
 const WAIT: Duration = Duration::from_secs(2);
 const LOCK_WAIT: Duration = Duration::from_secs(8);
 const LONGEST: u64 = 64 * 1024;
@@ -114,11 +114,13 @@ const SHOOTING: Handing = Handing {
     within: SHOT_WAIT,
 };
 const FIRST_READ: usize = 4096;
+const NEW_ISSUE: &str = "https://github.com/bachwm/bach/issues/new?template=bug.md";
 
 #[derive(Debug, PartialEq, Eq)]
 enum Ask {
     Status(Option<PathBuf>),
     Doctor(bool, Option<PathBuf>),
+    Report(Option<PathBuf>),
     State(u32, Option<PathBuf>),
     Watch(u32, Option<PathBuf>),
     Retry(Option<PathBuf>),
@@ -154,6 +156,7 @@ impl Ask {
             | Ask::Choose(given) => Some(given.clone()),
             Ask::Status(_)
             | Ask::Doctor(..)
+            | Ask::Report(_)
             | Ask::LockCheck(_)
             | Ask::Check(_)
             | Ask::Crab
@@ -196,6 +199,7 @@ fn parse(args: &[String]) -> Result<Ask, String> {
         [word] if word == "status" => Ok(Ask::Status(given)),
         [word] if word == "doctor" => Ok(Ask::Doctor(false, given)),
         [word, flag] if word == "doctor" && flag == "--all" => Ok(Ask::Doctor(true, given)),
+        [first, second] if first == "doctor" && second == "report" => Ok(Ask::Report(given)),
         [word] if word == "state" => Ok(Ask::State(FIRST_VERSION, given)),
         [word] if word == "watch" => Ok(Ask::Watch(FIRST_VERSION, given)),
         [word, flag, version] if word == "watch" && flag == "--version" => {
@@ -710,12 +714,14 @@ fn handed(path: &Path, handing: &Handing) -> Result<(String, OwnedFd), String> {
     let mut first = vec![0_u8; FIRST_READ];
     let mut space = [MaybeUninit::uninit(); rustix::cmsg_space!(ScmRights(1))];
     let mut ancillary = RecvAncillaryBuffer::new(&mut space);
-    let got = rustix::net::recvmsg(
-        &stream,
-        &mut [IoSliceMut::new(&mut first)],
-        &mut ancillary,
-        RecvFlags::CMSG_CLOEXEC,
-    )
+    let got = rustix::io::retry_on_intr(|| {
+        rustix::net::recvmsg(
+            &stream,
+            &mut [IoSliceMut::new(&mut first)],
+            &mut ancillary,
+            RecvFlags::CMSG_CLOEXEC,
+        )
+    })
     .map_err(|e| format!("Bach did not answer: {e}"))?;
     let mut handed = None;
     for message in ancillary.drain() {
@@ -1074,6 +1080,44 @@ fn doctor(all: bool, given: Option<PathBuf>) -> ExitCode {
     printed(&text, !report.has_problems())
 }
 
+fn opens_a_new_issue() -> bool {
+    let is_set = |name: &str| std::env::var_os(name).is_some_and(|value| !value.is_empty());
+    (is_set("WAYLAND_DISPLAY") || is_set("DISPLAY"))
+        && Command::new("xdg-open")
+            .arg(NEW_ISSUE)
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .process_group(0)
+            .spawn()
+            .is_ok()
+}
+
+fn report(given: Option<PathBuf>) -> ExitCode {
+    let written = doctor::reports(given);
+    let (place, put) = match &written.file {
+        Ok(path) => (
+            format!("This report is in {}", path.display()),
+            "drag that file into it",
+        ),
+        Err(why) => (
+            format!("This report could not be saved: {why}"),
+            "copy the report into it",
+        ),
+    };
+    let issue = match opens_a_new_issue() {
+        true => {
+            format!("A new issue opens in your browser; {put}. If no page opens, use this link:")
+        }
+        false => format!("Open this link, write the issue, and {put}:"),
+    };
+    let text = format!(
+        "{}\n{place}\nLook through it first, because everybody can read an issue.\n{issue}\n{NEW_ISSUE}\n",
+        written.text
+    );
+    printed(&text, written.file.is_ok())
+}
+
 fn lock_check(given: Option<PathBuf>) -> ExitCode {
     let checked = doctor::checks_the_lock(given);
     let text = looks().map_or_else(|| checked.text(), |look| checked.drawn(&look));
@@ -1103,12 +1147,17 @@ fn main() -> ExitCode {
             );
         }
         Ok(Ask::Doctor(all, given)) => return doctor(*all, given.clone()),
+        Ok(Ask::Report(given)) => return report(given.clone()),
         Ok(Ask::LockCheck(given)) => return lock_check(given.clone()),
         _ => {}
     }
     let result = asked.and_then(|asked| {
         let (given, request, end, wait) = match asked {
-            Ask::Take(..) | Ask::TakeTheLock(..) | Ask::Doctor(..) | Ask::LockCheck(..) => {
+            Ask::Take(..)
+            | Ask::TakeTheLock(..)
+            | Ask::Doctor(..)
+            | Ask::Report(..)
+            | Ask::LockCheck(..) => {
                 return Err(USAGE.to_string());
             }
             Ask::Screenshot(folder, given) => {
@@ -1208,6 +1257,7 @@ mod tests {
             parse(&words("doctor --socket /run/x.sock")),
             Ok(Ask::Doctor(false, Some(PathBuf::from("/run/x.sock"))))
         );
+        assert_eq!(parse(&words("doctor report")), Ok(Ask::Report(None)));
         assert!(parse(&words("doctor now")).is_err());
         assert_eq!(parse(&words("logout")), Ok(Ask::Logout(false, None)));
         assert_eq!(

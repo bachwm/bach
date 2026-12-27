@@ -227,6 +227,7 @@ impl Studio {
         let tag = match tag {
             Tag::Card(tag) => return drawing::card(tag, &self.texts),
             Tag::Field(text) => return Shown::Field(text.clone()),
+            Tag::Toast(toast, layout) => return Shown::Toast(*toast, *layout),
             Tag::Window(tag) => tag,
         };
         let terminal = self.signs.is_a_terminal(&tag.app_id);

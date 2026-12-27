@@ -16,6 +16,8 @@ This file is a map, the rules and the commands, and stays under 2,500 words (ADR
 | How the VM test works and what it tries | `docs/ci/vm-test.md` |
 | What CI runs and what a person runs | ADR 0587 |
 | What changed for the people who use Bach | `CHANGELOG.md` |
+| How a person installs Bach on each distribution | `README.md`, the rest in `docs/install.md` |
+| What building and testing need | `BUILDING.md` |
 | Packages and releases | `packaging/README.md`, `docs/release.md` |
 | Why a library is copied, and when the copy can go | `vendor/README.md` |
 
@@ -78,7 +80,7 @@ cargo deny check
 
 **Running Bach.** `cargo run -p bach-core` opens it as a window inside another session and names its Wayland socket. `bach --tty` from a text console takes over the real screens: `--for SECONDS` (1 to 86400) ends it by itself, `--safe-mode` ignores the person's settings and what Bach remembers, `--draw auto|cpu|gpu` picks who draws. Ctrl+Alt+Backspace quits, except at a lock, and Ctrl+Alt+F1 to F12 change the console, except at a lock whose settings say `console-keys no`. `bach --login` is started by greetd.
 
-**Building** needs `libxkbcommon-dev libudev-dev libseat-dev libinput-dev libpixman-1-dev libdrm-dev libgbm-dev` (Debian and Ubuntu), or `libxkbcommon systemd-libs seatd libinput pixman libdrm mesa` (Arch). The tests also need `dbus-daemon` and Mesa's software renderer (`dbus libegl1 libegl-mesa0 libgles2 libgl1-mesa-dri`; on Arch `dbus mesa`), and WLCS `cmake libboost-dev libgtest-dev libgmock-dev libwayland-dev` (on Arch `cmake boost gtest wayland`). What the VM test needs stands in `docs/ci/vm-test.md`.
+**Building.** What building and each kind of test need stands in `BUILDING.md`.
 
 ## Rules for every session and agent
 

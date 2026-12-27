@@ -3,11 +3,13 @@ use std::path::{Path, PathBuf};
 
 use bach_config::Error;
 use bach_config::wm::{
-    self, AnimationsSetting, Focus, KeyLine, Modifier, PaceSetting, PopStyle, StyledSetting, Swipe,
-    WmSettings,
+    self, AnimationsSetting, CardLayouts, Focus, KeyLine, Modifier, PaceSetting, PopStyle,
+    StyledSetting, Swipe, ToastSetting, WmSettings,
 };
 use bach_wm_model::keys::{Bindings, Broken, Key};
-use bach_wm_model::{Animations, Dress, Halo, Look, Pace, Settings, Shade, Stage, Style, rules};
+use bach_wm_model::{
+    Animations, Dress, Halo, Look, Pace, Settings, Shade, Showing, Stage, Style, Toast, rules,
+};
 
 use bach_file::told;
 use bach_theme::{Colour, Colours, between};
@@ -138,6 +140,12 @@ pub fn settings(
         back_and_forth: file.back_and_forth.unwrap_or(false),
         workspace_swipe: fingers(file.workspace_swipe, file.overview_swipe, 3),
         overview_swipe: fingers(file.overview_swipe, file.workspace_swipe, 4),
+        overview_layouts: match file.overview_layouts {
+            Some(CardLayouts::Off) => None,
+            Some(CardLayouts::Shown(showing)) => Some(showing),
+            None => Some(Showing::default()),
+        },
+        toast: toast(file.layout_toast.unwrap_or_default()),
         rules: file.rules.clone(),
         autostart: file.autostart.clone(),
         autostart_always: file.autostart_always.clone(),
@@ -188,6 +196,16 @@ fn fingers(own: Option<Swipe>, other: Option<Swipe>, usual: u32) -> Option<u32> 
         Some(Swipe::Off) => None,
         Some(Swipe::Fingers(fingers)) => Some(fingers),
     }
+}
+
+fn toast(set: ToastSetting) -> Option<Toast> {
+    let usual = Toast::USUAL;
+    (!set.off).then(|| Toast {
+        show: set.show.unwrap_or(usual.show),
+        all: set.all.unwrap_or(usual.all),
+        at: set.at.unwrap_or(usual.at),
+        ms: set.ms.unwrap_or(usual.ms),
+    })
 }
 
 fn animations(set: AnimationsSetting) -> Animations {

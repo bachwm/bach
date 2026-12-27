@@ -99,6 +99,6 @@ pub use windows::{
 };
 pub use workspaces::{
     ASKS as WORKSPACE_ASKS, Abilities, Asked as BarAsked, CARD_CORNERS_MOST, CARD_FRAME_MOST, Card,
-    CardLook, Label, LabelId, Listed, Mark, NAME_BYTES, Refused as NotWorkspace, States,
+    CardLook, Label, LabelId, Line, Listed, Mark, NAME_BYTES, Refused as NotWorkspace, States,
     WORKSPACES, Workspace, WorkspaceId, Workspaces,
 };

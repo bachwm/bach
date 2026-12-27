@@ -29,6 +29,7 @@ pub const MAX_MODES: usize = 32;
 pub const MAX_MODE_NAME_BYTES: usize = 32;
 pub const MAX_WORKSPACE_NAME_BYTES: usize = 64;
 pub const DEFAULT_MODE: &str = "default";
+pub const OVERVIEW_MODE: &str = "overview";
 pub const MAX_RULES: usize = 256;
 pub const MAX_AUTOSTART: usize = 64;
 pub const MAX_SCRATCHPADS: usize = 64;
@@ -75,6 +76,18 @@ const LAYOUTS: [(&str, Layout); 3] = [
     ("master", Layout::Master),
     ("scrolling", Layout::Scrolling),
 ];
+const SHOWINGS: [(&str, Showing); 3] = [
+    ("both", Showing::Both),
+    ("picture", Showing::Picture),
+    ("name", Showing::Name),
+];
+const PLACES: [(&str, ToastPlace); 4] = [
+    ("bottom-left", ToastPlace::BottomLeft),
+    ("bottom", ToastPlace::Bottom),
+    ("bottom-right", ToastPlace::BottomRight),
+    ("center", ToastPlace::Center),
+];
+const TOAST_MS: RangeInclusive<u32> = 200..=10_000;
 const FOCUSES: [(&str, Focus); 2] = [
     ("follows-mouse", Focus::FollowsMouse),
     ("click", Focus::Click),
@@ -171,6 +184,9 @@ const MODIFIER_TAKES: &str =
     "`modifier` takes one of the words `super`, `alt` and `ctrl`, without quotes";
 const LAYOUT_TAKES: &str =
     "`layout` takes one of the words `dwindle`, `master` and `scrolling`, without quotes";
+const LAYOUT_TOAST_TAKES: &str = "`layout-toast` takes the word `off`, or `show=`, one of the words `both`, `picture` and `name`, `all=`, one of the words `yes` and `no`, `at=`, one of the words `bottom-left`, `bottom`, `bottom-right` and `center`, and `ms=`, how long it stays, a whole number from 200 to 10000, as in `layout-toast show=both all=no at=bottom-left ms=1200`; any may be left out";
+const OVERVIEW_LAYOUTS_TAKES: &str =
+    "`overview-layouts` takes one of the words `both`, `picture`, `name` and `off`, without quotes";
 const FOCUS_TAKES: &str =
     "`focus` takes one of the words `follows-mouse` and `click`, without quotes";
 const MOUSE_FOLLOWS_FOCUS_TAKES: &str =
@@ -212,7 +228,7 @@ const NO_DEFAULT_KEYS_TAKES: &str = "`no-default-keys` takes no value and no blo
 const KEYS_TAKE: &str = "a key is written as modifiers and one key name joined with `+`, in quotes, as in \"Mod+Shift+h\" or \"XF86AudioMute\": the modifiers are `Mod` (the `modifier` setting), `Super`, `Shift`, `Ctrl` and `Alt`, each at most once, and the key is a lower-case letter, a digit, F1 to F24 or an XKB name such as `Return`, `space`, `semicolon` or `Left`";
 const WHILE_LOCKED_KEYS: &str = "`while-locked=yes` works only with the keys for volume, sound, media and brightness, such as `XF86AudioMute` and `XF86MonBrightnessUp`: every other key belongs to the lock screen while the session is locked";
 const WHILE_LOCKED_RUNS: &str = "`while-locked=yes` works only with the action `run`: nothing else can be done with a window while the session is locked";
-const ACTIONS: &str = "`run`, `close`, `kill`, `focus`, `move`, `workspace`, `send-to-workspace`, `move-workspace`, `previous-workspace`, `switch-window`, `send-to-scratchpad`, `scratchpad`, `fullscreen`, `fake-fullscreen`, `maximize`, `pin`, `unswallow`, `name-workspace`, `focus-urgent`, `focus-window`, `float`, `focus-layer`, `flip-split`, `layout`, `swap-master`, `next-width`, `center-window`, `overview`, `mode` and `resize`";
+const ACTIONS: &str = "`run`, `close`, `kill`, `focus`, `move`, `workspace`, `send-to-workspace`, `move-workspace`, `previous-workspace`, `switch-window`, `send-to-scratchpad`, `scratchpad`, `fullscreen`, `fake-fullscreen`, `maximize`, `pin`, `unswallow`, `name-workspace`, `focus-urgent`, `focus-window`, `float`, `focus-layer`, `flip-split`, `layout`, `swap-master`, `next-width`, `center-window`, `overview`, `search`, `mode` and `resize`";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Modifier {
@@ -243,6 +259,58 @@ pub enum Layout {
     Dwindle,
     Master,
     Scrolling,
+}
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum Showing {
+    #[default]
+    Both,
+    Picture,
+    Name,
+}
+
+impl Showing {
+    pub fn picture(self) -> bool {
+        self != Showing::Name
+    }
+
+    pub fn name(self) -> bool {
+        self != Showing::Picture
+    }
+
+    pub fn word(self) -> &'static str {
+        written(&SHOWINGS, self)
+    }
+}
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum ToastPlace {
+    #[default]
+    BottomLeft,
+    Bottom,
+    BottomRight,
+    Center,
+}
+
+impl ToastPlace {
+    pub fn word(self) -> &'static str {
+        written(&PLACES, self)
+    }
+}
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct ToastSetting {
+    pub off: bool,
+    pub show: Option<Showing>,
+    pub all: Option<bool>,
+    pub at: Option<ToastPlace>,
+    pub ms: Option<u32>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CardLayouts {
+    Off,
+    Shown(Showing),
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -308,6 +376,7 @@ pub enum Action {
     NextWidth,
     CenterWindow,
     Overview,
+    Search(Option<Way>),
     Mode(String),
     Resize(Dir),
 }
@@ -657,6 +726,8 @@ pub struct WmSettings {
     pub back_and_forth: Option<bool>,
     pub workspace_swipe: Option<Swipe>,
     pub overview_swipe: Option<Swipe>,
+    pub overview_layouts: Option<CardLayouts>,
+    pub layout_toast: Option<ToastSetting>,
     pub ties: BTreeMap<u32, String>,
     pub layouts: BTreeMap<u32, Layout>,
     pub rules: Vec<Rule>,
@@ -770,6 +841,44 @@ fn word<T: Copy>(table: &[(&str, T)]) -> impl Fn(&Value) -> Option<T> {
             .map(|(_, found)| *found),
         _ => None,
     }
+}
+
+fn written<T: PartialEq>(table: &[(&'static str, T)], wanted: T) -> &'static str {
+    let found = table.iter().find(|(_, known)| *known == wanted);
+    found.map_or("", |(word, _)| word)
+}
+
+fn card_layouts(value: &Value) -> Option<CardLayouts> {
+    match value {
+        Value::Word(word) if word == "off" => Some(CardLayouts::Off),
+        value => word(&SHOWINGS)(value).map(CardLayouts::Shown),
+    }
+}
+
+fn layout_toast(node: &Node, errors: &mut Errors<'_>) -> Option<ToastSetting> {
+    let before = errors.count;
+    let mut toast = ToastSetting::default();
+    if node.entries.is_empty() || node.children.is_some() {
+        errors.add(node.at, LAYOUT_TOAST_TAKES);
+    }
+    for entry in &node.entries {
+        let value = &entry.value;
+        let taken = match entry.key.as_deref() {
+            None => {
+                toast.off = *value == Value::Word("off".to_string());
+                toast.off && node.entries.len() == 1
+            }
+            Some("show") => fills(&mut toast.show, word(&SHOWINGS)(value)),
+            Some("all") => fills(&mut toast.all, word(&crate::FLIPS)(value)),
+            Some("at") => fills(&mut toast.at, word(&PLACES)(value)),
+            Some("ms") => fills(&mut toast.ms, whole(value, &TOAST_MS)),
+            _ => false,
+        };
+        if !taken {
+            errors.add(entry.at, LAYOUT_TOAST_TAKES);
+        }
+    }
+    (errors.count == before).then_some(toast)
 }
 
 fn swipe(value: &Value) -> Option<Swipe> {
@@ -1597,6 +1706,14 @@ fn action_named(name: &str, rest: &[&Value], written: Written) -> Result<Action,
         "next-width" => none(Action::NextWidth),
         "center-window" => none(Action::CenterWindow),
         "overview" => none(Action::Overview),
+        "search" => match rest {
+            [] => Some(Action::Search(None)),
+            [value] => word(&WAYS)(value).map(|way| Action::Search(Some(way))),
+            _ => None,
+        }
+        .ok_or_else(|| {
+            "`search` takes nothing, or one of the words `next` and `previous`".to_string()
+        }),
         "layout" => match rest {
             [value] => word(&LAYOUTS)(value).map(Action::Layout),
             _ => None,
@@ -1628,6 +1745,10 @@ fn action_named(name: &str, rest: &[&Value], written: Written) -> Result<Action,
         }),
         "send-to-workspace" => number(Action::SendToWorkspace),
         "mode" => match rest {
+            [Value::Text(text)] if text == OVERVIEW_MODE => Err(
+                "`mode` does not open the overview, whose keys are always those of `mode \"overview\"`; the action `overview` opens it"
+                    .to_string(),
+            ),
             [Value::Text(text)] if mode_name(text) => Ok(Action::Mode(text.clone())),
             _ => Err(match written {
                 Written::File => "`mode` takes the name of a mode in quotes, as in `mode \"resize\"` or `mode \"default\"`",
@@ -1986,6 +2107,11 @@ fn settings(nodes: &[Node], errors: &mut Errors<'_>) -> WmSettings {
             "overview-swipe" => {
                 settings.overview_swipe = leaf(node, OVERVIEW_SWIPE_TAKES, errors, swipe);
             }
+            "overview-layouts" => {
+                settings.overview_layouts =
+                    leaf(node, OVERVIEW_LAYOUTS_TAKES, errors, card_layouts);
+            }
+            "layout-toast" => settings.layout_toast = layout_toast(node, errors),
             "no-default-keys" => {
                 if node.entries.is_empty() && node.children.is_none() {
                     settings.no_default_keys = true;

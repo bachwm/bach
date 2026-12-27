@@ -8,7 +8,7 @@ use super::locking::{LOCKED, Locker};
 use super::wire::{Wire, bind, error, globals, hears_all, words};
 
 const TYPES_AND_POINTS_FOR_NOBODY: [(&str, u32); 35] = [
-    ("bach_wm_v1", 4),
+    ("bach_wm_v1", 5),
     ("ext_background_effect_manager_v1", 1),
     ("ext_data_control_manager_v1", 1),
     ("ext_foreign_toplevel_image_capture_source_manager_v1", 1),

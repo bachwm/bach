@@ -1185,12 +1185,9 @@ fn a_picture_counts_only_when_it_comes_with_ready_and_the_person_wants_it() {
     let looks = Looks::new("ready");
     let mut bench = Bench::new(None);
     bench.life.shares_looks(looks.0.clone());
-    bench.settings(Some(own(None)), 10);
-    gives(&mut bench, 0, 7, 20);
-    assert_eq!(looks.dot(), None);
     fs::write(looks.file(), [1; PICTURE_BYTES]).unwrap();
     bench.settings(Some(shown(own(None))), 30);
-    let talk = asked(&mut bench, 1, 40);
+    let talk = asked(&mut bench, 0, 40);
     let picture = sealed(&[9; PICTURE_BYTES]).unwrap();
     talk.hands("trouble the picture is missing", &[&picture]);
     talk.says("ready");
@@ -1198,6 +1195,65 @@ fn a_picture_counts_only_when_it_comes_with_ready_and_the_person_wants_it() {
     let why = "Bach's own lock gave none".to_string();
     on_login(&bench, Some(&OnLogin::Lacks(why)));
     assert_eq!(looks.dot(), None);
+}
+
+fn until_it_is_written(bench: &Bench) {
+    let begun = Instant::now();
+    while bench.life.lock_checked() == LockChecked::NotYet {
+        assert!(begun.elapsed() < Duration::from_secs(20));
+        std::thread::sleep(Duration::from_millis(1));
+    }
+}
+
+#[test]
+fn without_the_setting_the_login_gets_the_colours_and_nothing_of_the_picture() {
+    let looks = Looks::new("colours");
+    let mut bench = Bench::new(None);
+    bench.life.shares_looks(looks.0.clone());
+    let same = Some(own(None));
+    let only_colours = |dot| [vec![0; PICTURE_BYTES - 9], vec![dot; 9]].concat();
+    fs::write(looks.file(), [1; PICTURE_BYTES]).unwrap();
+    bench.settings(same.clone(), 10);
+    until_it_is_gone(&looks.file());
+    gives(&mut bench, 0, 7, 20);
+    until_it_is_written(&bench);
+    assert_eq!(fs::read(looks.file()).unwrap(), only_colours(7));
+    assert_eq!(bench.life.picture_on_login(), None);
+    bench.settings(same, 30);
+    assert_eq!(bench.started(), 1, "the same settings ask nobody again");
+    assert_eq!(fs::read(looks.file()).unwrap(), only_colours(7));
+    bench.asks(40).unwrap();
+    bench.settings(Some(own(None)), 50);
+    on_login(&bench, None);
+    assert_eq!(fs::read(looks.file()).unwrap(), only_colours(7));
+    bench.settings(None, 60);
+    until_it_is_gone(&looks.file());
+}
+
+fn until_it_is_gone(file: &Path) {
+    let begun = Instant::now();
+    while file.exists() {
+        assert!(begun.elapsed() < Duration::from_secs(20));
+        std::thread::sleep(Duration::from_millis(1));
+    }
+}
+
+#[test]
+fn a_saved_theme_has_the_lock_prepare_again_at_once_but_never_while_it_is_locked() {
+    let mut bench = Bench::new(None);
+    bench.settings(Some(own(None)), 10);
+    prepares(&mut bench, 0, 20);
+    let now = bench.later(30);
+    bench.life.lock_looks_changed(&mut bench.server, now);
+    bench.follow(30);
+    prepares(&mut bench, 1, 40);
+    assert_eq!(bench.started(), 2);
+    bench.asks(50).unwrap();
+    let started = bench.started();
+    let now = bench.later(60);
+    bench.life.lock_looks_changed(&mut bench.server, now);
+    assert!(bench.server.locked());
+    assert_eq!(bench.started(), started, "nobody prepares at the lock");
 }
 
 #[test]
@@ -1304,14 +1360,17 @@ fn a_picture_that_waits_is_gone_after_a_no_and_a_mistake_in_the_file() {
     assert_eq!(bench.life.lock_checked(), LockChecked::NotYet);
     assert!(saves(&mut bench, "no", 50));
     assert!(!saves(&mut bench, "maybe", 60));
+    gives(&mut bench, 2, 9, 70);
+    let stays = bench.life.picture_on_login();
+    assert!(matches!(stays, Some(OnLogin::Stays(_))), "{stays:?}");
     let work = held.recv().unwrap();
     fs::write(looks.file(), [1; PICTURE_BYTES]).unwrap();
     let writes = std::thread::spawn(work);
     on_login(&bench, None);
-    assert_eq!(looks.dot(), None);
+    assert_eq!(looks.dot(), Some(0));
     drop(bench);
     writes.join().unwrap();
-    assert_eq!(looks.dot(), None);
+    assert_eq!(looks.dot(), Some(0));
 }
 
 #[test]

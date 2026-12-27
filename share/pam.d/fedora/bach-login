@@ -1,0 +1,18 @@
+#%PAM-1.0
+auth       requisite                    pam_nologin.so
+auth       [success=ignore user_unknown=ignore default=die]  pam_faillock.so  preauth
+auth       [success=1 authtok_err=die conv_err=die default=ignore]  pam_unix.so
+auth       [default=die]                pam_faillock.so  authfail
+auth       [success=ok default=die]     pam_faillock.so  authsucc
+-auth      optional                     pam_gnome_keyring.so
+-auth      optional                     pam_kwallet5.so
+account    include                      system-auth
+password   include                      system-auth
+session    required                     pam_selinux.so  close
+session    required                     pam_loginuid.so
+session    required                     pam_selinux.so  open
+session    optional                     pam_keyinit.so  force revoke
+session    include                      system-auth
+session    include                      postlogin
+-session   optional                     pam_gnome_keyring.so  auto_start
+-session   optional                     pam_kwallet5.so  auto_start

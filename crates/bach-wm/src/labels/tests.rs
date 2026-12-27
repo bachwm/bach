@@ -2,7 +2,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc;
 use std::time::Duration;
 
-use bach_wm_model::Layout;
+use bach_wm_model::{Layout, Showing};
 
 use super::*;
 
@@ -11,6 +11,7 @@ fn tags(cards: u32, here: u32, windows: u64) -> Tags {
         number,
         name: None,
         layout: Layout::Dwindle,
+        layouts: Some(Showing::Both),
         empty: false,
         here: number == here,
     };

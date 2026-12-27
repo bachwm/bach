@@ -2,7 +2,7 @@
 
 `cargo xtask vm-test` runs `bach --tty` on imaginary VKMS screens inside a virtme-ng VM with a pinned kernel (ADR 0010). Its parts run in ten VMs that start side by side, `--plugging`, `--settings`, `--commanded`, `--sleep`, `--announced`, `--managed`, `--restarts`, `--locked`, `--unused` (ADR 0393) and `--login` (ADR 0598), and no more than five VMs run at once among the runs that share a cache folder (`BACH_VM_CACHE`). While a bug is planted, the ten run one after another until one fails (ADR 0182, 0201, 0204), the one that the bug's entry names as `first` before the others (ADR 0383).
 
-It needs `qemu-system-x86`, `virtme-ng`, `seatd`, `udev`, `dbus-daemon` and the kernel build tools (`flex bison bc libelf-dev libssl-dev`), and `/dev/kvm` to be fast. Inside the VM Bach also draws with Mesa's software renderer, whose packages stand under "Building" in `CLAUDE.md`. The first run builds the kernel.
+It needs `qemu-system-x86`, `virtme-ng`, `seatd`, `udev`, `dbus-daemon` and the kernel build tools (`flex bison bc libelf-dev libssl-dev`), and `/dev/kvm` to be fast. Inside the VM Bach also draws with Mesa's software renderer, whose packages stand in [`BUILDING.md`](../../BUILDING.md). The first run builds the kernel.
 
 What every run obeys:
 

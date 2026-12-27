@@ -25,8 +25,6 @@ makedepends=(
 source=("$pkgbase-$pkgver.tar.gz")
 sha256sums=(SKIP)
 
-_crates=(bach-core bach-crab bach-guard bach-lock bach-logout bach-map bach-power bach-screenshot bach-settings bach-theme bach-wm bachctl)
-
 _settings() {
   export CARGO_HOME="$srcdir/cargo"
   export CARGO_PROFILE_RELEASE_DEBUG=line-tables-only
@@ -46,9 +44,10 @@ prepare() {
 build() {
   _settings
   cd "$pkgbase-$pkgver"
-  cargo build --release --frozen "${_crates[@]/#/--package=}"
+  packaging/install.sh --build --frozen
   cd xwayland-satellite
   cargo build --release --locked --config 'patch.crates-io.wayland-backend.path="../vendor/wayland-backend"'
+  cp target/release/xwayland-satellite ../target/release/bach-xwayland-satellite
 }
 
 package_bach() {
@@ -90,25 +89,7 @@ package_bach() {
   install=bach.install
 
   cd "$pkgbase-$pkgver"
-  local program
-  for program in bach bach-crab bach-guard bach-lock bach-logout bach-power bach-screenshot bach-settings bach-theme bach-wm bach-wm-autoname bachctl; do
-    install -Dm755 "target/release/$program" "$pkgdir/usr/bin/$program"
-  done
-  install -Dm755 xwayland-satellite/target/release/xwayland-satellite "$pkgdir/usr/bin/bach-xwayland-satellite"
-  install -Dm755 share/login/bach-login-start -t "$pkgdir/usr/bin"
-  install -Dm755 target/release/libbach_map.so -t "$pkgdir/usr/lib/bach"
-
-  install -Dm644 share/bach/icons/* -t "$pkgdir/usr/share/bach/icons"
-  install -Dm644 share/bach/templates/* -t "$pkgdir/usr/share/bach/templates"
-  install -Dm644 share/bach/themes/* -t "$pkgdir/usr/share/bach/themes"
-  install -Dm644 share/bach/waybar/widget.jsonc -t "$pkgdir/usr/share/bach/waybar"
-  install -Dm644 share/applications/bach-settings.desktop -t "$pkgdir/usr/share/applications"
-  install -Dm644 share/wayland-sessions/bach.desktop -t "$pkgdir/usr/share/wayland-sessions"
-  install -Dm644 share/xdg-desktop-portal/bach-portals.conf -t "$pkgdir/usr/share/xdg-desktop-portal"
-  install -Dm644 share/xdg-desktop-portal-wlr/Bach -t "$pkgdir/etc/xdg/xdg-desktop-portal-wlr"
-  install -Dm644 share/pam.d/bach-lock -t "$pkgdir/usr/lib/pam.d"
-  install -Dm644 share/pam.d/arch/bach-login -t "$pkgdir/etc/pam.d"
-
+  packaging/install.sh --into "$pkgdir" arch bach
   install -Dm644 packaging/arch/bach.hook -t "$pkgdir/usr/share/libalpm/hooks"
 
   install -Dm644 LICENSE LICENSE-MIT licences/* -t "$pkgdir/usr/share/licenses/$pkgname"
@@ -121,7 +102,7 @@ package_bach-login() {
   install=bach-login.install
 
   cd "$pkgbase-$pkgver"
-  install -Dm755 target/release/bach-login -t "$pkgdir/usr/bin"
+  packaging/install.sh --into "$pkgdir" arch bach-login
   install -Dm644 LICENSE LICENSE-MIT licences/* -t "$pkgdir/usr/share/licenses/$pkgname"
 }
 
@@ -160,13 +141,6 @@ package_bach-desktop() {
   backup=(etc/xdg/bach/wm.kdl)
 
   cd "$pkgbase-$pkgver"
-  install -Dm644 share/bach/desktop/wm.kdl -t "$pkgdir/etc/xdg/bach"
-  install -Dm644 share/bach/desktop/{bar.css,bar.jsonc,fuzzel.ini,kitty.conf,mako.conf,wallpaper.jpg} \
-    -t "$pkgdir/usr/share/bach/desktop"
-  install -Dm644 share/bach/desktop/wallpapers/* -t "$pkgdir/usr/share/bach/desktop/wallpapers"
-  install -Dm755 share/bach/desktop/{keys,own-kitty-conf,themed} -t "$pkgdir/usr/share/bach/desktop"
-  install -Dm644 share/glib-2.0/schemas/50_bach-desktop.gschema.override -t "$pkgdir/usr/share/glib-2.0/schemas"
-  install -Dm644 crates/bach-look/font/Manrope-*.ttf -t "$pkgdir/usr/share/fonts/bach"
+  packaging/install.sh --into "$pkgdir" arch bach-desktop
   install -Dm644 LICENSE -t "$pkgdir/usr/share/licenses/$pkgname"
-  install -Dm644 crates/bach-look/font/OFL.txt "$pkgdir/usr/share/licenses/$pkgname/MANROPE.txt"
 }

@@ -30,12 +30,12 @@ fn drawing(machine: &Machine) -> Vec<Finding> {
     let how = drawing.chosen.said();
     match &drawing.chosen {
         Chosen::Gpu(_) if found.is_empty() => {
-            let says = format!("Bach draws with {how}");
-            found.push(Finding::fine(&says).in_short(says));
+            let draws = Finding::fine(told!("Bach draws with {how}"));
+            found.push(draws.in_short(format!("Bach draws with {how}")));
         }
         Chosen::Gpu(_) | Chosen::CpuInstead(_) => {}
         Chosen::Cpu(_) => found.push(
-            Finding::warning(format!(
+            Finding::warning(told!(
                 "Bach draws with {how}; that is slower, and there are no blurs and shadows"
             ))
             .fixed_by("start Bach without `--draw cpu` and `--safe-mode`, and look whether the card's driver (Mesa) is installed"),
@@ -146,7 +146,7 @@ fn apps(machine: &Machine) -> Vec<Finding> {
     }
     if !slow.is_empty() {
         findings.push(
-            Finding::warning(format!(
+            Finding::warning(told!(
                 "these apps draw without the graphics card, which costs a lot of processor time: {}",
                 named(slow)
             ))
@@ -156,14 +156,14 @@ fn apps(machine: &Machine) -> Vec<Finding> {
     if !quick.is_empty() {
         let names = named(quick);
         findings.push(
-            Finding::fine(format!(
+            Finding::fine(told!(
                 "these Chrome and Electron apps use the graphics card: {names}"
             ))
             .in_short(names),
         );
     }
     if !silent.is_empty() {
-        findings.push(Finding::not_checked(format!(
+        findings.push(Finding::not_checked(told!(
             "whether these apps use the graphics card, because they hide it: {}",
             named(silent)
         )));

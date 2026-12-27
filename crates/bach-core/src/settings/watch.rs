@@ -7,6 +7,7 @@ use bach_file::{LOOKS_EVERY, Read, Saved};
 
 use super::{Trouble, mistakes};
 
+const LOCK_LOOKS: [&str; 2] = ["theme.kdl", "lock.kdl"];
 const KEEPS: &str = "Bach goes on with the settings it has";
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -18,6 +19,7 @@ pub enum Taken {
     Kept {
         trouble: Trouble,
     },
+    LockLooks,
 }
 
 pub struct Asking(SyncSender<()>);
@@ -57,6 +59,7 @@ fn news(path: &Path, read: &Read, how: &str) -> (Vec<String>, Taken) {
 
 fn watch(
     mut saved: Saved,
+    mut looks: [Saved; 2],
     (asked, every): (&Receiver<()>, Duration),
     mut say: impl FnMut(&str),
     mut tell: impl FnMut(Taken) -> bool,
@@ -76,7 +79,13 @@ fn watch(
                 "settings read again as bachctl asked, from"
             }
             Err(RecvTimeoutError::Timeout) if saved.looks() => "settings read again from",
-            Err(RecvTimeoutError::Timeout) => continue,
+            Err(RecvTimeoutError::Timeout) => {
+                let changed = looks.each_mut().map(Saved::looks).contains(&true);
+                if changed && !tell(Taken::LockLooks) {
+                    return;
+                }
+                continue;
+            }
             Err(RecvTimeoutError::Disconnected) => return,
         };
         let (notes, taken) = news(saved.path(), saved.holds(), how);
@@ -97,11 +106,12 @@ pub fn start(
 ) -> Result<Asking, String> {
     let (asks, asked) = sync_channel(1);
     let watches = move || {
+        let looks = LOCK_LOOKS.map(|name| Saved::new(path.with_file_name(name)));
         let saved = match seen {
             Some(seen) => Saved::known(path, seen),
             None => Saved::new(path),
         };
-        watch(saved, (&asked, LOOKS_EVERY), say, tell);
+        watch(saved, looks, (&asked, LOOKS_EVERY), say, tell);
     };
     std::thread::Builder::new()
         .name("bach-settings-watch".to_string())

@@ -34,5 +34,5 @@ fn not_known(machine: &Machine, unit: &Unit) -> Result<Option<String>, String> {
 
 pub fn that_ask_nothing(machine: &Machine, unit: &Unit) -> Option<Finding> {
     let why = not_known(machine, unit).unwrap_or_else(Some)?;
-    Some(Finding::not_checked(format!("{LETS_IN}: {why}")))
+    Some(Finding::not_checked(told!("{LETS_IN}: {why}")))
 }

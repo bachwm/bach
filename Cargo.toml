@@ -42,7 +42,7 @@ tiny-skia = { version = "0.12.0", default-features = false, features = ["std"] }
 wayland-scanner = "0.31.11"
 wayland-server = { version = "0.31.14", features = ["libwayland_1_23"] }
 xcursor = "0.3.12"
-zbus = { version = "6.6.0", default-features = false, features = ["default-rt"] }
+zbus = { version = "6.9.0", default-features = false, features = ["default-rt"] }
 zune-jpeg = { version = "0.5.19", default-features = false, features = ["std"] }
 
 [workspace.lints.rust]

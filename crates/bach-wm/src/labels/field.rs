@@ -1,5 +1,4 @@
 use std::os::fd::OwnedFd;
-use std::sync::Arc;
 
 use bach_keys::{Keys, Pressed};
 use bach_locale::Texts;
@@ -7,22 +6,18 @@ use bach_wm_model::OutputId;
 use bach_wm_model::finding::{Finding, Typed};
 use wayland_client::protocol::wl_compositor::WlCompositor;
 use wayland_client::protocol::wl_keyboard::{self, WlKeyboard};
-use wayland_client::protocol::wl_region::WlRegion;
 use wayland_client::protocol::wl_seat::{self, WlSeat};
 use wayland_client::protocol::wl_surface::WlSurface;
-use wayland_client::{Connection, Dispatch, QueueHandle, WEnum, delegate_noop};
-use wayland_protocols::wp::fractional_scale::v1::client::wp_fractional_scale_v1::WpFractionalScaleV1;
-use wayland_protocols::wp::viewporter::client::wp_viewport::WpViewport;
-use wayland_protocols_wlr::layer_shell::v1::client::zwlr_layer_shell_v1::{
-    Layer, ZwlrLayerShellV1,
-};
+use wayland_client::{Connection, Dispatch, QueueHandle, WEnum};
+use wayland_protocols_wlr::layer_shell::v1::client::zwlr_layer_shell_v1::ZwlrLayerShellV1;
 use wayland_protocols_wlr::layer_shell::v1::client::zwlr_layer_surface_v1::{
-    self, Anchor, KeyboardInteractivity, ZwlrLayerSurfaceV1,
+    Anchor, KeyboardInteractivity, ZwlrLayerSurfaceV1,
 };
 
+use super::Tag;
 use super::drawing::{FIELD_AT, FIELD_SIZE};
-use super::painter::{Life, Sheet, Wanted};
-use super::{ONE, Tag};
+use super::painter::Wanted;
+use super::panel::{Fits, Panel, Stands};
 use crate::shell::Shell;
 
 const NAMESPACE: &str = "bach-wm-find";
@@ -36,20 +31,15 @@ pub struct Field {
     keyboard: Option<WlKeyboard>,
     keys: Option<Keys>,
     typed: Vec<Typed>,
-    panel: Option<Panel>,
+    asks: Option<Asks>,
     closed_on: Option<OutputId>,
     leftwards: Option<bool>,
 }
 
-struct Panel {
-    panel: ZwlrLayerSurfaceV1,
-    surface: WlSurface,
-    fitted: Option<(WpViewport, WpFractionalScaleV1)>,
-    scale: u32,
-    drawable: bool,
+struct Asks {
+    panel: Panel,
     on: OutputId,
     text: Text,
-    life: Arc<Life>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -57,9 +47,8 @@ pub struct Text {
     pub typed: String,
     pub keys: String,
     pub found: Option<usize>,
+    pub waits: bool,
 }
-
-pub type Fits = Option<(WpViewport, WpFractionalScaleV1)>;
 
 impl Field {
     pub fn follow(
@@ -80,15 +69,21 @@ impl Field {
             text: typed,
             keys,
             found,
+            waits,
         } = finding;
-        let text = Text { typed, keys, found };
-        if self.panel.as_ref().is_some_and(|panel| panel.on != on) {
+        let text = Text {
+            typed,
+            keys,
+            found,
+            waits,
+        };
+        if self.asks.as_ref().is_some_and(|asks| asks.on != on) {
             self.goes();
         }
-        if let Some(panel) = &mut self.panel {
-            let changed = panel.text != text;
-            panel.text = text;
-            return changed && panel.drawable;
+        if let Some(asks) = &mut self.asks {
+            let changed = asks.text != text;
+            asks.text = text;
+            return changed && asks.panel.drawable;
         }
         if self.closed_on == Some(on) {
             return false;
@@ -98,55 +93,29 @@ impl Field {
         let Some(shell) = &self.shell else {
             return false;
         };
-        let surface = compositor.create_surface(handle, ());
-        let fitted = fits(&surface);
-        let layer = Layer::Overlay;
-        let name = NAMESPACE.to_string();
-        let panel = shell.get_layer_surface(&surface, None, layer, name, handle, ());
         let (side, top) = FIELD_AT;
-        let (width, height) = FIELD_SIZE;
-        panel.set_size(width, height);
         let leftwards = *self.leftwards.get_or_insert_with(|| {
             Texts::of_the_overview(|name| std::env::var_os(name)).run_leftwards()
         });
-        if leftwards {
-            panel.set_anchor(Anchor::Top | Anchor::Right);
-            panel.set_margin(top, side, 0, 0);
-        } else {
-            panel.set_anchor(Anchor::Top | Anchor::Left);
-            panel.set_margin(top, 0, 0, side);
-        }
-        panel.set_keyboard_interactivity(KeyboardInteractivity::Exclusive);
-        let nowhere = compositor.create_region(handle, ());
-        surface.set_input_region(Some(&nowhere));
-        nowhere.destroy();
-        surface.commit();
-        self.panel = Some(Panel {
-            panel,
-            surface,
-            scale: scale.filter(|_| fitted.is_some()).unwrap_or(ONE),
-            fitted,
-            drawable: false,
-            on,
-            text,
-            life: Arc::default(),
-        });
+        let stands = Stands {
+            size: FIELD_SIZE,
+            anchor: Anchor::Top
+                | if leftwards {
+                    Anchor::Right
+                } else {
+                    Anchor::Left
+                },
+            margins: (side, top),
+            keyboard: KeyboardInteractivity::Exclusive,
+        };
+        let panel = Panel::opens(NAMESPACE, &stands, (shell, compositor), scale, handle, fits);
+        self.asks = Some(Asks { panel, on, text });
         false
     }
 
     fn goes(&mut self) -> bool {
-        let Some(panel) = self.panel.take() else {
-            return false;
-        };
-        panel.life.ends(|| {
-            panel.panel.destroy();
-            if let Some((viewport, fraction)) = panel.fitted {
-                viewport.destroy();
-                fraction.destroy();
-            }
-            panel.surface.destroy();
-        });
-        true
+        let asks = self.asks.take();
+        asks.map(|asks| asks.panel.goes()).is_some()
     }
 
     fn hears(&mut self, handle: &QueueHandle<Shell>) {
@@ -159,25 +128,23 @@ impl Field {
     }
 
     pub fn scaled(&mut self, scale: u32) -> bool {
-        let Some(panel) = &mut self.panel else {
-            return false;
-        };
-        let changed = panel.scale != scale;
-        panel.scale = scale;
-        changed && panel.drawable
+        let asks = self.asks.as_mut();
+        asks.is_some_and(|asks| asks.panel.scaled(scale))
     }
 
     pub fn wanted(&self) -> Option<Wanted> {
-        let panel = self.panel.as_ref().filter(|panel| panel.drawable)?;
-        Some(Wanted {
-            sheet: Sheet {
-                life: Arc::clone(&panel.life),
-                surface: panel.surface.clone(),
-                viewport: panel.fitted.as_ref().map(|(viewport, _)| viewport.clone()),
-            },
-            tag: Tag::Field(panel.text.clone()),
-            scale: panel.scale,
-        })
+        let asks = self.asks.as_ref()?;
+        asks.panel.wanted(Tag::Field(asks.text.clone()))
+    }
+
+    pub fn is_on(&mut self, proxy: &ZwlrLayerSurfaceV1) -> Option<&mut Panel> {
+        let panel = self.asks.as_mut().map(|asks| &mut asks.panel);
+        panel.filter(|panel| panel.is(proxy))
+    }
+
+    pub fn closed(&mut self) {
+        self.closed_on = self.asks.as_ref().map(|asks| asks.on);
+        self.goes();
     }
 
     pub fn typed(&mut self) -> Vec<Typed> {
@@ -222,35 +189,6 @@ fn is_foreign(letter: char) -> bool {
     letter.is_alphabetic() && !latin
 }
 
-impl Dispatch<ZwlrLayerSurfaceV1, ()> for Shell {
-    fn event(
-        shell: &mut Self,
-        proxy: &ZwlrLayerSurfaceV1,
-        event: zwlr_layer_surface_v1::Event,
-        (): &(),
-        _: &Connection,
-        _: &QueueHandle<Self>,
-    ) {
-        let field = &mut shell.labels.field;
-        let panel = field.panel.as_mut();
-        let Some(panel) = panel.filter(|panel| panel.panel == *proxy) else {
-            return;
-        };
-        match event {
-            zwlr_layer_surface_v1::Event::Configure { serial, .. } => {
-                proxy.ack_configure(serial);
-                panel.drawable = true;
-                shell.labels.paints();
-            }
-            zwlr_layer_surface_v1::Event::Closed => {
-                field.closed_on = Some(panel.on);
-                field.goes();
-            }
-            _ => {}
-        }
-    }
-}
-
 impl Dispatch<WlSeat, ()> for Shell {
     fn event(
         shell: &mut Self,
@@ -271,7 +209,7 @@ impl Dispatch<WlSeat, ()> for Shell {
                     keyboard.release();
                 }
                 field.keys = None;
-            } else if field.panel.is_some() {
+            } else if field.asks.is_some() {
                 field.hears(handle);
             }
         }
@@ -324,9 +262,6 @@ impl Dispatch<WlKeyboard, ()> for Shell {
         }
     }
 }
-
-delegate_noop!(Shell: ignore ZwlrLayerShellV1);
-delegate_noop!(Shell: ignore WlRegion);
 
 #[cfg(test)]
 mod tests {

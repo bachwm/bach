@@ -215,4 +215,47 @@ mod tests {
         assert!(text.contains("cannot reach"), "{text}");
         let _ = std::fs::remove_dir_all(&folder);
     }
+
+    #[test]
+    fn a_report_is_shown_and_saved_and_a_new_issue_opens_where_there_is_a_browser() {
+        const LINK: &str = "\nhttps://github.com/bachwm/bach/issues/new?template=bug.md\n";
+        let folder = folder("doctor-report");
+        let told = |display: &str| {
+            let output = Command::new(env!("CARGO_BIN_EXE_bachctl"))
+                .args(["doctor", "report"])
+                .env_clear()
+                .env("HOME", &folder)
+                .env("PATH", &folder)
+                .env("XDG_RUNTIME_DIR", &folder)
+                .env("WAYLAND_DISPLAY", display)
+                .output()
+                .unwrap();
+            let text = String::from_utf8(output.stdout).unwrap();
+            (output.status.success(), text)
+        };
+        let (done, text) = told("wayland-7");
+        let file = folder.join("bach-report.txt");
+        assert!(done, "{text}");
+        assert!(text.starts_with(&std::fs::read_to_string(&file).unwrap()));
+        assert!(text.contains(file.to_str().unwrap()), "{text}");
+        assert!(
+            text.contains("Open this link") && text.ends_with(LINK),
+            "{text}"
+        );
+        std::os::unix::fs::symlink("/bin/true", folder.join("xdg-open")).unwrap();
+        let (_, text) = told("");
+        assert!(text.contains("Open this link"), "{text}");
+        let (_, text) = told("wayland-7");
+        assert!(
+            text.contains("opens in your browser") && text.ends_with(LINK),
+            "{text}"
+        );
+        let _ = std::fs::remove_dir_all(&folder);
+        let (done, text) = told("");
+        assert!(!done && text.contains("could not be saved"), "{text}");
+        assert!(
+            text.starts_with("Bach report\n") && text.ends_with(LINK),
+            "{text}"
+        );
+    }
 }

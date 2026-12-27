@@ -17,7 +17,7 @@ const MANAGER: &str = "etc/systemd/system/display-manager.service";
 const GRAPHICAL: &str = "graphical.target";
 const FOR_BOTH: [&str; 3] = [GUARD, "bach", "bach-login"];
 const PAM_FILES: [&str; 2] = ["etc/pam.d/bach-login", "usr/lib/pam.d/bach-login"];
-const USERS: [&str; 2] = ["greeter", "_greetd"];
+const USERS: [&str; 3] = ["greeter", "_greetd", "greetd"];
 const PAM_FILE: &str = "etc/pam.d/bach-login";
 const ARCH: System = System {
     sign: "etc/pam.d/system-local-login",
@@ -28,6 +28,11 @@ const DEBIAN: System = System {
     sign: "etc/pam.d/common-auth",
     pam: include_str!("../../../share/pam.d/debian/bach-login"),
     console: 7,
+};
+const FEDORA: System = System {
+    sign: "etc/pam.d/postlogin",
+    pam: include_str!("../../../share/pam.d/fedora/bach-login"),
+    console: 1,
 };
 const INSTALLED: &str = "usr/local/lib/bach";
 const STATE: &str = "var/lib/bach-login";
@@ -181,7 +186,7 @@ impl Computer {
             Kind::Gui => &FOR_BOTH[..],
             Kind::Tui => &FOR_BOTH[..1],
         };
-        let system = [ARCH, DEBIAN]
+        let system = [ARCH, DEBIAN, FEDORA]
             .into_iter()
             .find(|system| self.at(system.sign).exists());
         let console = system.as_ref().map_or(1, |system| system.console);
@@ -196,7 +201,7 @@ impl Computer {
                 self.belongs_to_root(there.unwrap_or(&place))?;
             }
             let system = system.ok_or(
-                "how this system checks passwords is not known: Bach has files for Arch and Debian",
+                "how this system checks passwords is not known: Bach has files for Arch, Debian and Fedora",
             )?;
             let pam = system.pam;
             (self.at(INSTALLED), Some(Copies { programs, pam }))

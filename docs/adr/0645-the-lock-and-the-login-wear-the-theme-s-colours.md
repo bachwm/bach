@@ -1,6 +1,6 @@
 # 0645: The lock and the login wear the theme's colours
 
-Status: Accepted, partly superseded by 0680 (rules 3 and 4: the lock falls back to Aurora)
+Status: Accepted, partly superseded by 0680 (rules 3 and 4: the lock falls back to Aurora) and by 0684 (rule 5 and the consequences: the login has the colours without a setting, and a changed theme counts from the next lock on)
 
 ## Context
 

@@ -2,6 +2,7 @@
 
 `cargo xtask source FOLDER` makes the archive that every recipe builds from: the last commit, the changed `xwayland-satellite`, and the licence texts of all that is built in (ADR 0552).
 
+- `install.sh`: the list of what is installed and where (ADR 0701). The recipe for Arch uses it, and a person on a distribution without a package runs it: [`docs/install.md`](../docs/install.md).
 - `licences`: the texts for libraries that bring none, one file for each, named after the library.
 - `arch/vm`: tries the installed package in a virtual computer with a real Arch.
 - `arch`: the recipe for Arch Linux. It makes three packages: `bach`, `bach-login`, the drawn login screen (ADR 0557), and `bach-desktop`, the settings of a whole desktop (ADR 0559). `bach.files`, `bach-login.files` and `bach-desktop.files` name what each must hold, `bach` beside the icons and templates.

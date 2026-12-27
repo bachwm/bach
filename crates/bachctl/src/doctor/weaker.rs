@@ -61,14 +61,14 @@ fn root_shell(unit: &Unit, keys: &ConsoleKeys) -> Result<Option<Finding>, String
         }
         Lead::NotKnown => "perhaps also while the screen is locked",
     };
-    let finding = Finding::problem(format!(
+    let finding = Finding::problem(told!(
         "systemd's debug shell is switched on: a text console, usually Ctrl+Alt+F{ITS_CONSOLE}, has a shell with every right and asks for no password, {also}"
     ));
     Ok(Some(finding.fixed_by(format!("sudo systemctl disable --now {DEBUG_SHELL}, and take systemd.debug_shell out of the kernel's options if it stands there"))))
 }
 
-fn not_checked(what: &str, why: String) -> Finding {
-    Finding::not_checked(format!("{what}: {why}"))
+fn not_checked(what: &'static str, why: String) -> Finding {
+    Finding::not_known(what, &why)
 }
 
 fn without_a_password(machine: &Machine, keys: &ConsoleKeys) -> Vec<Finding> {

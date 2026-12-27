@@ -1,4 +1,6 @@
-pub use bach_config::wm::{ALT, Action, CTRL, DEFAULT_MODE, SHIFT, SUPER as LOGO, Way};
+pub use bach_config::wm::{
+    ALT, Action, CTRL, DEFAULT_MODE, OVERVIEW_MODE, SHIFT, SUPER as LOGO, Way,
+};
 
 use crate::Layout;
 use crate::geometry::Dir;
@@ -21,7 +23,6 @@ pub const BUTTON_RIGHT: u32 = 0x111;
 
 pub const KEY_ENTER: u32 = 0xff8d;
 
-const OVERVIEW: &str = "(overview)";
 pub const RESIZE_MODE: &str = "resize";
 pub const RESIZE_STEP: i32 = 40;
 pub const FLOAT_STEP: i32 = 40;
@@ -34,6 +35,10 @@ const PICKS: Button = Button {
 
 const fn types(keysym: u32) -> bool {
     matches!(keysym, 0x20..=0x20ff | 0x0100_0100..=0x0110_ffff)
+}
+
+fn is_typed(key: &Key) -> bool {
+    types(key.keysym) && key.modifiers & !SHIFT == 0
 }
 
 const fn letter(c: u8) -> u32 {
@@ -122,30 +127,29 @@ impl Bindings {
     }
 
     pub fn bind(&mut self, mode: &str, key: Key) {
-        let index = match self.modes.iter().position(|found| found.name == mode) {
-            Some(index) => index,
-            None => {
-                self.modes.push(Mode {
-                    name: mode.to_string(),
-                    keys: Vec::new(),
-                });
-                self.modes.len().saturating_sub(1)
-            }
-        };
-        if let Some(found) = self.modes.get_mut(index) {
-            match found
-                .keys
+        self.add_mode(mode);
+        if let Some(keys) = self.keys_in(mode) {
+            match keys
                 .iter_mut()
                 .find(|old| old.keysym == key.keysym && old.modifiers == key.modifiers)
             {
                 Some(old) => *old = key,
-                None => found.keys.push(key),
+                None => keys.push(key),
             }
         }
     }
 
+    fn keys_in(&mut self, mode: &str) -> Option<&mut Vec<Key>> {
+        if mode == OVERVIEW_MODE {
+            return Some(&mut self.overview);
+        }
+        let mut modes = self.modes.iter_mut();
+        let found = modes.find(|found| found.name == mode)?;
+        Some(&mut found.keys)
+    }
+
     pub fn add_mode(&mut self, mode: &str) {
-        if !self.has_mode(mode) {
+        if mode != OVERVIEW_MODE && !self.has_mode(mode) {
             self.modes.push(Mode {
                 name: mode.to_string(),
                 keys: Vec::new(),
@@ -154,30 +158,26 @@ impl Bindings {
     }
 
     pub fn unbind(&mut self, mode: &str, keysym: u32, modifiers: u32) -> bool {
-        let Some(found) = self.modes.iter_mut().find(|found| found.name == mode) else {
+        let Some(keys) = self.keys_in(mode) else {
             return false;
         };
-        let before = found.keys.len();
-        found
-            .keys
-            .retain(|key| key.keysym != keysym || key.modifiers != modifiers);
-        found.keys.len() != before
+        let before = keys.len();
+        keys.retain(|key| key.keysym != keysym || key.modifiers != modifiers);
+        keys.len() != before
     }
 
     pub fn broken(&self) -> Vec<Broken> {
         let mut found = Vec::new();
-        for mode in &self.modes {
-            for key in &mode.keys {
-                if let Act::Named(Action::Mode(name)) = &key.action
-                    && !self.has_mode(name)
-                {
-                    found.push(Broken::NoSuchMode {
-                        mode: mode.name.clone(),
-                        keysym: key.keysym,
-                        modifiers: key.modifiers,
-                        target: name.clone(),
-                    });
-                }
+        for (_, mode, key) in self.keys() {
+            if let Act::Named(Action::Mode(name)) = &key.action
+                && !self.has_mode(name)
+            {
+                found.push(Broken::NoSuchMode {
+                    mode: mode.to_string(),
+                    keysym: key.keysym,
+                    modifiers: key.modifiers,
+                    target: name.clone(),
+                });
             }
         }
         let mut back: Vec<&str> = vec![DEFAULT_MODE];
@@ -211,7 +211,7 @@ impl Bindings {
         self.modes
             .iter()
             .flat_map(|mode| mode.keys.iter().map(move |key| (mode.name.as_str(), key)))
-            .chain(self.overview.iter().map(|key| (OVERVIEW, key)))
+            .chain(self.overview.iter().map(|key| (OVERVIEW_MODE, key)))
             .enumerate()
             .map(|(at, (mode, key))| (BindingId(at), mode, key))
     }
@@ -222,16 +222,23 @@ impl Bindings {
             .map(|(_, mode, key)| (mode, key))
     }
 
-    pub fn while_open(&self, mode: &str) -> impl Iterator<Item = BindingId> {
+    pub fn search_waits(&self) -> bool {
+        self.overview.iter().any(is_typed)
+    }
+
+    pub fn while_open(&self, mode: &str, typing: bool) -> impl Iterator<Item = BindingId> {
         let of_modes: usize = self.modes.iter().map(|mode| mode.keys.len()).sum();
         let taken = |key: &Key| {
             let mut overview = self.overview.iter();
             let own =
                 overview.any(|own| own.keysym == key.keysym && own.modifiers == key.modifiers);
-            own || (types(key.keysym) && key.modifiers & !SHIFT == 0)
+            own || is_typed(key)
         };
         self.keys()
-            .filter(move |(id, of, key)| id.0 >= of_modes || *of == mode && !taken(key))
+            .filter(move |(id, of, key)| match id.0 >= of_modes {
+                true => !(typing && is_typed(key)),
+                false => *of == mode && !taken(key),
+            })
             .map(|(id, _, _)| id)
     }
 

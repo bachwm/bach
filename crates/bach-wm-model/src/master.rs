@@ -1,9 +1,7 @@
 use crate::WindowId;
-use crate::dwindle::{Gap, Side, Tile, gapped, half_of, seen_at};
+use crate::dwindle::{Gap, RATIO_RANGE, Side, Tile, gapped, half_of, part, seen_at};
 use crate::geometry::Rect;
 
-pub const SHARE_WHOLE: i32 = 1_000_000;
-pub const SHARE_RANGE: std::ops::RangeInclusive<i32> = 100_000..=900_000;
 pub const DEFAULT_SHARE: i32 = 500_000;
 
 fn fitting_gap(
@@ -30,9 +28,8 @@ pub fn layout(windows: &[WindowId], area: Rect, inner_gap: i32, share: i32) -> V
     if stack.is_empty() {
         return gapped(vec![(*master, area)], area, inner_gap);
     }
-    let share = share.clamp(*SHARE_RANGE.start(), *SHARE_RANGE.end());
-    let width = i64::from(area.width) * i64::from(share) / i64::from(SHARE_WHOLE);
-    let width = i32::try_from(width).unwrap_or(area.width);
+    let share = share.clamp(*RATIO_RANGE.start(), *RATIO_RANGE.end());
+    let width = part(area.width, share);
     let mut raw = vec![(*master, Rect::new(area.x, area.y, width, area.height))];
     let x = area.x.saturating_add(width);
     let stack_width = area.width.saturating_sub(width);
@@ -100,17 +97,6 @@ pub(crate) fn gap(
         side,
         flipped: false,
     })
-}
-
-pub fn shared(share: i32, dx: i32, width: i32) -> i32 {
-    if width <= 0 {
-        return share;
-    }
-    let step = i64::from(dx) * i64::from(SHARE_WHOLE) / i64::from(width);
-    let step = i32::try_from(step).unwrap_or(0);
-    share
-        .saturating_add(step)
-        .clamp(*SHARE_RANGE.start(), *SHARE_RANGE.end())
 }
 
 #[cfg(test)]

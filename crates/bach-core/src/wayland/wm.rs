@@ -36,7 +36,7 @@ mod workspaces;
 use bindings::Felt;
 pub(super) use bindings::{Caught, Held};
 
-pub const VERSION: u32 = 4;
+pub const VERSION: u32 = 5;
 const TELLS_LABEL_ROOM: u32 = 2;
 const TELLS_MAIN: u32 = 3;
 const NEWS: usize = 64;
@@ -1485,6 +1485,22 @@ impl Dispatch<BachWmWindowV1, Seen> for Server {
                     color,
                 };
                 state.wm_marks(id, mark);
+            }
+            bach_wm_window_v1::Request::SetLight {
+                line,
+                x,
+                y,
+                width,
+                height,
+                color,
+            } => {
+                let light = Mark {
+                    at: Point { x, y },
+                    width,
+                    height,
+                    color,
+                };
+                state.wm_lights(id, line, light);
             }
             bach_wm_window_v1::Request::SetTiled { edges } => match edges_of(edges) {
                 Some(edges) => state.wm_wishes(Wish::Tiled(id, edges)),

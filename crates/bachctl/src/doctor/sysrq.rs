@@ -79,11 +79,11 @@ fn keys_that_end_bach(
 pub fn once_bach_ends(machine: &Machine, why: &str, console: Option<&'static str>) -> Finding {
     let says = format!("{why} once Bach ends");
     match keys_that_end_bach(machine, console) {
-        Ok(Some(keys)) => Finding::problem(format!(
+        Ok(Some(keys)) => Finding::problem(told!(
             "{says}, and the keys {keys} end it on this computer (kernel.sysrq)"
         )),
         Ok(None) => Finding::warning(says),
-        Err(why) => Finding::warning(format!(
+        Err(why) => Finding::warning(told!(
             "{says}; whether keys end it on this computer is not known: {why}"
         )),
     }

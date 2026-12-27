@@ -1,6 +1,6 @@
 # 0238: bach-wm keeps its layout in Bach's note
 
-Status: Accepted; 0275 adds the word `at-startup` to the lines of rule 1 and a first note of one line to rule 2, 0246 adds lines to the note of rule 1 and replaces what rule 3 says about a workspace whose screen is not there
+Status: Accepted; 0589 writes the share of a split in millionths, 0275 adds the word `at-startup` to the lines of rule 1 and a first note of one line to rule 2, 0246 adds lines to the note of rule 1 and replaces what rule 3 says about a workspace whose screen is not there
 
 ## Context
 

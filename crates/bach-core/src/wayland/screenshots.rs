@@ -429,6 +429,7 @@ fn the_active_window_is_taken_with_enter_and_the_card_copies_it_or_its_path() {
     stage.goes_on();
     until("the link is copied", || {
         stage.goes_on();
+        let mut reader = Hand::new(&mut stage.server, "shot-looker");
         let (clip, heard) = clip_on(&mut reader, &mut stage.server, &HELPER);
         let kinds = selected(&heard, &clip)?;
         kinds.contains(&"text/plain".to_string()).then_some(())

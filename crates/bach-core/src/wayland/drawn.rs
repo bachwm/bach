@@ -708,6 +708,18 @@ impl Server {
                 }
             }
             if let Part::Window(id) = drawn.part
+                && zoomed.is_none()
+                && on == Some(drawn.on)
+            {
+                pictures.extend(self.wm_workspaces().lights_of(id).map(|light| {
+                    let at = At::from((light.at.x, light.at.y)).to_f64();
+                    let size = (f64::from(light.width), f64::from(light.height));
+                    let color = shaded(premultiplied(light.color), 1.0);
+                    let within = Rectangle::new(at, size.into());
+                    beside(None, within, Source::Shade(color))
+                }));
+            }
+            if let Part::Window(id) = drawn.part
                 && let Some(((zoomed, on), label)) = zoomed.zip(only).zip(self.label_of(id))
             {
                 let to = zoomed.takes(own);

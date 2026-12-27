@@ -6,7 +6,7 @@ use bach_wm_model::geometry::Rect;
 use bach_wm_model::rules::Rule;
 use bach_wm_model::state::{MonitorState, RuledWindow, State, WindowState, WorkspaceState};
 use bach_wm_model::{
-    Animations, Border, Halo, Layout, Motion, Pace, PassStyle, Settings, Style, keys,
+    Animations, Border, Halo, Layout, Motion, Pace, PassStyle, Settings, Showing, Style, keys,
 };
 
 use crate::json::Json;
@@ -358,6 +358,24 @@ fn settings_json(settings: &Settings, standing: &Standing) -> Json {
         (
             "overview_swipe",
             settings.overview_swipe.unwrap_or(0).into(),
+        ),
+        (
+            "overview_layouts",
+            settings
+                .overview_layouts
+                .map_or("off", Showing::word)
+                .into(),
+        ),
+        (
+            "layout_toast",
+            settings.toast.map_or(Json::Null, |toast| {
+                Json::object([
+                    ("show", toast.show.word().into()),
+                    ("all", toast.all.into()),
+                    ("at", toast.at.word().into()),
+                    ("ms", toast.ms.into()),
+                ])
+            }),
         ),
         ("ties", Json::List(ties.collect())),
         ("layouts", Json::List(layouts.collect())),
@@ -781,6 +799,21 @@ fn settings_text(settings: &Settings, standing: &Standing) -> Vec<String> {
         format!("back-and-forth {}", yes(settings.back_and_forth)),
         swipe_text("workspace-swipe", settings.workspace_swipe),
         swipe_text("overview-swipe", settings.overview_swipe),
+        format!(
+            "overview-layouts {}",
+            settings.overview_layouts.map_or("off", Showing::word)
+        ),
+        settings
+            .toast
+            .map_or("layout-toast off".to_string(), |toast| {
+                format!(
+                    "layout-toast show={} all={} at={} ms={}",
+                    toast.show.word(),
+                    yes(toast.all),
+                    toast.at.word(),
+                    toast.ms
+                )
+            }),
     ]);
     let numbers: BTreeSet<&u32> = settings
         .ties

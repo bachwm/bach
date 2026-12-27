@@ -19,8 +19,8 @@ mod bach {
     use bach_model::{DeviceId, PlaceId, Point, Size, Spot};
     use bach_wm::reload::Source;
     use bach_wm::{Beside, autoname, config, naming, talk, watch};
-    use bach_wm_model::Settings;
-    use bach_wm_model::keys::{BUTTON_LEFT, RESIZE_STEP};
+    use bach_wm_model::keys::{BUTTON_LEFT, BUTTON_RIGHT, RESIZE_STEP};
+    use bach_wm_model::{Motion, Settings, Toast};
     use wayland_client::protocol::wl_buffer::WlBuffer;
     use wayland_client::protocol::wl_compositor::WlCompositor;
     use wayland_client::protocol::wl_keyboard::{self, WlKeyboard};
@@ -77,6 +77,7 @@ mod bach {
     const KEY_A: u32 = 30;
     const KEY_BACKSPACE: u32 = 14;
     const KEY_ESCAPE: u32 = 1;
+    const KEY_E: u32 = 18;
     const KEY_F: u32 = 33;
     const KEY_G: u32 = 34;
     const KEY_M: u32 = 50;
@@ -84,8 +85,10 @@ mod bach {
     const KEY_U: u32 = 22;
     const KEY_W: u32 = 17;
     const SHIFT: u32 = 42;
+    const KEY_K: u32 = 37;
     const KEY_LEFT: u32 = 105;
     const KEY_O: u32 = 24;
+    const KEY_SLASH: u32 = 53;
     const KEY_UP: u32 = 103;
     const KEY_RIGHT: u32 = 106;
     const KEY_RETURN: u32 = 28;
@@ -99,10 +102,12 @@ mod bach {
         Key(u32, bool),
         Pointer(f64, f64),
         LeftButton(bool),
+        RightButton(bool),
         SwipeBegins(u32),
         Swipes(f64, f64),
         SwipeEnds,
         MainScreen(PlaceId),
+        Count(SyncSender<[usize; 2]>),
     }
 
     #[derive(Default)]
@@ -239,6 +244,10 @@ mod bach {
             self.hands.send(Touched::LeftButton(down)).unwrap();
         }
 
+        fn right_button(&self, down: bool) {
+            self.hands.send(Touched::RightButton(down)).unwrap();
+        }
+
         fn swipe(&self, fingers: u32, (across, down): (f64, f64)) {
             self.hands.send(Touched::SwipeBegins(fingers)).unwrap();
             for _ in 0..10 {
@@ -261,6 +270,20 @@ mod bach {
                 }
             }
             false
+        }
+
+        fn pictures(&self) -> [usize; 2] {
+            let (told, hears) = mpsc::sync_channel(1);
+            self.hands.send(Touched::Count(told)).unwrap();
+            hears.recv_timeout(WAIT).unwrap()
+        }
+
+        fn comes_to_show(&self, wanted: [usize; 2]) {
+            let until = Instant::now() + WAIT;
+            while self.pictures() != wanted {
+                assert!(Instant::now() < until, "{:?} {wanted:?}", self.pictures());
+                std::thread::sleep(Duration::from_millis(10));
+            }
         }
 
         fn is_not_heard_by(&self, app: &mut App) -> bool {
@@ -345,7 +368,12 @@ mod bach {
                     Touched::Swipes(dx, dy) => server.swipe_moved(HAND, (dx, dy), now),
                     Touched::SwipeEnds => server.swipe_ended(HAND, false, now),
                     Touched::LeftButton(down) => server.button(HAND, BUTTON_LEFT, down),
+                    Touched::RightButton(down) => server.button(HAND, BUTTON_RIGHT, down),
                     Touched::MainScreen(place) => server.wants_main(&[place]),
+                    Touched::Count(told) => {
+                        let seen = [SCREEN, BESIDE].map(|spot| server.shown_beside(spot).0.len());
+                        told.send(seen).unwrap();
+                    }
                 }
             }
             if let Some(relay) = &mut relay {
@@ -1942,6 +1970,52 @@ mod bach {
     }
 
     #[test]
+    fn the_mouse_resizes_a_tile_in_its_place() {
+        let bach = Bach::start();
+        let mut first = bach.app();
+        assert!(first.told((1896, 1056)), "told {:?}", first.window.proposed);
+        let mut second = bach.app();
+        assert!(first.told((944, 1056)), "told {:?}", first.window.proposed);
+        first.draw();
+        second.draw();
+        std::thread::sleep(ROUNDS);
+        let drags = || {
+            bach.point(60.0, 60.0);
+            bach.press(&[(SUPER, true)]);
+            bach.right_button(true);
+            bach.point(160.0, 60.0);
+            bach.point(260.0, 60.0);
+        };
+        let lets_go = || {
+            bach.right_button(false);
+            bach.press(&[(SUPER, false)]);
+        };
+        drags();
+        assert!(first.told((1144, 1056)), "told {:?}", first.window.proposed);
+        assert!(
+            second.told((743, 1056)),
+            "told {:?}",
+            second.window.proposed
+        );
+        lets_go();
+        bach.press_with_super(KEY_W);
+        assert!(first.told((943, 1056)), "told {:?}", first.window.proposed);
+        assert!(
+            second.told((943, 1056)),
+            "told {:?}",
+            second.window.proposed
+        );
+        std::thread::sleep(ROUNDS);
+        drags();
+        assert!(first.told((743, 1056)), "told {:?}", first.window.proposed);
+        lets_go();
+        std::thread::sleep(ROUNDS);
+        second.queue.roundtrip(&mut second.window).unwrap();
+        assert_eq!(second.window.proposed, (943, 1056));
+        assert!(bach.wm_still_runs());
+    }
+
+    #[test]
     fn columns_scroll_on_their_own_screen_and_never_reach_the_one_beside() {
         let bach = Bach::start();
         bach.plug(&[(SCREEN, "panel"), (BESIDE, "Dell")]);
@@ -2454,6 +2528,56 @@ mod bach {
         assert!(bach.wm_still_runs());
     }
 
+    fn toasts_for(ms: u32) -> Settings {
+        let mut settings = Settings::i3(vec!["true".to_string()]);
+        settings.motion = Motion::Off;
+        settings.toast = settings.toast.map(|toast| Toast { ms, ..toast });
+        settings
+    }
+
+    #[test]
+    fn a_toast_for_the_layout_leaves_the_keyboard_to_the_app_and_goes() {
+        let bach = Bach::with(toasts_for(2000));
+        let mut app = bach.app();
+        app.draw();
+        assert!(bach.is_heard_by(&mut app));
+        let [one, two] = bach.pictures();
+        bach.press_with_super(KEY_W);
+        bach.comes_to_show([one + 1, two]);
+        assert!(!bach.is_not_heard_by(&mut app));
+        std::thread::sleep(ROUNDS);
+        bach.press_with_super(KEY_E);
+        let since = Instant::now();
+        std::thread::sleep(Duration::from_millis(1200));
+        assert_eq!(bach.pictures(), [one + 1, two]);
+        bach.comes_to_show([one, two]);
+        assert!(since.elapsed() > Duration::from_millis(1900));
+        assert!(bach.is_heard_by(&mut app));
+        assert!(bach.wm_still_runs());
+    }
+
+    #[test]
+    fn a_toast_goes_to_the_screen_in_focus_and_not_into_the_overview() {
+        let bach = Bach::with(toasts_for(10_000));
+        bach.plug(&[(SCREEN, "Dell"), (BESIDE, "Samsung")]);
+        std::thread::sleep(ROUNDS);
+        let mut app = bach.app();
+        app.draw();
+        assert!(bach.is_heard_by(&mut app));
+        let [one, _] = bach.pictures();
+        bach.press_with_super(KEY_W);
+        bach.comes_to_show([one + 1, 0]);
+        bach.press_with_super(KEY_RIGHT);
+        bach.press_with_super(KEY_E);
+        bach.comes_to_show([one, 1]);
+        bach.press_with_super(KEY_O);
+        std::thread::sleep(ROUNDS);
+        bach.press_with_super(KEY_O);
+        std::thread::sleep(ROUNDS);
+        assert_eq!(bach.pictures(), [one, 0]);
+        assert!(bach.wm_still_runs());
+    }
+
     #[test]
     fn the_empty_workspace_of_the_overview_goes_a_second_after_it_closed_by_itself() {
         let bach = Bach::start();
@@ -2504,6 +2628,38 @@ mod bach {
             bach.press_with_super(KEY_2);
             std::thread::sleep(ROUNDS);
         }
+        assert!(bach.wm_still_runs());
+    }
+
+    #[test]
+    fn letters_of_the_overview_go_from_window_to_window_and_after_a_slash_they_search() {
+        let keys = "mode \"overview\" {\n  bind \"k\" focus up\n  bind \"slash\" search\n}\n";
+        let text = format!("version 1\n{keys}");
+        let settings =
+            bach_wm::config::from_bytes(text.as_bytes(), vec!["true".to_string()]).unwrap();
+        let bach = Bach::with(settings);
+        let mut first = bach.app();
+        first.toplevel.set_title("a fugue".to_string());
+        first.draw();
+        bach.press_with_super(KEY_2);
+        std::thread::sleep(ROUNDS);
+        let mut second = bach.app();
+        second.toplevel.set_title("kiki".to_string());
+        second.draw();
+        assert!(bach.is_heard_by(&mut second));
+        let types = |code: u32| bach.press(&[(code, true), (code, false)]);
+        bach.press_with_super(KEY_O);
+        std::thread::sleep(ROUNDS);
+        types(KEY_K);
+        types(KEY_RETURN);
+        assert!(bach.is_heard_by(&mut first));
+        bach.press_with_super(KEY_O);
+        std::thread::sleep(ROUNDS);
+        types(KEY_SLASH);
+        types(KEY_K);
+        types(KEY_RETURN);
+        assert!(bach.is_heard_by(&mut second));
+        assert!(bach.is_not_heard_by(&mut first));
         assert!(bach.wm_still_runs());
     }
 

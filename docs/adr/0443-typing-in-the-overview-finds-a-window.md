@@ -1,6 +1,6 @@
 # 0443: Typing in the overview finds a window
 
-Status: Accepted
+Status: Accepted; 0702 lets a search wait for a key of its own
 
 ## Context
 

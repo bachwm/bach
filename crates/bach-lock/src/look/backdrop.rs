@@ -197,7 +197,14 @@ impl Backdrop {
     }
 
     pub fn from_shared(bytes: &[u8]) -> Option<Self> {
+        if bytes.len() != SHARED_BYTES {
+            return None;
+        }
         let (dots, tones) = bytes.split_last_chunk::<9>()?;
+        let tones = Tones::from_bytes(*tones);
+        if dots.iter().all(|part| *part == 0) {
+            return Some(Self::plain(tones));
+        }
         let (dots, []) = dots.as_chunks::<3>() else {
             return None;
         };
@@ -205,9 +212,9 @@ impl Backdrop {
         let shared = Self {
             width: SHARED.0,
             dots: dots.collect(),
-            tones: Tones::from_bytes(*tones),
+            tones,
         };
-        (bytes.len() == SHARED_BYTES).then(|| shared.blurred().darkened())
+        Some(shared.blurred().darkened())
     }
 
     pub fn shared(&self) -> Vec<u8> {
@@ -574,6 +581,10 @@ mod tests {
             let [red, less, most] = dot(blue);
             assert!(red < 6 && most > 50 && less < 6, "{:?}", dot(blue));
         }
+        let mut colours = Backdrop::plain(ORANGE).shared();
+        colours[..256 * 160 * 3].fill(0);
+        let without_dots = Backdrop::from_shared(&colours).unwrap();
+        assert_eq!(without_dots.saved(), Backdrop::plain(ORANGE).saved());
         for (width, height) in [(1, 1), (10, 5000), (5000, 10)] {
             let small = made(width, height, |_, _| [40, 60, 80]);
             let back = Backdrop::from_shared(&small.shared()).unwrap();

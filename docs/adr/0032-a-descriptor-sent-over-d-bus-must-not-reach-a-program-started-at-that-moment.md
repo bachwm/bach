@@ -1,6 +1,6 @@
 # 0032: A descriptor sent over D-Bus must not reach a program started at that moment
 
-Status: Accepted; its first rule (`bach-core` starts no program) replaced by ADR 0191
+Status: Accepted; its first rule (`bach-core` starts no program) replaced by ADR 0191; since zbus 6.9.0 descriptors arrive with the mark, and the test that showed the fault now shows that it is gone
 
 ## Context
 

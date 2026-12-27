@@ -9,10 +9,10 @@
 //
 // The colours are those of your theme, always the dark ones; see theme.kdl.
 //
-// Bach makes the picture and the colours ready beforehand: when it starts and
-// each time you unlock. So after a change here or of the theme, lock and unlock
-// once, and the lock after that shows it. After a mistake in this file it is the plain background, and
-// `bachctl status` says what is wrong.
+// Bach makes the picture and the colours ready beforehand: when it starts, each
+// time you unlock, and when you save this file or theme.kdl. A second or two
+// after a save the next lock shows the change. After a mistake in this file it
+// is the plain background, and `bachctl status` says what is wrong.
 
 
 // The version of these settings. It has to be the first line, and it is 1.

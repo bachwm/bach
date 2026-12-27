@@ -15,9 +15,23 @@ const PROMPT: &str = "Share: ";
 const POINTED_MOST: u32 = 3;
 const A_SCREEN: &str = "A screen";
 const A_WINDOW: &str = "A window";
-const LISTS: [(&str, &[&str]); 6] = [
+const THEMED: &str = "/usr/share/bach/desktop/themed";
+const LISTS: [(&str, &[&str]); 7] = [
     ("rofi", &["-dmenu", "-i", "-p", PROMPT]),
     ("wofi", &["-d", "-i", "-n", "--prompt", PROMPT]),
+    (
+        THEMED,
+        &[
+            "fuzzel",
+            "--config",
+            "@fuzzel.ini",
+            "-d",
+            "-l",
+            "10",
+            "-p",
+            PROMPT,
+        ],
+    ),
     ("fuzzel", &["-d", "-l", "10", "-p", PROMPT]),
     ("wmenu", &["-i", "-l", "10", "-p", PROMPT]),
     ("bemenu", &["-i", "-l", "10", "-p", PROMPT]),
@@ -25,7 +39,8 @@ const LISTS: [(&str, &[&str]); 6] = [
 ];
 
 pub fn lists() -> impl Iterator<Item = &'static str> {
-    LISTS.iter().map(|(program, _)| *program)
+    let programs = LISTS.iter().map(|(program, _)| *program);
+    programs.filter(|program| *program != THEMED)
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -474,6 +489,19 @@ mod tests {
         assert_eq!(answer, Ok(Some(MAIL.to_string())));
         let (answer, _) = tried(&[MAIL], &Seen::new(), &[]);
         assert!(answer.unwrap_err().contains("install slurp"));
+    }
+
+    #[test]
+    fn the_list_of_bach_desktop_wears_the_colours_of_the_theme() {
+        let answers = [(THEMED, Some(MAIL)), ("fuzzel", None)];
+        let (answer, asked) = tried(&[MAIL], &Seen::new(), &answers);
+        assert_eq!(answer, Ok(Some(MAIL.to_string())));
+        let (_, words, _) = asked.last().unwrap();
+        assert_eq!(words[..3], ["fuzzel", "--config", "@fuzzel.ini"]);
+        let without = [("fuzzel", Some(MAIL))];
+        let (answer, _) = tried(&[MAIL], &Seen::new(), &without);
+        assert_eq!(answer, Ok(Some(MAIL.to_string())));
+        assert!(lists().all(|program| program != THEMED));
     }
 
     #[test]

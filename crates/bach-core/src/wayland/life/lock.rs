@@ -372,7 +372,7 @@ impl<P: Programs> Life<P> {
         }
         self.lock.preparation.wanted |=
             changed || self.lock.found_a_trouble() || self.lock.is_unasked() || self.looks_failed();
-        self.looks_go_unless_wanted();
+        self.looks_go_unless_wanted(changed);
         self.monitors_go_unless_there();
         self.lock.refused = false;
         server.may_lock(self.lock.may());
@@ -411,6 +411,11 @@ impl<P: Programs> Life<P> {
         self.lock.preparation.wanted = true;
         self.lock_prepares(server, now);
         Ok(())
+    }
+
+    pub fn lock_looks_changed(&mut self, server: &mut Server, now: Instant) {
+        self.lock.preparation.wanted = true;
+        self.lock_prepares(server, now);
     }
 
     pub fn lock_checked(&self) -> LockChecked {
@@ -1061,7 +1066,7 @@ impl<P: Programs> Life<P> {
         let acts = self.lock.locker.starter_gone();
         self.lock.ending.clear();
         self.lock.preparation.stops();
-        self.looks_go_unless_wanted();
+        self.looks_go_unless_wanted(true);
         self.lock_acts(acts, server, now);
         self.lock_goes_on(server, now);
         self.lock.unasked.looks_anew();

@@ -126,14 +126,14 @@ fn open_now(open: &Open, own: Option<u32>, keys: &ConsoleKeys) -> Option<Finding
         verb(&numbers, "log")
     );
     let finding = match keys.lead_to(*first) {
-        Lead::There(pressed) => Finding::problem(format!(
+        Lead::There(pressed) => Finding::problem(told!(
             "{lets_in}, so whoever presses {pressed} at the locked screen is past the lock{}",
             unless(own)
         )),
-        Lead::Nowhere => Finding::warning(format!(
+        Lead::Nowhere => Finding::warning(told!(
             "{lets_in}, so whoever switches the computer off and on is past the lock"
         )),
-        Lead::NotKnown => Finding::warning(format!(
+        Lead::NotKnown => Finding::warning(told!(
             "{lets_in}, so whoever switches the computer off and on is past the lock, and perhaps whoever sits at the locked screen{}",
             unless(own)
         )),
@@ -158,12 +158,12 @@ fn guesses(
         return None;
     }
     if let Some(why) = why {
-        return Some(Finding::not_checked(format!(
+        return Some(Finding::not_checked(told!(
             "whether the text consoles count wrong passwords: {why}"
         )));
     }
     let not_known = |number: u32, why: &str| {
-        Some(Finding::not_checked(format!(
+        Some(Finding::not_checked(told!(
             "whether somebody at the locked screen can go on guessing your password at text console {number}, where nothing counts wrong ones: {why}"
         )))
     };
@@ -176,7 +176,7 @@ fn guesses(
         Lead::Nowhere => return None,
         Lead::NotKnown => return not_known(first, NO_KEY_IS_KNOWN),
     };
-    let finding = Finding::warning(format!(
+    let finding = Finding::warning(told!(
         "nothing counts wrong passwords at the text consoles, so whoever presses {pressed} at the locked screen can go on guessing yours there{}",
         unless(own)
     ));
@@ -188,7 +188,7 @@ fn guesses(
 
 fn open_perhaps(open: &Open, why: &str) -> Option<Finding> {
     let (_, id) = open.first_key_value()?;
-    let finding = Finding::warning(format!(
+    let finding = Finding::warning(told!(
         "what systemd keeps ready for {} would log somebody in without a password; {why}",
         called(&open.keys().copied().collect())
     ));
@@ -196,7 +196,7 @@ fn open_perhaps(open: &Open, why: &str) -> Option<Finding> {
 }
 
 fn not_known(numbers: &BTreeSet<u32>, why: &str) -> Finding {
-    Finding::not_checked(format!(
+    Finding::not_checked(told!(
         "whether {} {} somebody in without a password: {why}",
         called(numbers),
         verb(numbers, "let")

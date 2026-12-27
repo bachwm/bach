@@ -15,6 +15,7 @@ fn tag(name: Option<&str>, layout: Layout) -> CardTag {
         number: 2,
         name: name.map(str::to_string),
         layout,
+        layouts: None,
         empty: false,
         here: false,
     }
@@ -26,8 +27,8 @@ fn named(tag: &CardTag) -> String {
 
 fn named_in(language: &'static str, tag: &CardTag) -> String {
     match card(tag, &texts(language)) {
-        Shown::Card { name, .. } => name,
-        Shown::Window { .. } | Shown::Field(_) => String::new(),
+        Shown::Card { name, layout, .. } => name + &layout,
+        Shown::Window { .. } | Shown::Field(_) | Shown::Toast(..) => String::new(),
     }
 }
 
@@ -44,6 +45,96 @@ fn a_workspace_has_its_own_name_without_the_icons_of_a_bar_or_that_of_its_layout
     };
     assert_eq!(named(&empty), "New workspace");
     assert_eq!(named_in("ru_RU.UTF-8", &empty), "Новый рабочий стол");
+}
+
+#[test]
+fn the_layout_stands_beside_the_name_as_the_settings_say() {
+    let shown = |name, layouts, empty| {
+        let tag = CardTag {
+            layouts,
+            empty,
+            ..tag(name, Layout::Master)
+        };
+        match card(&tag, &texts("en_US.UTF-8")) {
+            Shown::Card {
+                name, plan, layout, ..
+            } => (name, plan.is_some(), layout),
+            _ => panic!("a card"),
+        }
+    };
+    let says = |name: &str, plan, layout: &str| (name.to_string(), plan, layout.to_string());
+    let (both, picture, name) = (Showing::Both, Showing::Picture, Showing::Name);
+    let mail = Some("mail");
+    for (given, layouts, wanted) in [
+        (mail, Some(both), says("mail", true, "Master")),
+        (mail, Some(picture), says("mail", true, "")),
+        (mail, Some(name), says("mail", false, "Master")),
+        (mail, None, says("mail", false, "")),
+        (None, Some(both), says("", true, "Master")),
+        (None, Some(picture), says("", true, "")),
+        (None, Some(name), says("", false, "Master")),
+        (None, None, says("", false, "Master")),
+    ] {
+        assert_eq!(
+            shown(given, layouts, false),
+            wanted,
+            "{given:?} {layouts:?}"
+        );
+    }
+    let empty = says("New workspace", false, "");
+    assert_eq!(shown(None, Some(both), true), empty);
+    assert_eq!(shown(mail, Some(both), true), says("mail", false, ""));
+}
+
+fn seen_in(language: &'static str, toast: Toast, layout: Layout) -> (u32, u32) {
+    let look = Look {
+        faces: &faces(),
+        texts: &texts(language),
+        colours: BUILT_IN.dark,
+    };
+    let picture = drawn(look, &Shown::Toast(toast, layout), ONE).unwrap();
+    assert_eq!((picture.width, picture.height), TOAST_SIZE);
+    let solid = |x: &u32| picture.pixels.pixel(*x, 22).unwrap().alpha() > 0;
+    let mut across = (0..TOAST_SIZE.0).filter(solid);
+    let first = across.next().unwrap();
+    (first, across.next_back().unwrap() + 1)
+}
+
+#[test]
+fn a_toast_stands_at_its_end_and_finds_room_in_each_language() {
+    let usual = Toast::USUAL;
+    for language in ["en_US.UTF-8", "ru_RU.UTF-8", "he_IL.UTF-8"] {
+        for all in [false, true] {
+            let placed = |at| seen_in(language, Toast { all, at, ..usual }, Layout::Scrolling);
+            let (left, end) = placed(ToastPlace::BottomLeft);
+            assert_eq!(left, 0);
+            assert!(end < TOAST_SIZE.0, "{language} {end}");
+            let (start, right) = placed(ToastPlace::BottomRight);
+            assert_eq!(right, TOAST_SIZE.0);
+            assert!(start.abs_diff(TOAST_SIZE.0 - end) <= 1);
+            let (left, right) = placed(ToastPlace::Bottom);
+            assert!(left.abs_diff(TOAST_SIZE.0 - right) <= 1);
+        }
+    }
+}
+
+#[test]
+fn a_toast_shows_what_the_settings_say() {
+    let wide = |show, all| {
+        let toast = Toast {
+            show,
+            all,
+            ..Toast::USUAL
+        };
+        seen_in("en_US.UTF-8", toast, Layout::Master).1
+    };
+    let (both, picture, name) = (Showing::Both, Showing::Picture, Showing::Name);
+    assert_eq!(wide(picture, false), 58);
+    assert!(wide(both, false) > wide(name, false));
+    assert!(wide(name, false) > wide(picture, false));
+    for show in [both, picture, name] {
+        assert!(wide(show, true) > 2 * wide(show, false));
+    }
 }
 
 #[test]
@@ -134,7 +225,9 @@ fn the_workspace_in_view_and_the_focused_window_are_the_bright_ones() {
     };
     let card = |here| Shown::Card {
         number: 12,
-        name: "Dwindle".to_string(),
+        name: String::new(),
+        plan: Some(Layout::Dwindle),
+        layout: "Dwindle".to_string(),
         here,
     };
     let window = |here, lit| Shown::Window {
@@ -193,6 +286,7 @@ fn asked_in(
         typed: typed.to_string(),
         keys: keys.to_string(),
         found,
+        waits: false,
     };
     let look = Look {
         faces: &faces(),
@@ -254,4 +348,29 @@ fn every_text_of_the_overview_finds_room_in_each_language_and_the_font_has_its_l
         let (none, _) = asked_in(language, ("git", "git"), Some(0));
         assert!(empty < 940 && none < 940, "{language} {empty} {none}");
     }
+}
+
+#[test]
+fn the_field_shows_only_while_there_is_a_search_and_glows_only_while_it_is_typed() {
+    let faces = faces();
+    let texts = texts("en_US.UTF-8");
+    let edge = |typed: &str, waits| {
+        let look = Look {
+            faces: &faces,
+            texts: &texts,
+            colours: BUILT_IN.dark,
+        };
+        let text = Text {
+            typed: typed.to_string(),
+            keys: typed.to_string(),
+            found: None,
+            waits,
+        };
+        let picture = drawn(look, &Shown::Field(text), ONE * 2).unwrap();
+        assert_eq!((picture.width, picture.height), FIELD_SIZE);
+        picture.pixels.pixel(1, 44).unwrap()
+    };
+    assert_eq!(edge("", true).alpha(), 0);
+    assert!(edge("git", true).alpha() > 0);
+    assert_ne!(edge("git", true), edge("git", false));
 }

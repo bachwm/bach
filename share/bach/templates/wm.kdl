@@ -101,6 +101,12 @@ version 1
 /-workspace-swipe 3
 /-overview-swipe 4
 
+// The layout beside the number of each workspace in the overview: `picture` is
+// a small drawing of it, `name` its name, `both` both. `off` shows the name of
+// the layout only where the workspace has no name of its own.
+
+/-overview-layouts both
+
 
 // ===========================================================================
 //  LOOKS
@@ -162,6 +168,18 @@ version 1
 // `size` says how strong the blur is, 1 to 64.
 
 /-blur behind=wallpaper size=8
+
+
+// The note that tells which layout you changed to, on the screen where you did
+// it. In the overview there is none, because the layout stands beside each
+// workspace. `layout-toast off` switches it off.
+//
+//   show=   both, picture or name, as in `overview-layouts`
+//   all=    no: only the new layout. yes: all three, and the new one is lit
+//   at=     bottom-left, bottom, bottom-right or center
+//   ms=     how long it stays, 200 to 10000 milliseconds
+
+/-layout-toast show=both all=no at=bottom-left ms=1200
 
 
 // ===========================================================================
@@ -417,7 +435,11 @@ version 1
 //   move-workspace left           move the workspace to the monitor that way
 //   name-workspace "mail"         give it a name; without one, take it back
 //   overview                      all workspaces at once; type there to find a
-//                                 window
+//                                 window. In the overview it closes it
+//   search                        begin a search in the overview, and open the
+//                                 overview when it is closed
+//   search next                   go to the next window that was found, or to
+//                                 the previous one
 //
 //   fullscreen                    the window over the whole screen
 //   fake-fullscreen               the app thinks so, but the window stays
@@ -444,8 +466,9 @@ version 1
 //                      keys.
 //
 // WITH THE MOUSE, Mod and the left button move a window, Mod and the right one
-// resize it. In the overview the left button alone takes a window to another
-// place or workspace. That cannot be changed yet.
+// resize it: the edges nearest to the mouse go along, and in a layout the
+// neighbours give the room. In the overview the left button alone takes a
+// window to another place or workspace. That cannot be changed yet.
 
 // This line takes all keys away that bach-wm has by itself, so that only yours
 // count. Have a key that opens a terminal before you switch it on. If you then
@@ -588,4 +611,34 @@ version 1
     bind "Return" mode "default"
     bind "Escape" mode "default"
     bind "Mod+r" mode "default"
+}
+
+// The keys inside the overview. It is no mode that you go to: these keys count
+// whenever the overview is open. By themselves the arrows go from window to
+// window, Return goes to the window and closes the overview, Escape closes it,
+// and any letter begins a search.
+//
+// The keys with Mod, Ctrl, Alt or Super from your `keys` block work in the
+// overview too: Mod and the keys that go from window to window do it there as
+// well. A line in this block gives such a key another action, but only in the
+// overview: `bind "Mod+n" search next`.
+//
+// As soon as this block binds a letter, a digit, a sign or space without Mod,
+// Ctrl, Alt or Super, letters no longer begin a search. They do what you bind
+// here until a key with `search` is pressed. Then you type, Return goes to the
+// window that was found, and Escape ends the typing: what was found stays lit
+// and `search next` goes through it. Escape once more closes the overview.
+//
+// On a keyboard layout without a / on its key, such as the Russian one, bind
+// the sign that the key has there as well. Example, with the keys of vim:
+
+/-mode "overview" {
+    bind "h" focus left repeat=yes
+    bind "j" focus down repeat=yes
+    bind "k" focus up repeat=yes
+    bind "l" focus right repeat=yes
+    bind "slash" search
+    bind "n" search next
+    bind "Shift+n" search previous
+    bind "q" overview
 }

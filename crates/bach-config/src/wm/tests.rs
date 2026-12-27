@@ -263,6 +263,51 @@ fn a_swipe_takes_three_or_four_fingers_or_none() {
 }
 
 #[test]
+fn what_tells_the_layout_takes_its_words_and_nothing_else() {
+    for (written, wanted) in [
+        ("both", CardLayouts::Shown(Showing::Both)),
+        ("picture", CardLayouts::Shown(Showing::Picture)),
+        ("name", CardLayouts::Shown(Showing::Name)),
+        ("off", CardLayouts::Off),
+    ] {
+        let settings = ok(&format!("version 1\noverview-layouts {written}\n"));
+        assert_eq!(settings.overview_layouts, Some(wanted));
+    }
+    let toast = |written: &str| ok(&format!("version 1\nlayout-toast {written}\n")).layout_toast;
+    let off = ToastSetting {
+        off: true,
+        ..ToastSetting::default()
+    };
+    assert_eq!(toast("off"), Some(off));
+    let all = ToastSetting {
+        off: false,
+        show: Some(Showing::Picture),
+        all: Some(true),
+        at: Some(ToastPlace::BottomRight),
+        ms: Some(200),
+    };
+    let written = "ms=200 at=bottom-right all=yes show=picture";
+    assert_eq!(toast(written), Some(all));
+    for wrong in [
+        "overview-layouts",
+        "overview-layouts yes",
+        "overview-layouts \"both\"",
+        "layout-toast",
+        "layout-toast on",
+        "layout-toast show=off",
+        "layout-toast at=top",
+        "layout-toast ms=199",
+        "layout-toast ms=10001",
+        "layout-toast ms=300 ms=400",
+        "layout-toast off ms=300",
+        "layout-toast all=yes { }",
+    ] {
+        let errors = refused(&format!("version 1\n{wrong}\n"));
+        assert_eq!(errors.len(), 1, "{wrong}: {errors:?}");
+    }
+}
+
+#[test]
 fn the_two_swipes_need_different_fingers() {
     for (one, other, fine) in [
         ("3", "4", true),
@@ -1007,6 +1052,9 @@ fn a_command_is_written_like_the_action_of_a_bind_line() {
         ("next-width", Action::NextWidth),
         ("center-window", Action::CenterWindow),
         ("overview", Action::Overview),
+        ("search", Action::Search(None)),
+        ("search next", Action::Search(Some(Way::Next))),
+        ("search previous", Action::Search(Some(Way::Previous))),
         ("focus-window 12", Action::FocusWindow(12)),
         ("close", Action::Close),
         ("unswallow", Action::Unswallow),
@@ -1062,6 +1110,12 @@ fn a_command_is_written_like_the_action_of_a_bind_line() {
         (
             "mode",
             "`mode` takes the name of a mode, as in `mode resize`",
+        ),
+        ("mode overview", "`mode` does not open the overview"),
+        ("search left", "`search` takes nothing, or one of the words"),
+        (
+            "search next 2",
+            "`search` takes nothing, or one of the words",
         ),
         ("run", "`run` takes a program and its arguments, 1 to 64"),
         (

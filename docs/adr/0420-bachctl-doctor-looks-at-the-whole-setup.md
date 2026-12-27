@@ -1,6 +1,6 @@
 # 0420: bachctl doctor looks at the whole setup
 
-Status: Accepted, partly superseded by 0452 (points 3, 6 and 7, for the lock: the doctor has Bach ask whether the next lock would work) and by 0659 (the doctor does not read the settings of `hyprlock`)
+Status: Accepted, partly superseded by 0452 (points 3, 6 and 7, for the lock: the doctor has Bach ask whether the next lock would work), by 0423 (point 3: one question may start the portal; there are nine groups), by 0704 (point 3: `bachctl doctor report` writes a file) and by 0659 (the doctor does not read the settings of `hyprlock`)
 
 ## Context
 

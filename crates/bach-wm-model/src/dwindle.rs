@@ -1,8 +1,9 @@
 use crate::WindowId;
 use crate::geometry::{EDGE_BOTTOM, EDGE_LEFT, EDGE_RIGHT, EDGE_TOP, Rect};
 
-pub const RATIO_WHOLE: i32 = 1000;
-pub const RATIO_RANGE: std::ops::RangeInclusive<i32> = 100..=900;
+pub const RATIO_WHOLE: i32 = 1_000_000;
+pub const RATIO_RANGE: std::ops::RangeInclusive<i32> = 100_000..=900_000;
+const THOUSANDTHS: i32 = 1000;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 enum Node {
@@ -93,6 +94,20 @@ pub(crate) fn half_of(rect: Rect, wide: bool, (x, y): (i32, i32)) -> Side {
     let (middle_x, middle_y) = rect.centre();
     let beyond = if wide { x >= middle_x } else { y >= middle_y };
     if beyond { Side::After } else { Side::Before }
+}
+
+pub(crate) fn pushed(ratio: i32, by: i32, whole: i32) -> i32 {
+    if whole <= 0 {
+        return ratio;
+    }
+    let whole = i64::from(whole);
+    let step = (i64::from(by) * i64::from(RATIO_WHOLE) + whole - 1).div_euclid(whole);
+    let wanted = i64::from(ratio).saturating_add(step);
+    let within = wanted.clamp(
+        i64::from(*RATIO_RANGE.start()),
+        i64::from(*RATIO_RANGE.end()),
+    );
+    i32::try_from(within).unwrap_or(ratio)
 }
 
 pub(crate) fn part(whole: i32, ratio: i32) -> i32 {
@@ -254,15 +269,64 @@ impl Node {
         if whole <= 0 {
             return false;
         }
-        let step = i64::from(by) * i64::from(RATIO_WHOLE) / i64::from(whole);
-        let step = i32::try_from(step).unwrap_or(0);
-        let wanted = if in_first {
-            ratio.saturating_add(step)
-        } else {
-            ratio.saturating_sub(step)
-        };
-        *ratio = wanted.clamp(*RATIO_RANGE.start(), *RATIO_RANGE.end());
+        let by = if in_first { by } else { by.saturating_neg() };
+        *ratio = pushed(*ratio, by, whole);
         true
+    }
+
+    fn split_at_edge(
+        &mut self,
+        window: WindowId,
+        area: Rect,
+        edge: u32,
+    ) -> Option<(&mut i32, Rect)> {
+        let Node::Split {
+            flipped,
+            ratio,
+            first,
+            second,
+        } = self
+        else {
+            return None;
+        };
+        let wide = side_by_side(area, *flipped);
+        let (a, b) = halves(area, *flipped, *ratio);
+        let in_first = first.contains(window);
+        let inner = if in_first {
+            first.split_at_edge(window, a, edge)
+        } else {
+            second.split_at_edge(window, b, edge)
+        };
+        let own = match (wide, in_first) {
+            (true, true) => EDGE_RIGHT,
+            (true, false) => EDGE_LEFT,
+            (false, true) => EDGE_BOTTOM,
+            (false, false) => EDGE_TOP,
+        };
+        inner.or((own == edge).then_some((ratio, area)))
+    }
+
+    fn keeps_directions(&mut self, before: &Node, stood: Rect, area: Rect) {
+        if let Node::Split {
+            flipped: was_flipped,
+            ratio: was_ratio,
+            first: first_before,
+            second: second_before,
+        } = before
+            && let Node::Split {
+                flipped,
+                ratio,
+                first,
+                second,
+            } = self
+        {
+            let wide = side_by_side(stood, *was_flipped);
+            *flipped = side_by_side(area, false) != wide;
+            let (stood_first, stood_second) = halves(stood, *was_flipped, *was_ratio);
+            let (a, b) = halves(area, *flipped, *ratio);
+            first.keeps_directions(first_before, stood_first, a);
+            second.keeps_directions(second_before, stood_second, b);
+        }
     }
 }
 
@@ -333,6 +397,11 @@ impl Node {
             return Ok(window(number).map(Node::Leaf));
         }
         let ratio: i32 = words.get(*at).ok_or(())?.parse().map_err(|_| ())?;
+        let ratio = if ratio > THOUSANDTHS {
+            ratio
+        } else {
+            ratio.saturating_mul(RATIO_WHOLE / THOUSANDTHS)
+        };
         let flipped = match *words.get(*at + 1).ok_or(())? {
             "0" => false,
             "1" => true,
@@ -522,6 +591,36 @@ impl Dwindle {
             changed |= root.resize(window, area, false, dy);
         }
         changed
+    }
+
+    pub(crate) fn pulled(
+        &self,
+        window: WindowId,
+        area: Rect,
+        edges: u32,
+        (dx, dy): (i32, i32),
+    ) -> Dwindle {
+        let mut tree = self.clone();
+        for edge in [EDGE_LEFT, EDGE_RIGHT, EDGE_TOP, EDGE_BOTTOM] {
+            let before = tree.root.clone();
+            if edges & edge != 0
+                && let Some((root, before)) = tree.root.as_mut().zip(before)
+                && let Some((ratio, split)) = root.split_at_edge(window, area, edge)
+            {
+                *ratio = match edge {
+                    EDGE_LEFT | EDGE_RIGHT => pushed(*ratio, dx, split.width),
+                    _ => pushed(*ratio, dy, split.height),
+                };
+                root.keeps_directions(&before, area, area);
+            }
+        }
+        tree
+    }
+
+    pub(crate) fn split_beside(&self, window: WindowId, area: Rect, edge: u32) -> Option<Rect> {
+        let mut root = self.root.clone()?;
+        let (_, split) = root.split_at_edge(window, area, edge)?;
+        Some(split)
     }
 
     pub(crate) fn tile_of(&self, window: WindowId, area: Rect, inner_gap: i32) -> Option<Tile> {

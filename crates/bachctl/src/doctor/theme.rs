@@ -1,8 +1,11 @@
 use std::path::{Path, PathBuf};
 
-use super::Finding;
-use super::machine::{Machine, last_part};
-use super::settings::Files;
+use bach_config::theme::{Part, Shade};
+
+use super::machine::{Machine, Package, last_part};
+use super::session::STARTS_ANEW;
+use super::settings::{Files, program_of};
+use super::{Finding, Verdict};
 
 const INTERFACE: &str = "org.gnome.desktop.interface";
 const PORTAL: &str = "org.freedesktop.portal.Desktop";
@@ -12,6 +15,17 @@ const BUILT_IN: [&str; 5] = [
     "HighContrast",
     "HighContrastInverse",
     "Default",
+];
+const BACH_THEME: &str = "bach-theme";
+const BY_HAND: &str = "bach-theme-mode";
+const GTK3: &str = "adw-gtk3";
+const GTK3_DARK: &str = "adw-gtk3-dark";
+const ON_ARCH: &str = " (on Arch it is in the package adw-gtk-theme)";
+const QT6: [&str; 4] = [
+    "/usr/lib/qt6/plugins",
+    "/usr/lib64/qt6/plugins",
+    "/usr/lib/x86_64-linux-gnu/qt6/plugins",
+    "/usr/lib/aarch64-linux-gnu/qt6/plugins",
 ];
 const WINDOW_COLOR: usize = 10;
 
@@ -92,15 +106,11 @@ fn gtk_prefers_dark(machine: &Machine) -> bool {
 fn gtk(machine: &Machine, wanted: Option<Look>) -> Finding {
     let theme = match setting(machine, "gtk-theme") {
         Ok(theme) => theme,
-        Err(why) => return Finding::not_checked(format!("the GTK theme: {why}")),
+        Err(why) => return Finding::not_checked(told!("the GTK theme: {why}")),
     };
     if !gtk_theme_there(machine, &theme) {
-        let package = if theme.starts_with("adw-gtk3") {
-            " (on Arch it is in the package adw-gtk-theme)"
-        } else {
-            ""
-        };
-        return Finding::warning(format!("the GTK theme `{theme}` is not installed")).fixed_by(
+        let package = if theme.starts_with(GTK3) { ON_ARCH } else { "" };
+        return Finding::warning(told!("the GTK theme `{theme}` is not installed")).fixed_by(
             format!(
                 "install it{package}, or choose another: gsettings set {INTERFACE} gtk-theme NAME"
             ),
@@ -116,13 +126,13 @@ fn gtk(machine: &Machine, wanted: Option<Look>) -> Finding {
     }
     .filter(|other| gtk_theme_there(machine, other));
     match other {
-        Some(other) => Finding::warning(format!(
+        Some(other) => Finding::warning(told!(
             "you want {}, but the GTK theme `{theme}` is the {} one, so GTK 3 apps look different from the rest",
             if is_dark { "light" } else { "dark" },
             if is_dark { "dark" } else { "light" },
         ))
         .fixed_by(format!("gsettings set {INTERFACE} gtk-theme '{other}'")),
-        None => Finding::fine(format!("the GTK theme `{theme}` is installed and fits")).in_short(format!("GTK {theme}")),
+        None => Finding::fine(told!("the GTK theme `{theme}` is installed and fits")).in_short(format!("GTK {theme}")),
     }
 }
 
@@ -158,7 +168,7 @@ fn portal(machine: &Machine, scheme: &str) -> Finding {
         _ => 0,
     };
     match told {
-        Err(why) => Finding::not_checked(format!(
+        Err(why) => Finding::not_checked(told!(
             "what apps such as Chrome hear about dark or light: {why}"
         )),
         Ok(told) if told == wanted => {
@@ -171,10 +181,10 @@ fn portal(machine: &Machine, scheme: &str) -> Finding {
                 2 => "light",
                 _ => "no wish",
             };
-            Finding::warning(format!(
+            Finding::warning(told!(
                 "your setting is `{scheme}`, but apps that ask the portal, such as Chrome, hear {hears}"
             ))
-            .fixed_by("systemctl --user stop '*xdg-desktop-portal*.service'; they start again when an app asks")
+            .fixed_by(STARTS_ANEW)
         }
     }
 }
@@ -202,14 +212,34 @@ fn qt_look(machine: &Machine, file: &Path) -> Option<Look> {
     Some(if dark { Look::Dark } else { Look::Light })
 }
 
+fn lacks_the_helper(machine: &Machine) -> bool {
+    let mut folders = QT6
+        .iter()
+        .map(Path::new)
+        .filter(|one| machine.is_there(one));
+    let has = |folder: &Path| machine.is_there(&folder.join("platformthemes/libqgtk3.so"));
+    let Some(first) = folders.next() else {
+        return false;
+    };
+    !has(first) && !folders.any(has)
+}
+
 fn qt(machine: &Machine, wanted: Option<Look>) -> Vec<Finding> {
     let platform = machine.word("QT_QPA_PLATFORMTHEME").unwrap_or("gtk3");
     let tools: Vec<&str> = ["qt5ct", "qt6ct"]
         .into_iter()
         .filter(|name| platform.split([';', ':']).any(|one| one == *name))
         .collect();
+    if platform.split([';', ':']).any(|one| one == "gtk3") && lacks_the_helper(machine) {
+        return vec![
+            Finding::warning(
+                "Qt apps are to follow the theme of GTK apps, but the part of Qt that does this is missing (libqgtk3.so), so they stay light",
+            )
+            .fixed_by(machine.installs(&Package::QtGtk)),
+        ];
+    }
     if tools.is_empty() {
-        return vec![Finding::fine(format!("Qt apps follow `{platform}`")).in_short("Qt")];
+        return vec![Finding::fine(told!("Qt apps follow `{platform}`")).in_short("Qt")];
     }
     let there: Vec<&str> = ["qt5ct", "qt6ct"]
         .into_iter()
@@ -218,7 +248,7 @@ fn qt(machine: &Machine, wanted: Option<Look>) -> Vec<Finding> {
         .collect();
     if there.is_empty() {
         return vec![
-            Finding::warning(format!(
+            Finding::warning(told!(
                 "Qt apps are told to follow {}, which is not installed",
                 tools.join(" and ")
             ))
@@ -226,22 +256,20 @@ fn qt(machine: &Machine, wanted: Option<Look>) -> Vec<Finding> {
         ];
     }
     let Some(wanted) = wanted else {
-        return vec![
-            Finding::fine(format!("Qt apps follow {}", there.join(" and "))).in_short("Qt"),
-        ];
+        return vec![Finding::fine(told!("Qt apps follow {}", there.join(" and "))).in_short("Qt")];
     };
     there
         .into_iter()
         .map(|name| {
             let file = machine.config_home().join(format!("{name}/{name}.conf"));
             match qt_look(machine, &file) {
-                None => Finding::not_checked(format!(
+                None => Finding::not_checked(told!(
                     "whether {name} is dark or light: it names no colours of its own"
                 )),
                 Some(look) if look == wanted => {
-                    Finding::fine(format!("{name} is {} like the rest", look.word())).in_short(name)
+                    Finding::fine(told!("{name} is {} like the rest", look.word())).in_short(name)
                 }
-                Some(look) => Finding::warning(format!(
+                Some(look) => Finding::warning(told!(
                     "you want {}, but the colours of {name} are {}, so Qt apps look different from the rest",
                     wanted.word(),
                     look.word()
@@ -254,10 +282,10 @@ fn qt(machine: &Machine, wanted: Option<Look>) -> Vec<Finding> {
 
 fn named_theme(machine: &Machine, what: &str, theme: &str, part: &str, key: &str) -> Finding {
     if theme == "default" || icons_there(machine, theme, part) {
-        Finding::fine(format!("the {what} theme `{theme}` is installed"))
+        Finding::fine(told!("the {what} theme `{theme}` is installed"))
             .in_short(format!("{what} {theme}"))
     } else {
-        Finding::warning(format!("the {what} theme `{theme}` is not installed")).fixed_by(format!(
+        Finding::warning(told!("the {what} theme `{theme}` is not installed")).fixed_by(format!(
             "install it, or choose another: gsettings set {INTERFACE} {key} NAME"
         ))
     }
@@ -276,7 +304,7 @@ fn cursors(machine: &Machine, chosen: Option<&str>) -> Vec<Finding> {
     let of_bach = machine.word("XCURSOR_THEME");
     if let Some(theme) = of_bach.filter(|theme| !icons_there(machine, theme, "cursors")) {
         findings.push(
-            Finding::warning(format!(
+            Finding::warning(told!(
                 "XCURSOR_THEME names the cursor theme `{theme}`, which is not installed"
             ))
             .fixed_by("install it, or name another one where XCURSOR_THEME is set"),
@@ -285,7 +313,7 @@ fn cursors(machine: &Machine, chosen: Option<&str>) -> Vec<Finding> {
         && theme != chosen
     {
         findings.push(
-            Finding::warning(format!(
+            Finding::warning(told!(
                 "Bach's pointer uses the cursor theme `{theme}` and apps use `{chosen}`"
             ))
             .fixed_by(format!("gsettings set {INTERFACE} cursor-theme '{theme}'")),
@@ -318,33 +346,114 @@ fn set_again_at_each_start(files: &Files, finding: Finding) -> Finding {
     }
 }
 
+fn follower(machine: &Machine, files: &Files) -> Option<Finding> {
+    let runs = |words: &[String]| words.len() == 1;
+    if (machine.processes.iter()).any(|one| one.name() == BACH_THEME && runs(&one.words)) {
+        return Some(
+            Finding::fine("bach-theme runs and tells apps your Bach theme")
+                .in_short("apps are told"),
+        );
+    }
+    let home = machine.home();
+    let is_started = files.started_with_bach().iter().any(|command| {
+        let program = program_of(command, &home);
+        runs(command) && program.is_some_and(|program| last_part(&program) == BACH_THEME)
+    });
+    if is_started {
+        return machine.display().map(|_| {
+            Finding::warning("wm.kdl starts bach-theme, but it does not run now, so apps do not follow your Bach theme")
+                .fixed_by("bach-wm msg run bach-theme")
+        });
+    }
+    files.theme.values().map(|_| {
+        Finding::warning("theme.kdl counts only for Bach's own programs: nothing starts bach-theme, which tells the other apps")
+            .fixed_by("add the line `autostart \"bach-theme\"` to wm.kdl")
+    })
+}
+
+fn of_bach(machine: &Machine, files: &Files) -> Option<Shade> {
+    if machine.is_there(&machine.runtime().join(BY_HAND)) || files.theme_is_broken() {
+        return None;
+    }
+    let choice = files.theme.values().cloned().unwrap_or_default();
+    let always = choice.always.get(&Part::Apps).copied();
+    Some(always.unwrap_or(choice.mode))
+}
+
+fn drifted(machine: &Machine, shade: Shade, key: &str) -> Option<Finding> {
+    let wanted = match (key, shade) {
+        ("color-scheme", Shade::Dark) => "prefer-dark",
+        ("color-scheme", Shade::Light) => "prefer-light",
+        (_, Shade::Dark) => GTK3_DARK,
+        (_, Shade::Light) => GTK3,
+    };
+    let is = setting(machine, key).ok().filter(|is| is != wanted)?;
+    if key == "gtk-theme" && !gtk_theme_there(machine, wanted) {
+        return Some(
+            Finding::warning(told!(
+                "the GTK theme `{wanted}` is not installed, so GTK 3 apps keep `{is}` and do not follow your Bach theme"
+            ))
+            .fixed_by(format!("install it{ON_ARCH}, then log in again")),
+        );
+    }
+    Some(
+        Finding::warning(told!(
+            "something else changed `{key}` to `{is}`, so apps do not follow your Bach theme, which wants `{wanted}`"
+        ))
+        .fixed_by(format!("gsettings set {INTERFACE} {key} {wanted}")),
+    )
+}
+
+fn overruled(machine: &Machine) -> Option<Finding> {
+    let theme = machine.word("GTK_THEME")?;
+    Some(
+        Finding::warning(told!(
+            "the variable GTK_THEME is `{theme}`, so GTK apps keep that look whatever your theme says"
+        ))
+        .fixed_by("take it out where it is set, such as in ~/.config/environment.d or ~/.profile, then log in again"),
+    )
+}
+
 pub fn findings(machine: &Machine, files: &Files) -> Vec<Finding> {
-    looked_at(machine)
+    looked_at(machine, files)
         .into_iter()
         .map(|finding| set_again_at_each_start(files, finding))
         .collect()
 }
 
-fn looked_at(machine: &Machine) -> Vec<Finding> {
+fn looked_at(machine: &Machine, files: &Files) -> Vec<Finding> {
+    let follower = follower(machine, files);
+    let runs = follower
+        .as_ref()
+        .is_some_and(|one| one.verdict == Verdict::Fine);
+    let mut findings: Vec<Finding> = follower.into_iter().collect();
+    findings.extend(overruled(machine));
     let scheme = match setting(machine, "color-scheme") {
         Ok(scheme) => scheme,
-        Err(why) => return vec![Finding::not_checked(format!("the theme: {why}"))],
+        Err(why) => {
+            findings.extend(qt(machine, None));
+            findings.push(Finding::not_checked(told!("the rest of the theme: {why}")));
+            return findings;
+        }
     };
     let wanted = match scheme.as_str() {
         "prefer-dark" => Some(Look::Dark),
         "prefer-light" => Some(Look::Light),
         _ => None,
     };
-    let mut findings = vec![portal(machine, &scheme)];
-    findings.push(gtk(machine, wanted));
+    let shade = of_bach(machine, files).filter(|_| runs);
+    let drifted = |key| drifted(machine, shade?, key);
+    findings.extend(drifted("color-scheme"));
+    findings.push(portal(machine, &scheme));
+    findings.push(drifted("gtk-theme").unwrap_or_else(|| gtk(machine, wanted)));
     findings.extend(qt(machine, wanted));
     findings.push(match setting(machine, "icon-theme") {
         Ok(icons) => named_theme(machine, "icon", &icons, "index.theme", "icon-theme"),
-        Err(why) => Finding::not_checked(format!("the icon theme: {why}")),
+        Err(why) => Finding::not_checked(told!("the icon theme: {why}")),
     });
     let chosen = setting(machine, "cursor-theme");
     if let Err(why) = &chosen {
-        findings.push(Finding::not_checked(format!("the cursor theme: {why}")));
+        findings.push(Finding::not_checked(told!("the cursor theme: {why}")));
     }
     let chosen = chosen.ok();
     findings.extend(cursors(machine, chosen.as_deref()));

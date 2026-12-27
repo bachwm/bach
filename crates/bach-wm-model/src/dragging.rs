@@ -59,8 +59,10 @@ impl Wm {
             return;
         }
         self.passed = None;
+        let grip = self.grips(id).filter(|_| drag == Drag::Resize);
         self.focus(id, true);
         self.start_drag(id, drag, EDGE_BOTTOM | EDGE_RIGHT);
+        self.grip = grip;
     }
 
     pub fn drag_at(&mut self, x: i32, y: i32) {
@@ -68,8 +70,12 @@ impl Wm {
         self.screens_open();
         if let Some(drag) = &mut self.drag {
             drag.pointer = Some((x, y));
+            let still = drag.by == (0, 0);
             if drag.taken.is_some() {
                 self.move_goes_on();
+            }
+            if still {
+                self.grip_finds_its_edges((x, y));
             }
         }
     }
@@ -80,10 +86,16 @@ impl Wm {
         let Some(drag) = &mut self.drag else {
             return;
         };
+        let pressed = drag.pointer.filter(|_| drag.by == (0, 0));
         drag.by = (dx, dy);
         match drag.drag {
             Drag::Move => self.move_goes_on(),
-            Drag::Resize => self.resize_goes_on(),
+            Drag::Resize => {
+                if let Some((x, y)) = pressed {
+                    self.grip_finds_its_edges((x.saturating_sub(dx), y.saturating_sub(dy)));
+                }
+                self.resize_goes_on();
+            }
             Drag::Pick => {}
         }
     }
@@ -149,6 +161,7 @@ impl Wm {
     }
 
     fn start_drag(&mut self, id: WindowId, drag: Drag, edges: u32) {
+        self.grip = None;
         if let Some(from) = self.placement(id) {
             self.drag = Some(Dragging {
                 window: id,
@@ -230,6 +243,15 @@ impl Wm {
 
     fn resize_goes_on(&mut self) {
         self.switch_ends();
+        let Some(drag) = self.drag else {
+            return;
+        };
+        if self.grip.is_some() {
+            return self.grip_goes_on(drag.by);
+        }
+        if !self.is_floating(drag.window) {
+            return;
+        }
         let Some((drag, taken)) = self.taken_up() else {
             return;
         };

@@ -451,7 +451,7 @@ fn no_new_lock_or_one_let_go_at_once_after_the_wake_up_fails_the_check() {
 }
 
 #[test]
-fn a_program_started_while_an_answer_is_in_hand_keeps_the_lock_until_it_ends() {
+fn a_program_started_while_an_answer_is_in_hand_does_not_keep_the_lock() {
     let scene = scene("inherited").unwrap();
     let nobody_else_takes_a_lock = starting_a_program();
     let reply = zbus::block_on(scene.client.call_method(
@@ -459,21 +459,21 @@ fn a_program_started_while_an_answer_is_in_hand_keeps_the_lock_until_it_ends() {
         LOGIND_PATH,
         Some(MANAGER),
         "Inhibit",
-        &("sleep", "a test", "to see a program inherit it", "delay"),
+        &("sleep", "a test", "to see no program inherit it", "delay"),
     ))
     .unwrap();
     let lock: zbus::OwnedFd = reply.body().deserialize().unwrap();
     let lock = OwnedFd::from(lock);
-    assert_eq!(copies_a_new_program_would_inherit(&lock), 1);
+    assert_eq!(copies_a_new_program_would_inherit(&lock), 0);
     let mut program = Command::new("sleep").arg("30").spawn().unwrap();
-    drop(reply);
-    only_safe_copies_are_left(&lock);
-    drop(lock);
     let asked = scene.logind.asked(SOON).unwrap();
     assert_eq!(asked.lock(A_MOMENT), Lock::Held);
+    drop(reply);
+    drop(lock);
+    assert!(matches!(asked.lock(SOON), Lock::LetGo(_)));
+    assert!(program.try_wait().unwrap().is_none());
     program.kill().unwrap();
     program.wait().unwrap();
-    assert!(matches!(asked.lock(SOON), Lock::LetGo(_)));
     drop(nobody_else_takes_a_lock);
     close(scene).unwrap();
 }

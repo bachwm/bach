@@ -4,15 +4,15 @@ use std::time::{Duration, Instant};
 use bach_wm_model::geometry::Rect;
 use bach_wm_model::keys::{Act, Action, BindingId, Button, Drag, Key};
 use bach_wm_model::{
-    Backdrop, Manage, NOTE_MOST, NOTE_PART, Order, OutputId, Pace, PassStyle, PointerTo, Render,
-    Row, Settings, Style, View, WindowId, Wm, WorkspaceView, Zoom,
+    Backdrop, Manage, Mark, NOTE_MOST, NOTE_PART, Order, OutputId, Pace, PassStyle, PointerTo,
+    Render, Row, Settings, Style, View, WindowId, Wm, WorkspaceView, Zoom,
 };
 use wayland_client::backend::ObjectId;
 use wayland_client::protocol::wl_callback::{self, WlCallback};
 use wayland_client::protocol::wl_registry::{self, WlRegistry};
 use wayland_client::{Connection, Dispatch, Proxy, QueueHandle};
 
-use crate::labels::{self, Labels, On};
+use crate::labels::{CARD_AT, Labels, On, WINDOW_AT};
 use crate::lineage::started_by;
 use crate::protocol::bach_wm_key_binding_v1::{self, BachWmKeyBindingV1};
 use crate::protocol::bach_wm_node_v1::BachWmNodeV1;
@@ -21,7 +21,7 @@ use crate::protocol::bach_wm_pointer_binding_v1::{self, BachWmPointerBindingV1};
 use crate::protocol::bach_wm_seat_v1::{self, BachWmSeatV1};
 use crate::protocol::bach_wm_swipe_binding_v1::{self, BachWmSwipeBindingV1};
 use crate::protocol::bach_wm_v1::{self, BachWmV1};
-use crate::protocol::bach_wm_window_v1::{self, BachWmWindowV1};
+use crate::protocol::bach_wm_window_v1::{self, BachWmWindowV1, Line};
 use crate::protocol::bach_wm_workspace_v1::{self, BachWmWorkspaceV1};
 use crate::session::{Begin, STARTUP};
 use crate::talk::Telling;
@@ -201,6 +201,10 @@ impl Shell {
         self.tell_the_time();
         let plan = self.wm.manage();
         self.apply_manage(&plan);
+        if self.wm.zooms() {
+            self.labels.toaster.goes();
+        }
+        self.labels.tells(self.wm.toast(), handle);
         if let Some(manager) = &self.manager {
             manager.manage_finish();
         }
@@ -311,7 +315,8 @@ impl Shell {
 
     pub fn lingers_until(&self) -> Option<Instant> {
         let since = self.lingering.values().map(|(since, _)| *since).min();
-        since.and_then(|since| since.checked_add(LINGERS))
+        let spares = since.and_then(|since| since.checked_add(LINGERS));
+        spares.into_iter().chain(self.labels.toaster.until()).min()
     }
 
     pub fn asks_for_the_note(&mut self, connection: &Connection, handle: &QueueHandle<Shell>) {
@@ -610,19 +615,20 @@ impl Shell {
             return;
         };
         for (on, label) in self.labels.follow(tags, &manager, handle) {
-            let (x, y) = labels::stands_at(on);
             match on {
                 On::Card(number) => {
+                    let (x, y) = CARD_AT;
                     if let Some(workspace) = self.workspaces.get(&number) {
                         workspace.proxy.set_label(Some(&label), x, y);
                     }
                 }
                 On::Window(id) => {
+                    let (x, y) = WINDOW_AT;
                     if let Some(window) = self.windows.get(&id) {
                         window.proxy.set_label(Some(&label), x, y);
                     }
                 }
-                On::Field => {}
+                On::Field | On::Toast => {}
             }
         }
     }
@@ -647,18 +653,20 @@ impl Shell {
         }
         for (id, mark) in &plan.marks {
             if let Some(window) = self.windows.get(id) {
-                let (rect, color) = mark.map_or_else(Default::default, |mark| {
-                    let Rect {
-                        x,
-                        y,
-                        width,
-                        height,
-                    } = mark.rect;
-                    let long = |side: i32| u32::try_from(side).unwrap_or(0);
-                    ((x, y, long(width), long(height)), mark.color)
-                });
-                let (x, y, width, height) = rect;
+                let ((x, y), (width, height), color) = boxed(*mark);
                 window.proxy.set_mark(x, y, width, height, color);
+            }
+        }
+        for (id, line, light) in &plan.lights {
+            let window = self.windows.get(id).map(|window| &window.proxy);
+            let lights = bach_wm_window_v1::REQ_SET_LIGHT_SINCE;
+            if let Some(window) = window.filter(|window| window.version() >= lights) {
+                let line = match line {
+                    0 => Line::First,
+                    _ => Line::Second,
+                };
+                let ((x, y), (width, height), color) = boxed(*light);
+                window.set_light(line, x, y, width, height, color);
             }
         }
         for (number, look) in &plan.card_looks {
@@ -1176,6 +1184,18 @@ impl Dispatch<BachWmWorkspaceV1, ()> for Shell {
             shell.wm.workspace_requested(number);
         }
     }
+}
+
+fn boxed(mark: Option<Mark>) -> ((i32, i32), (u32, u32), u32) {
+    let Some(Mark { rect, color }) = mark else {
+        return Default::default();
+    };
+    let long = |side: i32| u32::try_from(side).unwrap_or(0);
+    (
+        (rect.x, rect.y),
+        (long(rect.width), long(rect.height)),
+        color,
+    )
 }
 
 fn animates(manager: &BachWmV1, what: bach_wm_v1::Animation, pace: Option<Pace>) {

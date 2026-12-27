@@ -70,6 +70,8 @@ fn the_template_of_wm_kdl_shows_every_setting() {
         back_and_forth,
         workspace_swipe,
         overview_swipe,
+        overview_layouts,
+        layout_toast,
         ties,
         layouts,
         rules,
@@ -100,6 +102,7 @@ fn the_template_of_wm_kdl_shows_every_setting() {
         ("back-and-forth", back_and_forth.is_some()),
         ("workspace-swipe", workspace_swipe.is_some()),
         ("overview-swipe", overview_swipe.is_some()),
+        ("overview-layouts", overview_layouts.is_some()),
         ("workspaces monitor=", !ties.is_empty()),
         ("workspaces layout=", !layouts.is_empty()),
         ("rule", !rules.is_empty()),
@@ -107,8 +110,24 @@ fn the_template_of_wm_kdl_shows_every_setting() {
         ("autostart-always", !autostart_always.is_empty()),
         ("scratchpad", !scratchpads.is_empty()),
         ("no-default-keys", no_default_keys),
-        ("keys and mode", modes.len() == 2),
+        ("keys and mode", modes.len() == 3),
     ]);
+
+    let ToastSetting {
+        off: _,
+        show,
+        all,
+        at,
+        ms,
+    } = layout_toast.unwrap();
+    shows(&[
+        ("layout-toast show=", show.is_some()),
+        ("layout-toast all=", all.is_some()),
+        ("layout-toast at=", at.is_some()),
+        ("layout-toast ms=", ms.is_some()),
+    ]);
+    says(WM, SHOWINGS.map(|(word, _)| word));
+    says(WM, PLACES.map(|(word, _)| word));
 
     let Gaps { inner, outer } = gaps.unwrap();
     shows(&[("gaps", inner.is_some() && outer.is_some())]);

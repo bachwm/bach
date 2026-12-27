@@ -248,18 +248,6 @@ fn a_held_screen_takes_no_window_from_the_hand() {
 }
 
 #[test]
-fn a_tile_resized_with_the_mouse_floats_as_before() {
-    let mut wm = wm();
-    grab(&mut wm, 2, Drag::Resize);
-    assert!(!wm.is_floating(w(2)));
-    pull(&mut wm, (700, 300), (1500, 200));
-    drop(&mut wm);
-    assert!(wm.is_floating(w(2)));
-    assert_eq!(wm.window_workspace(w(2)), Some(1));
-    assert_eq!(at(&wm, 2), Rect::new(500, 0, 1300, 700));
-}
-
-#[test]
 fn a_tile_pinned_or_floated_while_in_hand_stays_floating() {
     let mut wm = wm();
     grab(&mut wm, 2, Drag::Move);
@@ -607,9 +595,13 @@ fn a_resize_that_begins_while_its_window_is_out_of_sight_keeps_the_other_edges()
             drop(&mut wm);
             comes(&mut wm);
             round(&mut wm);
-            let wanted = Rect {
-                width: before.width - 10,
-                ..before
+            let wanted = if floats {
+                Rect {
+                    width: before.width - 10,
+                    ..before
+                }
+            } else {
+                Rect::new(490, 0, 510, 800)
             };
             assert_eq!(at(&wm, 2), wanted);
         }

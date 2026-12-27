@@ -69,7 +69,7 @@
     wait for their manage round, as every other event about the pointer does.
   </description>
 
-  <interface name="bach_wm_v1" version="4">
+  <interface name="bach_wm_v1" version="5">
     <description summary="the window manager's global">
       Only one window manager is in control at a time. A window manager that
       binds this global while another is in control gets the unavailable
@@ -500,7 +500,7 @@
     </event>
   </interface>
 
-  <interface name="bach_wm_window_v1" version="3">
+  <interface name="bach_wm_window_v1" version="5">
     <description summary="a window">
       A window of an app.
     </description>
@@ -979,6 +979,31 @@
         The box comes and goes as the overview opens and closes, and hears no
         input. A width or height of 0, the start, means none.
       </description>
+      <arg name="x" type="int"/>
+      <arg name="y" type="int"/>
+      <arg name="width" type="uint"/>
+      <arg name="height" type="uint"/>
+      <arg name="color" type="uint"/>
+    </request>
+
+    <enum name="line" since="5">
+      <entry name="first" value="0" summary="one line"/>
+      <entry name="second" value="1" summary="a second one beside it"/>
+    </enum>
+
+    <request name="set_light" since="5">
+      <description summary="a lit edge that is being moved">
+        A render wish. A box in this colour is seen right over the window, on
+        the window's output alone and not in the overview, so that a window
+        manager can light the edge that the user moves. It changes in the
+        same picture as the windows of its round. Its place is in logical
+        units from the top left corner of the output, and the box may lie
+        beside the window. The colour is 0xAARRGGBB, not premultiplied. Two
+        such boxes can be seen at once, one for each line, and any other line
+        is ignored. The box hears no input. A width or height of 0, the
+        start, means none.
+      </description>
+      <arg name="line" type="uint" enum="line"/>
       <arg name="x" type="int"/>
       <arg name="y" type="int"/>
       <arg name="width" type="uint"/>

@@ -433,7 +433,7 @@ mod tests {
         wanted.push(lock[1].replace("success=1", ends_when_given_up));
         wanted.push(lock[2].clone());
         wanted.push(lock[3].replace("success=done", "success=ok"));
-        for system in ["arch", "debian"] {
+        for system in ["arch", "debian", "fedora"] {
             assert_eq!(service(&format!("{system}/bach-login")), wanted, "{system}");
         }
     }

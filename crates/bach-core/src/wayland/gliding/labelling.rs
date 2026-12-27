@@ -17,6 +17,7 @@ const GET_LABEL: u32 = 18;
 const SET_OUTPUT: u32 = 3;
 pub(in crate::wayland) const LABEL_WINDOW: u32 = 27;
 const MARK_WINDOW: u32 = LABEL_WINDOW + 1;
+const LIGHT_WINDOW: u32 = MARK_WINDOW + 1;
 pub(in crate::wayland) const SET_CARD_LOOK: u32 = 8;
 pub(in crate::wayland) const LABEL_CARD: u32 = 9;
 const DESTROY: u32 = 0;
@@ -114,6 +115,12 @@ impl Passes {
         let window = self.windows[at];
         let asked = told([x, y, wide, high, color.cast_signed()]);
         self.desk.wm.wire.send(window, MARK_WINDOW, &asked);
+    }
+
+    fn lights(&mut self, at: usize, line: i32, [x, y, wide, high]: [i32; 4]) {
+        let window = self.windows[at];
+        let asked = told([line, x, y, wide, high, BRASS.cast_signed()]);
+        self.desk.wm.wire.send(window, LIGHT_WINDOW, &asked);
     }
 
     fn looks(&mut self, at: usize, corners: u32, frame: u32, color: u32) {
@@ -502,4 +509,33 @@ fn a_mark_is_seen_right_behind_its_window_and_only_in_the_overview() {
     });
     one.after(0, 2);
     assert_eq!(holds(&one.after(2000, 1), BRASS), None);
+}
+
+#[test]
+fn a_light_is_seen_over_its_window_in_the_picture_of_its_round_and_not_in_the_overview() {
+    let mut one = passes(SLIDE);
+    one.wishes(|one| {
+        one.lights(0, 0, [5, 15, 3, 20]);
+        one.lights(1, 0, [60, 5, 3, 5]);
+        one.lights(0, 2, [90, 5, 3, 5]);
+    });
+    let mut cpu = PixmanRenderer::new().unwrap();
+    let onto = Onto::upright(WIDE, HIGH);
+    let server = &mut one.desk.server;
+    let plain = onto_drawing::<_, smithay::reexports::pixman::Image<'static, 'static>>(
+        &mut cpu, server, onto, 1,
+    );
+    for seen in [plain, one.after(0, 1)] {
+        assert_eq!(holds(&seen, BRASS), Some((5, 15, 3, 20)));
+    }
+    one.wishes(|one| one.lights(0, 0, [12, 12, 3, 5]));
+    assert_eq!(holds(&one.after(0, 1), BRASS), Some((12, 12, 3, 5)));
+    one.wishes(|one| one.lights(0, 1, [12, 12, 20, 3]));
+    let seen = one.after(0, 1);
+    assert_eq!(holds(&seen, BRASS), Some((12, 12, 20, 5)));
+    assert_ne!(seen.at((20, 16, 1, 1)), BRASS);
+    one.wishes(|one| one.lights(0, 0, [12, 12, 0, 5]));
+    assert_eq!(holds(&one.after(0, 1), BRASS), Some((12, 12, 20, 3)));
+    one.opens_wide();
+    assert_eq!(holds(&one.after(0, 2), BRASS), None);
 }

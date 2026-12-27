@@ -5,6 +5,8 @@ use super::machine::Machine;
 use super::settings::Files;
 
 const DISPLAY: &str = "WAYLAND_DISPLAY";
+pub const STARTS_ANEW: &str =
+    "systemctl --user stop '*xdg-desktop-portal*.service'; they start again when an app asks";
 const TELL_THEM: &str =
     "dbus-update-activation-environment --systemd WAYLAND_DISPLAY XDG_CURRENT_DESKTOP DISPLAY";
 
@@ -21,13 +23,22 @@ fn named<'a>(told: &'a str, name: &str) -> Option<&'a str> {
         .find_map(|line| line.strip_prefix(name)?.strip_prefix('='))
 }
 
+pub fn is_bach_s(machine: &Machine) -> bool {
+    let told = machine.asks("systemctl", &["--user", "show-environment"]);
+    told.is_ok_and(|told| {
+        machine.display().is_some()
+            && named(&told, DISPLAY) == machine.display()
+            && named(&told, "XDG_CURRENT_DESKTOP") == Some("Bach")
+    })
+}
+
 fn systemd(machine: &Machine, files: &Files, bach: &str) -> Finding {
     if machine.program("systemctl").is_none() {
         return Finding::not_checked("which session systemd serves: there is no systemd here");
     }
     let told = match machine.asks("systemctl", &["--user", "show-environment"]) {
         Ok(told) => told,
-        Err(why) => return Finding::not_checked(format!("which session systemd serves: {why}")),
+        Err(why) => return Finding::not_checked(told!("which session systemd serves: {why}")),
     };
     match named(&told, DISPLAY) {
         Some(display) if display == bach => match named(&told, "XDG_CURRENT_DESKTOP") {
@@ -35,7 +46,7 @@ fn systemd(machine: &Machine, files: &Files, bach: &str) -> Finding {
             _ => Finding::warning("systemd knows Bach's display but takes it for another desktop, so portals may use the wrong settings")
                 .fixed_by(anew(files)),
         },
-        Some(other) if machine.is_there(&machine.runtime().join(other)) => Finding::problem(format!(
+        Some(other) if machine.is_there(&machine.runtime().join(other)) => Finding::problem(told!(
             "systemd serves another session ({other}), so portals and services open there and not in Bach"
         ))
         .fixed_by(format!("end that session, then `{}`", anew(files))),
@@ -59,7 +70,7 @@ fn target(machine: &Machine, files: &Files) -> Option<Finding> {
     let state = match state {
         Ok(state) => state,
         Err(why) => {
-            return Some(Finding::not_checked(format!(
+            return Some(Finding::not_checked(told!(
                 "whether systemd knows that a graphical session runs: {why}"
             )));
         }
@@ -105,11 +116,11 @@ fn portals(machine: &Machine, bach: &str) -> Finding {
         }
     }
     if !wrong.is_empty() {
-        return Finding::problem(format!(
+        return Finding::problem(told!(
             "portals of another session still run: {}; file dialogs, screen sharing and dark mode may fail in Bach",
             wrong.join(", ")
         ))
-        .fixed_by("systemctl --user stop '*xdg-desktop-portal*.service'; they start again when an app asks");
+        .fixed_by(STARTS_ANEW);
     }
     if unclear > 0 {
         return Finding::not_checked("whose session the running portals serve: they do not tell");
@@ -133,7 +144,7 @@ fn failed(machine: &Machine) -> Option<Finding> {
     let units = match units {
         Ok(units) => units,
         Err(why) => {
-            return Some(Finding::not_checked(format!(
+            return Some(Finding::not_checked(told!(
                 "whether portals or PipeWire failed to start: {why}"
             )));
         }
@@ -148,7 +159,7 @@ fn failed(machine: &Machine) -> Option<Finding> {
         })
         .collect();
     (!units.is_empty()).then(|| {
-        Finding::problem(format!("systemd gave up on {}", units.join(", "))).fixed_by(format!(
+        Finding::problem(told!("systemd gave up on {}", units.join(", "))).fixed_by(format!(
             "systemctl --user reset-failed {0} && systemctl --user start {0}",
             units.join(" ")
         ))

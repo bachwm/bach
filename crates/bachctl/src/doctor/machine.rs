@@ -2,7 +2,7 @@ use std::cell::RefCell;
 use std::collections::BTreeMap;
 use std::ffi::OsString;
 use std::fs::OpenOptions;
-use std::io::{ErrorKind, Read};
+use std::io::{ErrorKind, Read, Write};
 use std::os::fd::AsFd;
 use std::os::unix::ffi::{OsStrExt, OsStringExt};
 use std::os::unix::fs::{MetadataExt, OpenOptionsExt, PermissionsExt};
@@ -38,6 +38,7 @@ const PACKAGED: &str = "/usr/bin";
 const TEMPLATES: &str = "/usr/share/bach/templates";
 const RUNS_NOT: &str = "no Bach runs";
 const INIT: u32 = 1;
+const MOST_REPORTS: u32 = 1_000;
 const NO_LOCK: &str = "by the settings that it runs with, Bach locks nothing by itself";
 
 pub type Variables = BTreeMap<OsString, OsString>;
@@ -123,6 +124,8 @@ pub enum Package {
     Portal,
     PortalWlr,
     PortalGtk,
+    PipewirePulse,
+    QtGtk,
     Slurp,
     Xwayland,
     Satellite,
@@ -136,6 +139,8 @@ impl Package {
             Package::Portal => ["xdg-desktop-portal"; 3],
             Package::PortalWlr => ["xdg-desktop-portal-wlr"; 3],
             Package::PortalGtk => ["xdg-desktop-portal-gtk"; 3],
+            Package::PipewirePulse => ["pipewire-pulse", "pipewire-pulse", "pipewire-pulseaudio"],
+            Package::QtGtk => ["qt6-base", "qt6-gtk-platformtheme", "qt6-qtbase-gui"],
             Package::Slurp => ["slurp"; 3],
             Package::Xwayland => ["xorg-xwayland", "xwayland", "xorg-x11-server-Xwayland"],
             Package::Satellite => ["xwayland-satellite"; 3],
@@ -232,9 +237,9 @@ impl Machine {
         }
     }
 
-    pub fn without_bach(&self, what: &str) -> Finding {
+    pub fn without_bach(&self, what: &'static str) -> Finding {
         let why = self.no_status().unwrap_or(RUNS_NOT);
-        Finding::not_checked(format!("{what}: {why}"))
+        Finding::not_known(what, why)
     }
 
     pub fn lock_check_failed(&self) -> bool {
@@ -433,6 +438,28 @@ impl Machine {
         Some(String::from_utf8_lossy(&bytes).into_owned())
     }
 
+    pub fn keeps(&self, folder: &Path, report: &str) -> Result<PathBuf, String> {
+        let mut number = 1_u32;
+        loop {
+            let path = folder.join(match number {
+                1 => "bach-report.txt".to_string(),
+                number => format!("bach-report-{number}.txt"),
+            });
+            let new = OpenOptions::new()
+                .write(true)
+                .create_new(true)
+                .mode(0o600)
+                .open(self.at(&path));
+            match new.and_then(|mut file| file.write_all(report.as_bytes())) {
+                Ok(()) => return Ok(path),
+                Err(error) if error.kind() == ErrorKind::AlreadyExists && number < MOST_REPORTS => {
+                    number = number.saturating_add(1);
+                }
+                Err(error) => return Err(format!("{}: {error}", path.display())),
+            }
+        }
+    }
+
     pub fn runs(&self, path: &Path) -> bool {
         std::fs::metadata(self.at(path))
             .is_ok_and(|found| found.is_file() && found.permissions().mode() & 0o111 != 0)
@@ -503,18 +530,21 @@ impl Machine {
 
     pub fn mends(&self, by_hand: &str) -> String {
         if self.is_packaged() {
-            "install the package `bach` again".to_string()
+            "install Bach again".to_string()
         } else {
             format!("in Bach's source folder: {by_hand}")
         }
     }
 
+    pub fn os_release(&self) -> String {
+        self.text(Path::new("/etc/os-release"))
+            .or_else(|| self.text(Path::new("/usr/lib/os-release")))
+            .unwrap_or_default()
+    }
+
     pub fn installs(&self, package: &Package) -> String {
         let [arch, debian, fedora] = package.names();
-        let about = self
-            .text(Path::new("/etc/os-release"))
-            .or_else(|| self.text(Path::new("/usr/lib/os-release")))
-            .unwrap_or_default();
+        let about = self.os_release();
         let kinds: Vec<&str> = about
             .lines()
             .filter_map(|line| {

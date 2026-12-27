@@ -18,6 +18,7 @@ pub struct Finding {
     pub text: String,
     pub keys: String,
     pub found: Option<usize>,
+    pub waits: bool,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -26,6 +27,7 @@ pub(crate) struct Search {
     inside: BTreeMap<WindowId, String>,
     chosen: Option<Chosen>,
     on: Option<OutputId>,
+    asked: bool,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -51,6 +53,7 @@ impl Search {
     pub(crate) fn clears(&mut self) {
         self.typed.clear();
         self.chosen = None;
+        self.asked = false;
     }
 
     fn text(&self) -> String {
@@ -92,7 +95,7 @@ fn fits(text: &str, words: &[String]) -> Option<bool> {
 
 impl Wm {
     pub fn typed(&mut self, typed: Typed, inside: impl FnOnce() -> BTreeMap<WindowId, String>) {
-        if !self.is_open() {
+        if !self.is_typing() {
             return;
         }
         let search = &mut self.overview.search;
@@ -115,6 +118,17 @@ impl Wm {
         self.led(false, |wm| wm.wished(Wm::comes_to_a_hit));
     }
 
+    pub(crate) fn is_typing(&self) -> bool {
+        let waits = self.settings.bindings.search_waits();
+        self.is_open() && (self.overview.search.asked || !waits)
+    }
+
+    pub(crate) fn search_begins(&mut self) {
+        self.overview_opens();
+        self.overview.search.clears();
+        self.overview.search.asked = true;
+    }
+
     pub fn finding(&self) -> Option<Finding> {
         let search = self.is_open().then_some(&self.overview.search)?;
         let shows = |id: &OutputId| {
@@ -126,6 +140,7 @@ impl Wm {
             text: search.text(),
             keys: search.keys(),
             found: self.hits().map(|hits| hits.len()),
+            waits: !self.is_typing(),
         })
     }
 
@@ -254,7 +269,13 @@ impl Wm {
         if self.puts_back() {
             return;
         }
-        if self.overview.search.typed.is_empty() {
+        let waits = self.settings.bindings.search_waits();
+        if waits && self.overview.search.asked {
+            self.overview.search.asked = false;
+            if self.finds_nothing() {
+                self.overview.search.clears();
+            }
+        } else if waits || self.overview.search.typed.is_empty() {
             self.turn_overview();
         } else {
             self.overview.search.clears();

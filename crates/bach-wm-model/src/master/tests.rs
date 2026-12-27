@@ -1,4 +1,5 @@
 use super::*;
+use crate::dwindle::pushed;
 use crate::geometry::{EDGE_BOTTOM, EDGE_LEFT, EDGE_RIGHT, EDGE_TOP};
 
 const AREA: Rect = Rect::new(10, 10, 1900, 1060);
@@ -41,10 +42,10 @@ fn stack_heights_add_up_to_the_area() {
 
 #[test]
 fn the_share_stays_between_a_tenth_and_nine_tenths() {
-    assert_eq!(shared(500_000, 40, 1900), 521_052);
-    assert_eq!(shared(500_000, -100_000, 1900), 100_000);
-    assert_eq!(shared(500_000, 100_000, 1900), 900_000);
-    assert_eq!(shared(500_000, 40, 0), 500_000);
+    assert_eq!(pushed(500_000, 40, 1900), 521_053);
+    assert_eq!(pushed(500_000, -100_000, 1900), 100_000);
+    assert_eq!(pushed(500_000, 100_000, 1900), 900_000);
+    assert_eq!(pushed(500_000, 40, 0), 500_000);
     let tiles = layout(&[w(1), w(2)], AREA, 0, 5_000_000);
     assert_eq!(tiles[0].rect.width, 1710);
 }
@@ -78,7 +79,7 @@ fn ten_steps_on_a_wide_screen_move_the_edge_by_ten_steps() {
     let before = layout(&[w(1), w(2)], wide, 0, DEFAULT_SHARE)[0].rect.width;
     let mut share = DEFAULT_SHARE;
     for _ in 0..10 {
-        share = shared(share, 40, wide.width);
+        share = pushed(share, 40, wide.width);
     }
     let after = layout(&[w(1), w(2)], wide, 0, share)[0].rect.width;
     assert!((after - before - 400).abs() <= 1, "{before} {after}");
@@ -101,6 +102,6 @@ fn gaps_too_big_for_the_screen_shrink_so_every_tile_stays_inside() {
     let tiles = layout(&windows, small, 200, DEFAULT_SHARE);
     assert!(inside(small, &tiles), "{tiles:?}");
     let narrow = Rect::new(10, 10, 780, 580);
-    let tiles = layout(&windows[..2], narrow, 200, *SHARE_RANGE.end());
+    let tiles = layout(&windows[..2], narrow, 200, *RATIO_RANGE.end());
     assert!(inside(narrow, &tiles), "{tiles:?}");
 }

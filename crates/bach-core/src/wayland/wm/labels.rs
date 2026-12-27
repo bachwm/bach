@@ -1,16 +1,17 @@
 use std::collections::BTreeSet;
 
-use bach_model::{Label, LabelId, Mark, PlaceId, Point, Why, WindowId, Wish};
+use bach_model::{Label, LabelId, Line, Mark, PlaceId, Point, Why, WindowId, Wish};
 use smithay::reexports::wayland_server::backend::ClientId;
 use smithay::reexports::wayland_server::protocol::wl_surface::WlSurface;
 use smithay::reexports::wayland_server::{
-    Client, DataInit, Dispatch, DisplayHandle, New, Resource,
+    Client, DataInit, Dispatch, DisplayHandle, New, Resource, WEnum,
 };
 use smithay::wayland::compositor::give_role;
 
 use super::super::Server;
 use super::super::held::SURFACES;
 use super::super::protocol::server::bach_wm_label_v1::{self, BachWmLabelV1};
+use super::super::protocol::server::bach_wm_window_v1::Line as Lit;
 
 const LABELS: usize = SURFACES;
 const ROLE: &str = "bach_wm_label_v1";
@@ -69,6 +70,19 @@ impl Server {
         let said = self.wm.rounds.wish(Wish::Workspaces);
         if said.is_empty() && self.wm.in_control() {
             self.wm.workspaces.mark(window, mark);
+        }
+        self.wm_hears(said);
+    }
+
+    pub(super) fn wm_lights(&mut self, window: WindowId, line: WEnum<Lit>, light: Mark) {
+        let line = match line {
+            WEnum::Value(Lit::First) => Line::First,
+            WEnum::Value(Lit::Second) => Line::Second,
+            _ => return,
+        };
+        let said = self.wm.rounds.wish(Wish::Workspaces);
+        if said.is_empty() && self.wm.in_control() {
+            self.wm.workspaces.light(window, line, light);
         }
         self.wm_hears(said);
     }

@@ -98,7 +98,7 @@ impl Kind {
             more => format!(" and {more} more"),
         };
         let names: Vec<&str> = names.into_iter().take(SHOWN).collect();
-        let finding = Finding::warning(format!(
+        let finding = Finding::warning(told!(
             "every program you run can read what is typed on {}{more}, also your password at the lock, because your account may read {}",
             names.join(", "),
             file.display()
@@ -114,6 +114,6 @@ pub fn that_can_be_read(machine: &Machine) -> Vec<Finding> {
         .filter_map(|kind| kind.warning(&kind.look(machine, &mut unclear)))
         .collect();
     let unclear = unclear.first();
-    findings.extend(unclear.map(|why| Finding::not_checked(format!("{MAY_READ}: {why}"))));
+    findings.extend(unclear.map(|why| Finding::not_checked(told!("{MAY_READ}: {why}"))));
     findings
 }
