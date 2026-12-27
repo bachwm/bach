@@ -237,16 +237,18 @@ fn in_a_row_that_colour_fills_what_is_on_the_screen() {
     for tile in &mut tiles {
         tile.filled = true;
     }
+    tiles.push(icon(88.0, "wobble", false));
     let mut label = with(tiles, Stands::Focused);
-    label.inside = (20.0, 110.0);
-    label.view = Some((50.0, 50.0));
+    label.inside = (20.0, 88.0);
+    label.view = Some((50.0, 60.0));
     let (picture, written) = chips(label, inverted());
     assert_eq!(at(&picture, 47, 19), [0, 0, 0, 255]);
     assert_eq!(at(&picture, 75, 5), [0, 0, 255, 255]);
     assert_eq!(at(&picture, 75, 19), [0, 0, 255, 255]);
     assert_eq!(at(&picture, 105, 19), [0, 0, 0, 255]);
     let inks: Vec<Ink> = written.iter().map(|one| one.ink).collect();
-    assert_eq!(inks, [Ink::Of(QUIET), Ink::Of(QUIET), Ink::Of(DARK)]);
+    let quiet = Ink::Of(QUIET);
+    assert_eq!(inks, [quiet, quiet, Ink::Of(DARK), quiet]);
 }
 
 #[test]

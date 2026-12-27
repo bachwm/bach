@@ -210,7 +210,8 @@ impl Palette {
     }
 
     fn lit(&self, label: &Label, x: f64) -> bool {
-        let inside = |(from, wide)| (from..from + wide).contains(&x);
+        let (first, last) = label.strip();
+        let inside = |(from, wide)| (first.max(from)..last.min(from + wide)).contains(&x);
         self.active(label).is_some() && label.view.is_none_or(inside)
     }
 

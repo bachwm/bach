@@ -17,7 +17,7 @@ Many bars also write a character between the number of a workspace and its icons
 ## Decision
 
 1. **`bach_active_workspace` fills the box in focus.** Its line is then not drawn. A workspace that is seen on a monitor without the focus keeps its pale line.
-2. **In a scrolling row it fills the part that is on the screen,** at the full height of the box, and the frame is not drawn. The rest of the box keeps `bach_workspace`.
+2. **In a scrolling row it fills the part that is on the screen,** at the full height of the box, and the frame is not drawn. The rest of the box keeps `bach_workspace`, which also shines through a colour that is partly clear.
 3. **`bach_active_text` and `bach_active_icon` count on that colour only.** The number of a scrolling row stands beside it and keeps `bach_workspace_text`. An icon changes its colour when its middle comes onto the filled part. Without these two names, the usual colours count.
 4. **`bach_window`, `bach_focused` and `bach_focused_icon` stay as they are.** For an inverted look a person makes the first two transparent; `widget.jsonc` has the whole example.
 5. **`separator`, one character, stands between the number or name and the icons.** A box without windows has none. More than one character is left out with a line in Waybar's log.

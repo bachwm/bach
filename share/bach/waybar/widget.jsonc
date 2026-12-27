@@ -50,7 +50,7 @@
 
         // One character between the number and the icons, such as ":". A workspace
         // without windows has none.
-        // "separator": ""
+        // "separator": "",
 
         // An icon of your own choice for an app, by a pattern for its app id:
         // the name of an icon or up to four letters.
