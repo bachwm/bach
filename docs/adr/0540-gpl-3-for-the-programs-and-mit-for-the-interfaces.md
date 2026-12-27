@@ -1,6 +1,6 @@
 # 0540: GPL 3 for the programs, MIT for the interfaces
 
-Status: Accepted
+Status: Accepted, partly superseded by 0706 (rule 5: contributions are open and need no agreement)
 
 ## Context
 

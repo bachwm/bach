@@ -191,11 +191,11 @@ Bach's tests break things on purpose:
 
 [BUILDING.md](BUILDING.md) explains how to run them. The [failure model](docs/adr/0013-failure-model.md) describes what should survive which failure.
 
-## Feedback
+## Feedback and contributions
 
 Bug reports, hardware testing and feedback are welcome. Attach the file that `bachctl doctor report` creates to your [bug report](https://github.com/bachwm/bach/issues/new?template=bug.md). Please [report security vulnerabilities privately](SECURITY.md).
 
-Code contributions are currently closed while the project stabilises.
+Code and documentation are welcome too. [CONTRIBUTING.md](CONTRIBUTING.md) shows how to start.
 
 ## Roadmap
 
