@@ -1,19 +1,17 @@
 # RFC 0057 in plain words: a main screen
 
-## The problem
+## Choosing a main screen
 
-You unplug a monitor. Its workspaces have to go somewhere, and today they go to the screen that has been plugged in the longest. You cannot see which one that is, and you cannot change it.
+When you unplug a monitor, its workspaces move to the main screen. If you have not chosen one, Bach uses the screen that has been connected the longest.
 
-For example, you start the laptop, then put it on the dock with the big and the small Dell. You pull the small Dell's cable. Its workspaces land on the laptop's screen, because the laptop was there first, although the big Dell is right in front of you.
+For example, dock a laptop with two external monitors. Choose the larger monitor as main. When you unplug the smaller one, its workspaces move to the larger monitor even though the laptop panel was connected first.
 
-## The idea
+## What follows the main screen
 
-You name one screen the main one. **Things that have no better place go there.**
+**Things that have no better place go there.**
 
-- When a monitor leaves, its workspaces go to the main screen. When it returns, they go home, as today.
+- When a monitor leaves, its workspaces go to the main screen. When it returns, they go home.
 - After a login, the focus and the mouse start there. The workspace you see there is the lowest one you tied to that screen. If you tied none, it is the lowest one that was there before. If there was none either, it is the lowest one that is free, such as workspace 1 at the very first login.
-
-If you never name one, workspaces go where they go now: to the screen that has been there the longest.
 
 ## What does not change
 
@@ -41,14 +39,14 @@ As with every change of the screens, Bach asks whether to keep it.
 
 Bach works out which screen is the main one and tells the window manager. `bach-wm` then puts the workspaces there. So another window manager, or somebody else's settings window, can use it as well as ours do.
 
-## The order of work
+## Where to find the setting
 
-1. The line in `config.kdl`, and all that it does. This already solves the case that started it.
+1. The `config.kdl` file.
 2. `bachctl` and the interface for other programs.
-3. The settings window. You see pictures first.
+3. The display settings window.
 4. The login screen's own settings file.
 
 ## Two questions, and their answers
 
 1. **Should "Make main" ask "Keep these settings?" like every other change?** Yes, so that all changes work the same way. It is one more click, although nothing can go dark here.
-2. **You move a workspace by hand while its monitor is unplugged. Should it go home when the monitor returns?** Today it stays where you put it. It stays so: "what I moved stays" is easy to remember, and with a main screen you will need to move them less often.
+2. **If you move a workspace by hand while its monitor is unplugged, does it go back when the monitor returns?** No. Moving it gives it a new home.

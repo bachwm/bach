@@ -1,6 +1,11 @@
 # Contracts for lock and login programs
 
-This page belongs to [RFC 0055](rfc.md), which is being built. So far `plain` works (ADR 0383), and `guarded 1` (ADR 0390, 0392, 0394), which `bach-lock` speaks (ADR 0397), with the picture for the login screen (ADR 0607) and without the finger. `bachctl lock check` is built too (ADR 0452). Bach's own lock stands in as the tables below say (ADR 0450), unless Bach found out beforehand that this computer cannot check a password (ADR 0451). Of `login 1` there are the guard (ADR 0591) `bach-login`, which speaks it (ADR 0592), and `bach --login`, which starts both (ADR 0596). It hands over the picture of whoever logged in last (ADR 0607). It is written for someone who wants to make a lock screen or a login screen of their own for Bach. `bach-lock` and `bach-login` are made from this page too, and have no other way in. When the steps that build it are done, the page joins `docs/interfaces.md` ([RFC 0056](../0056-interfaces-for-other-programs/rfc.md)).
+This [RFC 0055](rfc.md) guide describes how to write a lock or login screen. Bach’s own programs use the same interfaces. See [the interface list](../../interfaces.md) for their stability and [the RFC status](rfc.md#status) for progress.
+
+- `plain` lock programs check credentials themselves (ADR 0383).
+- `bach-lock` uses `guarded 1` (ADR 0390, 0392, 0394, 0397). Fingerprint messages below describe planned support.
+- `bachctl lock check` checks the setup (ADR 0452). Fallback depends on the configured policy and whether the machine can check passwords (ADR 0450, 0451).
+- `bach --login` starts the guard and `bach-login` with `login 1` (ADR 0591, 0592, 0596). The optional login background uses the last user’s picture (ADR 0607).
 
 This page is under the MIT licence ([LICENSE-MIT](../../../LICENSE-MIT)). The code it points to in `xtask` is under the GPL like the rest of Bach (ADR 0540).
 
@@ -43,12 +48,12 @@ This stands in `config.kdl`. For a login program, `/etc/bach/login.kdl` has a `l
 | Another program that asks for the lock is refused | Yes | |
 | The session is locked before the machine sleeps | Yes | |
 | No key that was pressed at the lock reaches an app after the opening | Yes | |
-| Nobody is offered the clipboard, and screenshots are refused | Yes | |
-| Only the right password or an allowed finger opens | The program decides | Yes |
+| The lock program cannot read or set either clipboard, and screenshots are refused | Yes | |
+| Only the right password or a permitted fingerprint (planned) opens | The program decides | Yes |
 | Wrong tries are counted, and the waits hold over a restart | No | Yes |
 | An answer from before a sleep opens nothing | Bach ends the program at every sleep | Yes |
 | Each password is checked by a new process that ends after one try | No | Yes |
-| A finger counts only by the rules of the RFC, and `bachctl lock no-finger` keeps it out | No | Yes |
+| Planned: a finger counts only by the rules of the RFC, and `bachctl lock no-finger` keeps it out | No | Yes |
 | A program that hangs is noticed | No, the person presses `Ctrl+Alt+Shift+Return` | Yes |
 | A program that does not fit is noticed while the session is open | Only when it is not there | Yes |
 

@@ -2,7 +2,7 @@
 
 ## Status
 
-Accepted, and being built step by step. Steps 1 to 3 and 5 to 7, the first part of step 8, and step 9 of the [plan](#implementation-plan) are built (ADR 0461, 0550 to 0559, 0582, 0586). The public place opens with the repository. [`plain-words.md`](plain-words.md) is the short version and is reviewed with it. Each step of the plan brings its own ADR.
+Accepted, and being built step by step. Steps 1 to 3 and 5 to 7, the first part of step 8, and step 9 of the [plan](#implementation-plan) are built (ADR 0461, 0550 to 0559, 0582, 0586). See the [release guide](../../release.md) for publication steps. [`plain-words.md`](plain-words.md) is the short version and is reviewed with it. Each step of the plan brings its own ADR.
 
 This much is decided:
 

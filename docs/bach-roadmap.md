@@ -2,7 +2,8 @@
 
 **Project:** Bach WM  
 **Component:** `bach-core`  
-**Status:** Proposed engineering roadmap  
+**Status:** Original engineering plan with milestone notes. See the [current roadmap](../README.md#roadmap) for release priorities.
+
 **Foundation:** Rust, Smithay  
 **Immediate scope:** M0–M4, with an early real-client survival test  
 **Long-term scope:** M5–M8, providing infrastructure for an external window manager
@@ -58,7 +59,7 @@ The compositor must provide the mechanisms needed by these future components, in
 
 Use a single Rust workspace for the initial project and independent executables for desktop components. Standard Wayland protocols are preferred so third-party utilities and window managers can be used without depending on the Bach ecosystem. The core must not depend on the presence of `bach-wm`, `bachpaper`, `bachidle` or `bachlock`. A future screen locker must not own the compositor's security state: the session remains locked if the locker crashes.
 
-The component names are proposed public names. Check repository, package and executable name availability before publication. These naming decisions do not expand the immediate M0–M4 scope.
+The component names are proposed public names. The original plan called for checking repository, package and executable names before publication. These naming decisions do not expand the immediate M0–M4 scope.
 
 ## 2. High-level architecture
 
@@ -430,7 +431,7 @@ The default response to a recoverable error must not be a compositor restart. A 
 | T4.06 | GPU allocation fails | No compositor crash | For the CPU-drawn buffers of today (ADR 0107): a buffer missing at a lighting fails the lighting, which is retried with backoff (`a_mode_set_that_keeps_failing_backs_off_and_recovers`); a buffer missing for a frame fails the frame, and three in a row set the screen up again, up to being put aside (`a_screen_whose_frames_keep_failing_after_every_new_start_is_put_aside`). Not in the VM: VKMS never refuses a buffer. Not yet: GPU buffers |
 | T4.07 | Device disappears during rendering | Affected resources retired safely | Simulation: `a_replaced_card_is_reset_and_every_monitor_is_lit_again`, `an_answer_from_the_old_card_changes_nothing`. VM: the imaginary card switched off and on with the test app connected (ADR 0041, 0042) |
 | T4.08 | Persistent output failure | Output quarantined | Put aside once the quick retries are used up, said by `bachctl status` and the black box (ADR 0102). Simulation: `a_screen_is_quarantined_only_once_its_quick_retries_are_used_up`, `a_quarantined_screen_lights_at_its_slow_retry_and_leaves_the_quarantine`, `a_vt_switch_ends_the_quarantine`, `a_replugged_monitor_starts_outside_the_quarantine`, `a_screen_that_keeps_stalling_is_quarantined_while_it_is_not_shown`; the bounded retries by `a_mode_set_that_keeps_failing_backs_off_and_recovers`, `a_link_that_stays_broken_is_relit_less_and_less_often`. Driver: `a_screen_that_keeps_failing_is_put_aside_said_so_and_taken_back_once_lit`. `bachctl output retry` tries every monitor that is put aside again at once (ADR 0106): `a_retry_asked_for_lights_a_screen_that_is_put_aside_at_once`, `a_retry_asked_for_gives_the_screen_its_quick_retries_again`, `a_retry_asked_for_does_nothing_for_a_screen_that_is_not_put_aside`, `a_retry_asked_for_while_the_session_is_away_does_nothing`, `a_retry_asked_for_forgets_the_stalls_of_a_screen_that_is_put_aside`; driver: `a_retry_asked_for_lights_a_screen_put_aside_without_a_wait_and_says_so`; VM: the command is answered |
-| T4.09 | Recoverable GPU context loss | Rendering restored | Not yet: Bach does not draw with the GPU |
+| T4.09 | Recoverable GPU context loss | Rendering restored | See the GPU recovery notes below for context recreation and CPU fallback |
 | T4.10 | KVM switching stress test | Session remains operational | Real screens: a laptop with a KVM switch, not run yet |
 
 The simulation tests are in `crates/bach-test/tests`.

@@ -5,7 +5,7 @@ Welcome, and thank you for looking in here. Bach gets better with every person w
 ## Ways to help
 
 - **Try Bach on your computer** and [tell us how it went](https://github.com/bachwm/bach/discussions). Docks, unusual monitors and AMD graphics are especially interesting, and "it just works" is useful news too.
-- **Report a bug.** Attach the file that `bachctl doctor report` creates to your [bug report](https://github.com/bachwm/bach/issues/new?template=bug.md). [Security problems](SECURITY.md) go to us privately.
+- **Report a bug.** Run `bachctl doctor report`, review the file, then attach it to your [bug report](https://github.com/bachwm/bach/issues/new?template=bug.md). [Security problems](SECURITY.md) go to us privately.
 - **Suggest something,** or ask for something on the [roadmap](README.md#roadmap) sooner, in the [discussions](https://github.com/bachwm/bach/discussions).
 - **Improve the documentation.** If a sentence confused you, it will confuse others. Small corrections are welcome.
 - **Write code.** Bug fixes, tests and features are all welcome.

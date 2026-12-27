@@ -1,4 +1,4 @@
-# Giving out Bach
+# Releasing Bach
 
 How a version of Bach becomes packages that somebody else can install, and what that person does. Only for Arch Linux so far (RFC 0054, ADR 0582). The public place is the release page of `bachwm/bach` on GitHub (ADR 0586).
 
@@ -89,7 +89,7 @@ Then they log out, choose "Bach" at the login screen, and have the desktop. `sud
 
 In the folder of the version before, the line with `sed` and the last line again, all packages of Bach together. When Bach then says that a line of a settings file cannot be used, that line came with the newer version. Bach starts without it, and nothing in the file is changed.
 
-## When the repository is public
+## Updating Bach through pacman
 
 A person adds this to `/etc/pacman.conf`, after the key, and `sudo pacman -Syu` updates Bach with everything else:
 

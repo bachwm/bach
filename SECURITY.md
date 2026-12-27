@@ -1,9 +1,9 @@
 # Security
 
-Bach draws the lock screen, reads every key and keeps apps apart from each other. If you found a way around any of that, please do not open a public issue.
+Bach handles keyboard input, locks the session and isolates applications. Please report suspected security problems privately.
 
-Report it at [github.com/bachwm/bach/security/advisories/new](https://github.com/bachwm/bach/security/advisories/new). Only the maintainers see it there. Say which version you have (`bach --version`), what you did and what happened. You get an answer there, and when it is repaired, the release says so and names you if you want.
+[Send a private report on GitHub](https://github.com/bachwm/bach/security/advisories/new). Include your Bach version (`bach --version`), what you did and what happened. The maintainers will reply there. When a fix ships, the release notes will credit you if you wish.
 
-Bach is a beta. Repairs go into the newest version only.
+During the beta, only the latest version receives security fixes.
 
-What Bach's lock and login protect against, and what they do not, stands in [the RFC about them](docs/rfc/0055-lock-screen-and-login-manager/attacks.md).
+The [lock and login review](docs/rfc/0055-lock-screen-and-login-manager/attacks.md) describes the design, implemented protections and known limits.
