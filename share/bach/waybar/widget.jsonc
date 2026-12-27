@@ -14,6 +14,16 @@
 //     @define-color bach_focused_icon red;
 // with the names bach_workspace, bach_workspace_text, bach_edge, bach_window,
 // bach_icon, bach_focused, bach_focused_icon, bach_urgent and bach_view.
+//
+// Three more names fill the box in focus with a colour, instead of the line
+// around it. In a scrolling row the colour fills the part that is on the screen,
+// instead of the frame. A light box with dark icons and a red one in focus:
+//     @define-color bach_active_workspace #cdd6f4;
+//     @define-color bach_active_text #2f354a;
+//     @define-color bach_active_icon #2f354a;
+//     @define-color bach_window transparent;
+//     @define-color bach_focused transparent;
+//     @define-color bach_focused_icon #e64553;
 {
     "cffi/bach-workspaces": {
         "module_path": "/usr/lib/bach/libbach_map.so",
@@ -36,7 +46,11 @@
         // How thick the line around the box in focus is, from 0 to 8. 0 is no
         // line. The frame in a scrolling row is as thick, from 1 to 2. In a low
         // box the line takes at most a quarter of the height.
-        // "edge": 1.5
+        // "edge": 1.5,
+
+        // One character between the number and the icons, such as ":". A workspace
+        // without windows has none.
+        // "separator": ""
 
         // An icon of your own choice for an app, by a pattern for its app id:
         // the name of an icon or up to four letters.

@@ -480,6 +480,9 @@ impl Plug {
         };
         Own {
             workspace: named(c"bach_workspace"),
+            active: named(c"bach_active_workspace"),
+            active_text: named(c"bach_active_text"),
+            active_icon: named(c"bach_active_icon"),
             text: named(c"bach_workspace_text"),
             edge: named(c"bach_edge"),
             window: named(c"bach_window"),

@@ -80,19 +80,22 @@ is_like() {
 shows_all() {
   is_ready
   shows usual '{}'
-  shows written '{ "radius": 8, "spacing": 6, "icon-size": 16, "height": 30, "edge": 1.5 }'
+  shows written '{ "radius": 8, "spacing": 6, "icon-size": 16, "height": 30, "edge": 1.5, "separator": "" }'
   is_like usual written || fails "the usual values written down look different"
   local one
   for one in radius:0 spacing:20 icon-size:22 height:20 edge:4; do
     shows "${one%:*}" "{ \"${one%:*}\": ${one#*:} }"
     ! is_like usual "${one%:*}" || fails "${one%:*} changes nothing"
   done
+  shows separator '{ "separator": ":" }'
+  ! is_like usual separator || fails "separator changes nothing"
   shows low-and-thick '{ "height": 16, "edge": 8 }'
-  shows senseless '{ "radius": -4, "spacing": "wide", "icon-size": 1000, "height": [1], "edge": null }'
+  shows senseless '{ "radius": -4, "spacing": "wide", "icon-size": 1000, "height": [1], "edge": null, "separator": "and" }'
   is_like usual senseless || fails "values without sense change the bar"
   for one in radius spacing icon-size height edge; do
     grep -q "bach-map: \`$one\` is a number from" "$own/senseless/log" || fails "the log does not name $one"
   done
+  grep -q 'bach-map: `separator` is one character' "$own/senseless/log" || fails "the log does not name separator"
   [ "$(grep -c 'bach-map: ' "$own/usual/log")" = 0 ] || fails "the log names a setting that nobody wrote"
 }
 

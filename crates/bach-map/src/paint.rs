@@ -155,6 +155,9 @@ type Shade = [f32; 4];
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct Own {
     pub workspace: Option<Shade>,
+    pub active: Option<Shade>,
+    pub active_text: Option<Shade>,
+    pub active_icon: Option<Shade>,
     pub text: Option<Shade>,
     pub edge: Option<Shade>,
     pub window: Option<Shade>,
@@ -202,6 +205,15 @@ impl Palette {
         self.own.urgent.unwrap_or(URGENT_SHARE)
     }
 
+    fn active(&self, label: &Label) -> Option<Shade> {
+        self.own.active.filter(|_| label.stands == Stands::Focused)
+    }
+
+    fn lit(&self, label: &Label, x: f64) -> bool {
+        let inside = |(from, wide)| (from..from + wide).contains(&x);
+        self.active(label).is_some() && label.view.is_none_or(inside)
+    }
+
     fn name(&self, label: &Label) -> Ink {
         let share = if label.stands == Stands::Hidden {
             HIDDEN_TEXT
@@ -211,7 +223,8 @@ impl Palette {
         Ink::Of(if label.urgent {
             self.urgent()
         } else {
-            self.own.text.unwrap_or_else(|| self.part(share))
+            let lit = self.own.active_text.filter(|_| self.lit(label, 0.0));
+            lit.or(self.own.text).unwrap_or_else(|| self.part(share))
         })
     }
 
@@ -227,7 +240,9 @@ impl Palette {
         Ink::Of(if tile.urgent {
             self.urgent()
         } else {
-            self.own.icon.unwrap_or_else(|| self.part(share))
+            let middle = tile.x + tile.sign_at;
+            let lit = self.own.active_icon.filter(|_| self.lit(label, middle));
+            lit.or(self.own.icon).unwrap_or_else(|| self.part(share))
         })
     }
 }
@@ -269,7 +284,10 @@ fn chip(
         width: label.width,
         height,
     };
-    let chip = palette.own.workspace.unwrap_or_else(|| palette.part(CHIP));
+    let active = palette.active(label);
+    let chip = active.filter(|_| label.view.is_none());
+    let chip = chip.or(palette.own.workspace);
+    let chip = chip.unwrap_or_else(|| palette.part(CHIP));
     fills(pixels, (whole, shape.radius), flat(chip), to, None);
     let mut written = vec![Written {
         text: label.text.clone(),
@@ -288,6 +306,16 @@ fn chip(
     let clip = label
         .view
         .and_then(|_| mask(pixels, (inside, shape.tile_radius()), to));
+    if let (Some(active), Some((x, width))) = (active, label.view) {
+        let view = Area { x, width, ..whole };
+        fills(
+            pixels,
+            (view, shape.radius),
+            flat(active),
+            to,
+            clip.as_ref(),
+        );
+    }
     for tile in label.tiles.iter().filter(|tile| label.holds(tile)) {
         let clip = clip.as_ref().filter(|_| tile.filled);
         let area = Area {
@@ -334,7 +362,7 @@ fn chip(
             }
         }
     }
-    if let Some((x, width)) = label.view {
+    if let (None, Some((x, width))) = (active, label.view) {
         let inset = shape.view_inset(height);
         let view = Area {
             x,
@@ -354,6 +382,7 @@ fn chip(
     }
     let edge = match (label.stands, palette.own.edge) {
         (Stands::Hidden, _) => None,
+        (Stands::Focused, _) if active.is_some() => None,
         (Stands::Focused, Some(edge)) => flat(edge),
         (Stands::Focused, None) => gradient(whole, palette.colours.focus),
         (Stands::Shown, _) => flat(palette.part(SHOWN_EDGE)),

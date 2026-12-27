@@ -136,6 +136,21 @@ fn each_workspace_of_the_monitor_is_one_label_with_an_icon_for_each_window() {
 }
 
 #[test]
+fn a_separator_stands_after_the_number_where_icons_follow() {
+    let shape = Shape {
+        separator: Some(':'),
+        ..Shape::default()
+    };
+    let spaces = vec![space(1, DESK), space(3, DESK)];
+    let told = signed(&told(3, spaces, vec![tenant(1, 3, 100.0, 500.0)]));
+    let wide = |text: &str| text.len() as f64 * 8.0;
+    let row = Row::of(&told, shape, (CORNER, 38.0), wide).unwrap();
+    let texts: Vec<&str> = row.labels.iter().map(|label| label.text.as_str()).collect();
+    assert_eq!(texts, ["1", "3:"]);
+    assert_eq!(row.labels[1].tiles[0].x, 32.0);
+}
+
+#[test]
 fn the_space_between_boxes_and_the_size_of_the_icons_can_be_chosen() {
     let row = |shape| {
         let spaces = vec![space(1, DESK), scrolling(3)];

@@ -13,6 +13,7 @@ pub struct Shape {
     pub icon: f64,
     pub height: Option<f64>,
     pub edge: f64,
+    pub separator: Option<char>,
 }
 
 impl Default for Shape {
@@ -23,6 +24,7 @@ impl Default for Shape {
             icon: ICON,
             height: None,
             edge: 1.5,
+            separator: None,
         }
     }
 }
@@ -48,6 +50,17 @@ impl Shape {
             icon: number("icon-size", 8.0, 64.0).unwrap_or(usual.icon),
             height: number("height", SMALLEST, 100.0),
             edge: number("edge", 0.0, 8.0).unwrap_or(usual.edge),
+            separator: value("separator").and_then(|written| {
+                let written = written.trim();
+                let mut letters = written.chars();
+                let one = letters.next().filter(|_| letters.next().is_none());
+                if one.is_none() && !written.is_empty() {
+                    troubles.push(format!(
+                        "`separator` is one character, and not {written}; there is none"
+                    ));
+                }
+                one
+            }),
         };
         (shape, troubles)
     }
@@ -109,6 +122,7 @@ mod tests {
             ("icon-size", " 20 "),
             ("height", "24"),
             ("edge", "2.5"),
+            ("separator", ":\n"),
         ]);
         assert!(troubles.is_empty(), "{troubles:?}");
         let expected = Shape {
@@ -117,6 +131,7 @@ mod tests {
             icon: 20.0,
             height: Some(24.0),
             edge: 2.5,
+            separator: Some(':'),
         };
         assert_eq!(shape, expected);
         let one = read(&[("spacing", "0")]).0;
@@ -130,9 +145,16 @@ mod tests {
             let start = format!("// \"{key}\": ");
             let mut lines = SHOWN.lines().map(str::trim);
             let line = lines.find_map(|line| line.strip_prefix(&start))?;
-            Some(line.trim_end_matches(','))
+            Some(line.trim_end_matches(',').trim_matches('"'))
         };
-        for key in ["radius", "spacing", "icon-size", "height", "edge"] {
+        for key in [
+            "radius",
+            "spacing",
+            "icon-size",
+            "height",
+            "edge",
+            "separator",
+        ] {
             assert!(shown(key).is_some(), "{key}");
         }
         let written = Shape {
@@ -154,6 +176,8 @@ mod tests {
             assert!(trouble.contains("`radius`") && trouble.contains("0 to 50"));
             assert!(trouble.contains(senseless));
         }
+        let (shape, troubles) = read(&[("separator", "::")]);
+        assert_eq!((shape, troubles.len()), (Shape::default(), 1));
         let (shape, troubles) = read(&[("height", "15"), ("icon-size", "65")]);
         assert_eq!((shape, troubles.len()), (Shape::default(), 2));
     }
