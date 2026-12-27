@@ -19,8 +19,8 @@
 @define-color bach_active_workspace alpha(@bach_start, 0.22);
 @define-color bach_active_text @bach_strong;
 @define-color bach_active_icon @bach_strong;
-@define-color bach_window transparent;
-@define-color bach_focused transparent;
+@define-color bach_window alpha(@bach_strong, 0.08);
+@define-color bach_focused alpha(@bach_start, 0.28);
 @define-color bach_focused_icon @bach_start;
 
 * {

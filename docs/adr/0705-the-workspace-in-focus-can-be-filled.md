@@ -1,6 +1,6 @@
 # 0705: The workspace in focus can be filled with a colour
 
-Status: Accepted. Adds to 0436 and 0554.
+Status: Accepted, partly superseded by 0707 (Bach's own bar no longer keeps its look). Adds to 0436 and 0554.
 
 ## Context
 
