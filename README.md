@@ -1,8 +1,11 @@
 <div align="center">
 
-<img src="docs/pictures/logo.svg" width="110" alt="Bach's logo">
-
-# Bach
+<h1>
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/pictures/logo-dark.svg">
+    <img src="docs/pictures/logo-light.svg" width="240" alt="Bach">
+  </picture>
+</h1>
 
 **A tiling Wayland desktop built to keep your session alive**
 
