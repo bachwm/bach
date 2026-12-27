@@ -157,10 +157,13 @@ fn label(
     });
     let name = space.name.as_ref();
     let name = name.map(|name| name.chars().filter(|letter| !letter.is_control()));
-    let text = name.map_or_else(
+    let mut text = name.map_or_else(
         || space.number.to_string(),
         |name| name.take(MOST_NAME).collect(),
     );
+    if !tenants.is_empty() {
+        text.extend(shape.separator);
+    }
     let after = BEFORE + wide(&text).max(0.0);
     let from = after + BESIDE;
     let contents = match (space.scrolls, space.shown) {

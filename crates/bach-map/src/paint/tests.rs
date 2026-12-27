@@ -194,6 +194,63 @@ fn the_colours_of_the_bar_s_own_style_come_first() {
     assert_eq!(written[1].ink, Ink::Of([1.0, 0.0, 0.0, 1.0]));
 }
 
+const LIGHT: [f32; 4] = [1.0, 0.0, 0.0, 1.0];
+const DARK: [f32; 4] = [0.0, 0.0, 1.0, 1.0];
+const QUIET: [f32; 4] = [0.0, 1.0, 0.0, 1.0];
+
+fn inverted() -> Own {
+    let clear = Some([0.0; 4]);
+    Own {
+        active: Some(LIGHT),
+        active_text: Some(DARK),
+        active_icon: Some(DARK),
+        workspace: Some([0.0, 0.0, 0.0, 1.0]),
+        text: Some(QUIET),
+        icon: Some(QUIET),
+        window: clear,
+        focused: clear,
+        focused_icon: Some([1.0; 4]),
+        ..Own::default()
+    }
+}
+
+#[test]
+fn a_colour_of_its_own_fills_the_box_in_focus_and_no_other() {
+    let of = |stands| {
+        let tiles = vec![icon(24.0, "wobble", false), icon(48.0, "wobble", true)];
+        let (picture, written) = chips(with(tiles, stands), inverted());
+        let inks: Vec<Ink> = written.iter().map(|one| one.ink).collect();
+        (at(&picture, 100, 19), at(&picture, 60, 4), inks)
+    };
+    let (box_, line, inks) = of(Stands::Focused);
+    assert_eq!((box_, line), ([0, 0, 255, 255], [0, 0, 255, 255]));
+    assert_eq!(inks, [Ink::Of(DARK), Ink::Of(DARK), Ink::Of([1.0; 4])]);
+    let (box_, line, inks) = of(Stands::Shown);
+    assert_eq!(box_, [0, 0, 0, 255]);
+    assert_ne!(line, box_);
+    assert_eq!(inks[..2], [Ink::Of(QUIET), Ink::Of(QUIET)]);
+}
+
+#[test]
+fn in_a_row_that_colour_fills_what_is_on_the_screen() {
+    let mut tiles = vec![icon(22.0, "wobble", false), icon(60.0, "wobble", false)];
+    for tile in &mut tiles {
+        tile.filled = true;
+    }
+    tiles.push(icon(88.0, "wobble", false));
+    let mut label = with(tiles, Stands::Focused);
+    label.inside = (20.0, 88.0);
+    label.view = Some((50.0, 60.0));
+    let (picture, written) = chips(label, inverted());
+    assert_eq!(at(&picture, 47, 19), [0, 0, 0, 255]);
+    assert_eq!(at(&picture, 75, 5), [0, 0, 255, 255]);
+    assert_eq!(at(&picture, 75, 19), [0, 0, 255, 255]);
+    assert_eq!(at(&picture, 105, 19), [0, 0, 0, 255]);
+    let inks: Vec<Ink> = written.iter().map(|one| one.ink).collect();
+    let quiet = Ink::Of(QUIET);
+    assert_eq!(inks, [quiet, quiet, Ink::Of(DARK), quiet]);
+}
+
 #[test]
 fn the_corners_the_edge_and_the_icons_have_the_size_that_was_chosen() {
     let of = |shape| {
