@@ -37,6 +37,8 @@ sudo dnf install greetd    # Fedora
 sudo bachctl login setup gui
 ```
 
-Run the two commands right after each other: on Ubuntu and Debian, `greetd` turns itself on when it is installed. `tui` in place of `gui` gives a login as text. It was tried on Ubuntu 26.04 and Fedora 45.
+On Arch, `bach-desktop` has brought `greetd` along, so only the last command is needed. If you used `greetd` before, its old settings stay in `/etc/greetd/config.toml.before-bach`.
+
+Elsewhere, run the two commands right after each other: on Ubuntu and Debian, `greetd` turns itself on when it is installed. `tui` in place of `gui` gives a login as text. It was tried on Ubuntu 26.04 and Fedora 45.
 
 Before you take Bach away, turn another login on, because the script refuses otherwise. With GDM that is `sudo dpkg-reconfigure gdm3` on Ubuntu and Debian, and `sudo systemctl enable --force gdm` on Fedora.
