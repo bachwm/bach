@@ -121,7 +121,7 @@ The compositor's program becomes `bach`. The crate stays `bach-core`, because AD
 
 ### Versions
 
-All crates share one version, `0.1.0` for the first package. Everything before `1.0` is the public alpha. The middle number grows with each release that has something new, the last one with fixes only.
+All crates share one version, `0.1.0` for the first package. Everything before the beta is the public alpha (ADR 0709). The middle number grows with each release that has something new, the last one with fixes only.
 
 - Every program answers `--version`, as its only argument, with its name, the version and the commit it was built from. `bachctl state --version N` keeps its meaning: there it is the version of the state's form.
 - `bachctl status` says the version of the Bach that runs. The black box records it at each start.

@@ -1,6 +1,6 @@
 # 0403: Programs change monitors, all or nothing
 
-Status: Accepted
+Status: Accepted; rule 8 partly superseded by 0709 (the promise begins with the beta)
 
 ## Context
 

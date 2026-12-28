@@ -1,6 +1,6 @@
 # 0012: Configuration is strict, declarative KDL
 
-Status: Accepted, partly superseded by 0043 (which parser reads the file, what of KDL 2 the file may use, and the limits) and by 0088 (the watcher has its own clock, remembers the file's bytes and not a hash, and takes saves one after the other); no rollback command (0658); and by 0656 (rule 5: Bach reads the file twice a second and watches no folder)
+Status: Accepted, partly superseded by 0043 (which parser reads the file, what of KDL 2 the file may use, and the limits) and by 0088 (the watcher has its own clock, remembers the file's bytes and not a hash, and takes saves one after the other); no rollback command (0658); and by 0656 (rule 5: Bach reads the file twice a second and watches no folder); and by 0709 (rule 2: older versions of the file are read from the beta on)
 
 ## Context
 

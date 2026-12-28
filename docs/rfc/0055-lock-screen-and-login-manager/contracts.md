@@ -292,7 +292,7 @@ Bach starts the program at the lock, with its Wayland connection in `WAYLAND_SOC
 
 ## Versions
 
-The rules of RFC 0056 hold. Within a version words are only added. From release 1.0 on, Bach speaks an old version for at least six months after a new one. A version never delays a lock.
+The rules of RFC 0056 hold. Within a version words are only added. From the beta on, Bach speaks an old version for at least six months after a new one. A version never delays a lock.
 
 Our own programs run on `guarded 1` and `login 1`, and so does a second, small pair in `xtask`. That second pair is written from this page alone, to show that the page is enough. It is also the place to start from: `cargo xtask guarded-lock` in `xtask/src/guarded.rs` (ADR 0391), and `cargo xtask guarded-login` in `xtask/src/guarded/login.rs` (ADR 0604). Both contracts stay marked as changing until the finger and the picture for the login screen are built.
 

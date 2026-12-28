@@ -1,6 +1,8 @@
 # Interfaces for other programs
 
-This page lists every way a program can talk to Bach, and what each one promises. Whoever writes a replacement for one of Bach's tools can rely on what is written here, and only on that.
+This page lists every way a program can talk to Bach, and what each one will promise. Whoever writes a replacement for one of Bach's tools builds on what is written here, and only on that.
+
+**Bach is in public alpha, and every promise on this page begins with the beta** (ADR 0709). Until then anything here can change with a release, the settings files too. The [changelog](../CHANGELOG.md) says what changed and what to edit.
 
 **The rule:** a tool of Bach's gets nothing from Bach that a replacement cannot get. `bach-wm`, the lock screen, the login screen and the settings window use only what this page lists. When one of them needs more, the interface is written down here first (ADR 0400, [RFC 0056](rfc/0056-interfaces-for-other-programs/rfc.md)).
 
@@ -8,7 +10,7 @@ This page lists every way a program can talk to Bach, and what each one promises
 
 This page is under the MIT licence ([LICENSE-MIT](../LICENSE-MIT)), so you can copy from it into a program under any licence. Bach's programs are under the GPL (ADR 0540).
 
-## What the promises mean
+## What the promises mean from the beta on
 
 | Promise | Meaning |
 |---|---|
@@ -16,7 +18,7 @@ This page is under the MIT licence ([LICENSE-MIT](../LICENSE-MIT)), so you can c
 | **changing** | Described, but it works only with the Bach it was built with |
 | **private** | No promise. It can change with every build |
 
-From release 1.0 on, Bach will speak an old version of a stable interface for at least six months after the first release with a new one. During the public alpha, before 1.0, an old version can stop working with any build.
+From the beta on, Bach will speak an old version of a stable interface for at least six months after the first release with a new one. During the public alpha an old version can stop working with any build.
 
 ## All interfaces
 
@@ -24,7 +26,7 @@ From release 1.0 on, Bach will speak an old version of a stable interface for at
 |---|---|---|
 | Common Wayland protocols, listed below | Windows, bars, launchers, wallpapers, lock screens, idle tools, capture, screen tools | stable, as each protocol defines it |
 | `bach-wm-v1` | Window managers | changing |
-| Settings file `config.kdl` | People, and programs that write it | stable: Bach reads every version of the file it has ever shipped, and refuses a name it does not know |
+| Settings file `config.kdl` | People, and programs that write it | stable: from the beta on, Bach reads every version of the file it has shipped since then. It refuses a name it does not know |
 | Environment variables, listed below | Finding the session | stable; `BACH_SOCKET` with `bach-control` |
 | `Inhibit` and `UnInhibit` of `org.freedesktop.ScreenSaver` on the session bus. See [Keeping the screens on](#keeping-the-screens-on) | Apps that ask over D-Bus to keep the screens on | stable |
 | `--version`, as the only argument of each of Bach's programs. See [Versions](#versions) | Scripts, bug reports, packages | stable: the first line |
@@ -189,7 +191,7 @@ Bach's own settings window is `bach-settings` (ADR 0482). For the monitors it us
 
 ## The control socket: `bach-control`
 
-With this interface a program asks Bach about the monitors and the session, hears about changes, and changes the monitors. It is **stable**. [`examples/bach-monitors.py`](../examples/bach-monitors.py) is a small settings program that uses nothing but what stands here.
+With this interface a program asks Bach about the monitors and the session, hears about changes, and changes the monitors. It is **stable** [from the beta on](#what-the-promises-mean-from-the-beta-on). [`examples/bach-monitors.py`](../examples/bach-monitors.py) is a small settings program that uses nothing but what stands here.
 
 **Where.** `BACH_SOCKET` holds the path of a Unix stream socket. It is there only with `bach --tty`. When it is unset or empty, there is no such socket. Only programs of the same user are answered.
 
