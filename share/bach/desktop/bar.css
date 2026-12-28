@@ -5,16 +5,23 @@
 @define-color bach_strong #ffffff;
 @define-color bach_accent #2ff0a8;
 @define-color bach_line #4fe8b4;
+@define-color bach_start #2ff0a8;
+@define-color bach_middle #65bbd4;
+@define-color bach_end #9a86ff;
 @define-color bach_good #a8f0d2;
 @define-color bach_warning #ffb02e;
 @define-color bach_urgent #ffa08f;
 
-@define-color bach_workspace alpha(@bach_strong, 0.07);
-@define-color bach_workspace_text @bach_dim;
+@define-color bach_workspace transparent;
+@define-color bach_workspace_text @bach_text;
 @define-color bach_edge alpha(@bach_strong, 0.10);
 @define-color bach_icon @bach_dim;
-@define-color bach_focused alpha(@bach_accent, 0.22);
-@define-color bach_focused_icon @bach_strong;
+@define-color bach_active_workspace alpha(@bach_start, 0.22);
+@define-color bach_active_text @bach_strong;
+@define-color bach_active_icon @bach_strong;
+@define-color bach_window alpha(@bach_strong, 0.08);
+@define-color bach_focused alpha(@bach_start, 0.16);
+@define-color bach_focused_icon mix(@bach_start, @bach_strong, 0.4);
 
 * {
     font-family: Manrope, "Symbols Nerd Font", sans-serif;
@@ -25,8 +32,33 @@
 }
 
 window#waybar {
-    background: alpha(@bach_ground, 0.82);
+    background: transparent;
     color: @bach_text;
+}
+
+.modules-left, .modules-center, .modules-right {
+    background: @bach_ground;
+    border: 1.5px solid;
+    border-radius: 11px;
+    margin: 8px 12px 10px;
+}
+
+.modules-left {
+    border-color: @bach_start;
+    box-shadow: 0 0 8px alpha(@bach_start, 0.7), inset 0 0 8px alpha(@bach_start, 0.25);
+    padding: 0 4px;
+}
+
+.modules-center {
+    border-color: @bach_middle;
+    box-shadow: 0 0 8px alpha(@bach_middle, 0.7), inset 0 0 8px alpha(@bach_middle, 0.25);
+    padding: 0 18px;
+}
+
+.modules-right {
+    border-color: @bach_end;
+    box-shadow: 0 0 8px alpha(@bach_end, 0.7), inset 0 0 8px alpha(@bach_end, 0.25);
+    padding: 0 8px;
 }
 
 tooltip {
@@ -37,11 +69,16 @@ tooltip {
 
 tooltip label { color: @bach_text; }
 
-.modules-left { padding-left: 8px; }
-#custom-title { color: @bach_dim; }
+#clock.time {
+    color: @bach_middle;
+    font-size: 17px;
+    font-weight: 800;
+    padding-right: 11px;
+}
 
-#tray, #network, #wireplumber, #battery, #custom-layout, #clock { padding: 0 10px; }
-#clock { padding-right: 16px; }
+#custom-more { color: @bach_dim; }
+
+#custom-more, #tray, #network, #wireplumber, #battery, #custom-layout { padding: 0 8px; }
 
 #network.disconnected, #wireplumber.muted { color: @bach_faint; }
 #battery.charging { color: @bach_good; }

@@ -5,24 +5,39 @@
 // `bach-wm own-settings`, and make the line with "waybar" in your wm.kdl
 //
 //     autostart "waybar"
+//
+// For this bar in colours of your own, whatever the theme, write a style.css
+// with these lines, and any other colour that bar.css names:
+//
+//     @import url("file:///usr/share/bach/desktop/bar.css");
+//     @define-color bach_start #ff0055;
+//     @define-color bach_middle #ffaa00;
+//     @define-color bach_end #00ccff;
+//
+// and make the line in your wm.kdl
+//
+//     autostart "waybar" "--config" "/usr/share/bach/desktop/bar.jsonc" "--style" "/home/YOU/.config/waybar/style.css"
 {
     "include": ["/usr/share/bach/waybar/widget.jsonc"],
     "reload_style_on_change": true,
     "layer": "top",
     "position": "top",
-    "height": 38,
+    "height": 52,
     "spacing": 0,
     "modules-left": ["cffi/bach-workspaces"],
-    "modules-center": ["custom/title"],
-    "modules-right": ["tray", "network", "wireplumber", "battery", "custom/layout", "clock"],
+    "modules-center": ["clock#time", "clock#date"],
+    "modules-right": ["group/more", "network", "wireplumber", "battery", "custom/layout"],
 
-    "custom/title": {
-        "exec": "bach-wm msg watch | jq --unbuffered -c '[.windows[]? | select(.focused) | .title][0] // \"\" | {text: ., tooltip: .}'",
-        "return-type": "json",
-        "escape": true,
-        "max-length": 80,
-        "restart-interval": 2
+    "cffi/bach-workspaces": { "height": 26 },
+
+    // The icons that programs put into the bar come out when the mouse is on
+    // the arrow.
+    "group/more": {
+        "orientation": "inherit",
+        "modules": ["custom/more", "tray"],
+        "drawer": { "transition-duration": 250, "transition-left-to-right": false }
     },
+    "custom/more": { "format": "󰅁", "tooltip": false },
     "tray": { "icon-size": 18, "spacing": 10 },
     "network": {
         "format-wifi": "{icon}",
@@ -53,8 +68,12 @@
         "escape": true,
         "restart-interval": 2
     },
-    "clock": {
-        "format": "{:%a %d %b  %H:%M}",
+    "clock#time": {
+        "format": "{:%H:%M}",
+        "tooltip-format": "<tt>{calendar}</tt>"
+    },
+    "clock#date": {
+        "format": "{:%a %d %b}",
         "tooltip-format": "<tt>{calendar}</tt>"
     }
 }
