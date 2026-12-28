@@ -14,7 +14,7 @@ Whoever develops Bach also updates their own computer often, from commits betwee
 
 **One address for every version.** People enter `https://github.com/bachwm/bach/releases/latest/download`. GitHub sends it on to the newest release, so nothing has to be changed for a new version. Each release holds the whole repository of `pacman`: the packages, the list and the signatures.
 
-**A release starts as a draft.** `gh release create --draft` uploads everything, and the maintainer presses Publish. The address moves on to the new release only then, with all files there. This replaces the rule of RFC 0054 that packages go up before the list. A version is never marked as a pre-release, because the address would pass it by. That it is a beta is said by the number, `0.`.
+**A release starts as a draft.** `gh release create --draft` uploads everything, and the maintainer presses Publish. The address moves on to the new release only then, with all files there. This replaces the rule of RFC 0054 that packages go up before the list. A version is never marked as a pre-release, because the address would pass it by. That it is a public alpha is said by the number, `0.`.
 
 **`CHANGELOG.md` is written along the way.** A pull request that people who use Bach notice adds one line to it. `release.sh` takes the part of the version from the commit of the tag and leaves it as `notes.md`, the text of the release page. Without such a part it signs nothing, and a test wants one for the version in `Cargo.toml`. No tool makes the changelog from the titles of pull requests, since those are for us.
 

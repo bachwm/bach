@@ -4,7 +4,7 @@ Status: Accepted, partly superseded by 0680 (rules 3 and 5: the built-in theme i
 
 ## Context
 
-The lock, the settings window, the screenshot tool and the overview each have colours written into their code, all of them dark. Bach gets themes: full colour themes, each with a dark and a light set, from one place, so that everything stays consistent. The beta gets Bach's own theme, Glow, in dark and light.
+The lock, the settings window, the screenshot tool and the overview each have colours written into their code, all of them dark. Bach gets themes: full colour themes, each with a dark and a light set, from one place, so that everything stays consistent. The public alpha gets Bach's own theme, Glow, in dark and light.
 
 This ADR settles what a theme is and how it is written down. The programs that go by it follow, each in a step of its own.
 

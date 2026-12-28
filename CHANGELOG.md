@@ -10,7 +10,7 @@ Newest version first. New settings are named, because an older Bach does not kno
 
 ## 0.1.0
 
-The first version, a beta. Arch Linux has packages; elsewhere Bach is built from its source.
+The first public alpha release. Arch Linux has packages; elsewhere Bach is built from its source.
 
 - Monitors can be plugged in, pulled out, switched off and moved to another dock while you work. Windows and apps stay, and a monitor that comes back gets its windows again.
 - Monitors are arranged in a settings window or in a file: place, size, turn and mirroring. Profiles remember the arrangement for each desk.

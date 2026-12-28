@@ -2,7 +2,7 @@
 
 ## Status
 
-Accepted on December 23, 2026. All four steps of the plan are built (ADR 0400 to 0403). Its aim: every tool of Bach must be replaceable by someone else's program, which need not work with other compositors, through an interface of good quality. That is a socket with JSON, with six months for old versions, counted from release 1.0, with a beta before that. Monitors can still be changed while the session is locked, as today.
+Accepted on December 23, 2026. All four steps of the plan are built (ADR 0400 to 0403). Its aim: every tool of Bach must be replaceable by someone else's program, which need not work with other compositors, through an interface of good quality. That is a socket with JSON, with six months for old versions, counted from release 1.0, with a public alpha before that. Monitors can still be changed while the session is locked, as today.
 
 Each step of the plan gets its own ADR (0400 to 0409 are set aside). It builds on ADR 0047 and 0105 (the `bachctl` socket), ADR 0143 to 0145 (changes on trial and kept), ADR 0148 (which settings a monitor has), ADR 0172 (sandboxed apps) and ADR 0274 (how `bach-wm` lets programs watch it). [RFC 0055](../0055-lock-screen-and-login-manager/rfc.md) keeps the contracts for lock and login programs.
 
@@ -72,7 +72,7 @@ The contents of `bach-wm`'s own socket and files belong to `bach-wm`. Another wi
 | One-line requests of `bachctl` and all other text it prints | private |
 | Black box, kept changes, remembered layouts | private |
 
-Before release 1.0, "stable" means what is written under Versions for the beta.
+Before release 1.0, "stable" means what is written under Versions for the public alpha.
 
 ### The control interface
 
@@ -167,11 +167,11 @@ These rules hold for every live interface of Bach's own that is marked stable, t
 
 1. **A version only grows.** Names, values, codes and requests may be added. Nothing is renamed, removed or given another meaning. A client passes over names and values it does not know in what Bach tells it, with one exception: a setting on trial that it does not know, it shows as it stands, by its `setting` and `value`, or it offers no "Keep". Bach refuses what it does not know in a request.
 2. **Anything else is a new version.**
-3. **From release 1.0 on, Bach speaks the old version for at least six months** after the first release with the new one. During the beta it may stop with any release, which the release notes say.
+3. **From release 1.0 on, Bach speaks the old version for at least six months** after the first release with the new one. During the public alpha it may stop with any release, which the release notes say.
 4. **Both sides name their version before anything else.** For `bach-control` that is the first line. For a Wayland protocol it is the version of the global.
 5. **A version Bach does not speak is refused before anything changes,** with the ones it speaks.
 
-**`config.kdl` keeps the rules of ADR 0012,** which are stricter: Bach reads every version of the file it has ever shipped, in the beta too, and a name it does not know is an error. So an upgrade never throws a working file away, and a misspelled setting is never passed over.
+**`config.kdl` keeps the rules of ADR 0012,** which are stricter: Bach reads every version of the file it has ever shipped, in the public alpha too, and a name it does not know is an error. So an upgrade never throws a working file away, and a misspelled setting is never passed over.
 
 **A version never delays or prevents a lock.** The settings name the lock contract and its version. Bach checks that the program fits when it takes the settings in, while the session is open, and `bachctl status` says when it does not. A program that passed that check gets no right from it: at every start it has to meet its contract before it is given the lock. When the session has to be locked, Bach locks it at once, before it starts or asks any program: at a wake-up nobody announced, and at a login that starts locked, there is no open session to ask in. When the program does not fit, then or in the check before, Bach's own lock stands in for it where RFC 0055 allows that. Where it does not, the named program is started all the same, as often as the settings allow, so one that has been installed meanwhile gets its chance. After the last start the session stays locked with no lock program, the screens show what RFC 0055 has for that, `bachctl status` says why, and the person gives the lock to a program from another console. How Bach checks, and who stands in when, belongs to RFC 0055.
 

@@ -51,12 +51,12 @@ Today Bach runs from a source folder. `scripts/hands-on.sh --tty` builds it, lin
 ## Non-goals
 
 - Packages for other distributions. Nothing here may make them harder; a section below looks ahead.
-- Deciding when Bach becomes public, where bug reports go or who gets the beta.
+- Deciding when Bach becomes public, where bug reports go or who gets the public alpha.
 - Shipping, copying or changing Waybar, or anyone else's program except `xwayland-satellite`, of which Bach already builds its own.
 - Building the login screen and its commands, which RFC 0055 does. This RFC says which package holds what, and what a new user meets.
 - Commands that set up locks, logins or bars of other people.
 - An installer, a settings program for the whole desktop, or automatic updates.
-- Crash reports, the user guide and the website, which are separate items of the beta. The package only has to leave room for them.
+- Crash reports, the user guide and the website, which are separate items of the public alpha. The package only has to leave room for them.
 
 ## Existing implementations and prior art
 
@@ -121,7 +121,7 @@ The compositor's program becomes `bach`. The crate stays `bach-core`, because AD
 
 ### Versions
 
-All crates share one version, `0.1.0` for the first package. Everything before `1.0` is the beta. The middle number grows with each release that has something new, the last one with fixes only.
+All crates share one version, `0.1.0` for the first package. Everything before `1.0` is the public alpha. The middle number grows with each release that has something new, the last one with fixes only.
 
 - Every program answers `--version`, as its only argument, with its name, the version and the commit it was built from. `bachctl state --version N` keeps its meaning: there it is the version of the state's form.
 - `bachctl status` says the version of the Bach that runs. The black box records it at each start.
@@ -434,7 +434,7 @@ Each step is one or more PRs and can be used on its own.
 8. **The desktop.** First a picture, then the package `bach-desktop`, the programs of the table tried one by one, P.01 to P.04 again for all, P.06 to P.10, P.15 and P.18.
 9. **Giving out.** The release build, the signing key and its steps on paper, the check of the name, the repository, P.12 and P.14.
 
-Steps 1 to 4 need no decision about the beta. Step 9 needs a public home only for its last part.
+Steps 1 to 4 need no decision about the public alpha. Step 9 needs a public home only for its last part.
 
 ### Other distributions
 
