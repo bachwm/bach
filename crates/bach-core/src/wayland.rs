@@ -349,7 +349,7 @@ pub use listed::WindowTold;
 pub use lock::{LockNow, LockedBy};
 pub use outputs::Lit;
 use outputs::Outputs;
-pub use points::Timelines;
+pub use points::{GONE, Timelines};
 use points::{Pair, Point, Points, Release};
 pub use rounded::{Rounds, ready as rounds_corners};
 use seat::Hands;
@@ -1237,7 +1237,13 @@ impl Server {
             self.feedbacks_sent(surface, self.tickets);
             if let Some(picture) = commit.picture.as_ref().and_then(|b| get_dmabuf(b).ok()) {
                 let signs = match acquire {
-                    Some(point) => self.points.awaits(point).into_iter().collect(),
+                    Some(point) => match self.points.awaits(point) {
+                        Ok(sign) => sign.into_iter().collect(),
+                        Err(_) => {
+                            self.refuse(client, Over::Untold);
+                            Vec::new()
+                        }
+                    },
                     None => unfinished::unfinished(picture),
                 };
                 if !signs.is_empty() {

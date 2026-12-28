@@ -10,6 +10,7 @@ use super::dmas::{Artist, Unready, all_done, nothing_is_left, offering, offers, 
 use super::held::Tally;
 use super::lifecycle::{Dice, SEEDS, memory, settles_at, stay};
 use super::outputs::LINGER;
+use super::points::{GONE, TRIES};
 use super::wire::{answered, bind, desk, error, globals, hears_all, times_heard_from, words};
 use super::*;
 
@@ -26,9 +27,24 @@ pub(super) struct StandIn(Rc<RefCell<Lines>>);
 struct Lines {
     gone: bool,
     strange: bool,
+    weak: usize,
+    tried: usize,
     reached: HashMap<u64, u64>,
     fenced: Vec<u64>,
     waits: Vec<(u64, u64, OwnedFd)>,
+}
+
+impl Lines {
+    fn arrives(&mut self, line: u64, point: u64) {
+        let reached = self.reached.entry(line).or_default();
+        *reached = point.max(*reached);
+        for (_, _, told) in self
+            .waits
+            .extract_if(.., |(of, at, _)| *of == line && *at <= point)
+        {
+            rustix::io::write(&told, &1u64.to_ne_bytes()).unwrap();
+        }
+    }
 }
 
 fn which(timeline: impl AsFd) -> u64 {
@@ -37,18 +53,23 @@ fn which(timeline: impl AsFd) -> u64 {
 
 impl StandIn {
     pub(super) fn finishes(&self, timeline: &OwnedFd, point: u64) {
-        let mut lines = self.0.borrow_mut();
-        let line = which(timeline);
-        let reached = lines.reached.entry(line).or_default();
-        *reached = point.max(*reached);
-        for (_, _, told) in lines
-            .waits
-            .extract_if(.., |(of, at, _)| *of == line && *at <= point)
-        {
-            rustix::io::write(&told, &1u64.to_ne_bytes()).unwrap();
-        }
+        self.0.borrow_mut().arrives(which(timeline), point);
     }
 
+    fn fails(&self, times: usize) {
+        self.0.borrow_mut().weak = times;
+    }
+
+    fn works(&self) -> std::io::Result<()> {
+        self.here()?;
+        let mut lines = self.0.borrow_mut();
+        lines.tried += 1;
+        if lines.weak > 0 {
+            lines.weak -= 1;
+            return Err(std::io::ErrorKind::OutOfMemory.into());
+        }
+        Ok(())
+    }
     pub(super) fn reached(&self, timeline: &OwnedFd) -> u64 {
         let lines = self.0.borrow();
         lines
@@ -65,7 +86,7 @@ impl StandIn {
     fn here(&self) -> std::io::Result<()> {
         let lines = self.0.borrow();
         match (lines.gone, lines.strange) {
-            (true, _) => Err(std::io::ErrorKind::NotFound.into()),
+            (true, _) => Err(GONE.into()),
             (_, true) => Err(std::io::ErrorKind::InvalidInput.into()),
             _ => Ok(()),
         }
@@ -79,7 +100,7 @@ impl Timelines for StandIn {
     }
 
     fn tells(&self, timeline: BorrowedFd<'_>, point: u64) -> std::io::Result<OwnedFd> {
-        self.here()?;
+        self.works()?;
         let told = eventfd(0, EventfdFlags::CLOEXEC | EventfdFlags::NONBLOCK)?;
         let ours = told.try_clone()?;
         let mut lines = self.0.borrow_mut();
@@ -98,11 +119,9 @@ impl Timelines for StandIn {
         point: u64,
         once: Option<BorrowedFd<'_>>,
     ) -> std::io::Result<()> {
-        self.here()?;
+        self.works()?;
         let mut lines = self.0.borrow_mut();
-        let line = which(timeline);
-        let reached = lines.reached.entry(line).or_default();
-        *reached = point.max(*reached);
+        lines.arrives(which(timeline), point);
         lines.fenced.extend(once.map(which));
         Ok(())
     }
@@ -633,26 +652,131 @@ fn nothing_is_left_but_points(server: &mut Server) {
 }
 
 #[test]
-fn a_file_that_is_no_timeline_is_refused_and_one_nobody_can_look_at_is_taken() {
+fn a_file_that_is_no_timeline_is_refused_as_soon_as_a_card_can_look_at_it() {
     let (mut server, mut app) = pointed("strange");
     app.card.0.borrow_mut().strange = true;
     app.card.goes(true);
     let window = app.window();
     let unseen = app.line();
-    app.turns(&mut server);
-    app.card.goes(false);
     let picture = app.gives(window, (&unseen, 1), (&unseen, 2));
     app.turns(&mut server);
     assert_eq!(shown(&server, window.0), Some(picture));
     app.artist.tree.app.gives(window.0, 0);
-    app.artist.read(&mut server);
+    app.turns(&mut server);
     assert!(server.owes_points());
+    app.card.goes(false);
     app.turns(&mut server);
     assert!(!server.owes_points());
+    let mut other = Pointed::beside(&mut server, app.card.clone(), app.name.clone());
     app.line();
     let (code, why) = app.thrown_out(&mut server);
     assert_eq!(code, 1);
     assert!(why.contains("no timeline"), "{why}");
+    other.card.goes(true);
+    let window = other.window();
+    let unseen = other.line();
+    other.turns(&mut server);
+    other.card.goes(false);
+    other.gives(window, (&unseen, 1), (&unseen, 2));
+    let (_, why) = other.thrown_out(&mut server);
+    assert!(why.contains("cannot tell Bach"), "{why}");
+}
+
+#[test]
+fn an_app_whose_point_nobody_can_wait_for_is_let_go_and_never_shown_unfinished() {
+    let (mut server, mut app) = pointed("untold");
+    let window = app.window();
+    let (acquire, release) = (app.line(), app.line());
+    let mut other = Pointed::beside(&mut server, app.card.clone(), app.name.clone());
+    let kept = other.window();
+    let line = other.line();
+    let picture = other.gives(kept, (&line, 0), (&line, 1));
+    other.turns(&mut server);
+    app.card.fails(1);
+    app.gives(window, (&acquire, 1), (&release, 1));
+    let (_, why) = app.thrown_out(&mut server);
+    assert!(why.contains("cannot tell Bach"), "{why}");
+    other.turns(&mut server);
+    assert_eq!(shown(&server, kept.0), Some(picture));
+    assert!(server.unfinished.is_empty());
+}
+
+#[test]
+fn a_point_that_cannot_be_reached_is_tried_again_a_few_times_only() {
+    let (mut server, mut app) = pointed("tried");
+    let window = app.window();
+    let (one, two) = (app.line(), app.line());
+    let tries = usize::from(TRIES);
+    for (line, failures, reached) in [(&one, tries - 1, 1), (&two, usize::MAX, 0)] {
+        app.gives(window, (line, 0), (line, 1));
+        app.turns(&mut server);
+        app.artist.tree.app.gives(window.0, 0);
+        app.artist.read(&mut server);
+        app.card.fails(failures);
+        app.card.0.borrow_mut().tried = 0;
+        for _ in 0..3 * tries {
+            app.turns(&mut server);
+        }
+        assert_eq!(app.card.0.borrow().tried, tries);
+        assert_eq!(app.card.reached(&line.file), reached);
+        assert!(!server.owes_points());
+    }
+    app.card.fails(0);
+    app.ends(server, [one, two]);
+}
+
+#[test]
+fn an_app_that_leaves_while_the_card_is_gone_leaves_no_timeline_behind() {
+    let (mut server, mut app) = pointed("left");
+    let mut other = Pointed::beside(&mut server, app.card.clone(), app.name.clone());
+    let (mut lines, mut windows) = (Vec::new(), Vec::new());
+    for app in [&mut app, &mut other] {
+        let window = app.window();
+        let line = app.line();
+        app.gives(window, (&line, 0), (&line, 1));
+        app.turns(&mut server);
+        app.artist.tree.app.destroy(line.id);
+        lines.push(line);
+        windows.push(window.0);
+    }
+    app.card.goes(true);
+    app.artist.tree.app.gives(windows[0], 0);
+    other.artist.tree.app.gives(windows[1], 0);
+    app.turns(&mut server);
+    other.turns(&mut server);
+    assert!(server.owes_points());
+    let (gone, card) = (lines.remove(0), app.card.clone());
+    drop(app);
+    for _ in 0..3 {
+        other.turns(&mut server);
+    }
+    assert!(server.owes_points());
+    card.goes(false);
+    other.turns(&mut server);
+    assert_eq!(
+        (card.reached(&gone.file), card.reached(&lines[0].file)),
+        (0, 1)
+    );
+    card.goes(true);
+    drop(gone);
+    other.ends(server, lines);
+}
+
+#[test]
+fn a_picture_that_waits_for_another_to_be_given_back_is_shown_then() {
+    let (mut server, mut app) = pointed("chained");
+    let (first, second) = (app.window(), app.window());
+    let line = app.line();
+    app.gives(first, (&line, 0), (&line, 1));
+    app.turns(&mut server);
+    let picture = app.gives(second, (&line, 1), (&line, 2));
+    app.turns(&mut server);
+    assert_eq!(shown(&server, second.0), None);
+    app.artist.tree.app.gives(first.0, 0);
+    app.turns(&mut server);
+    app.turns(&mut server);
+    assert_eq!(shown(&server, second.0), Some(picture));
+    app.ends(server, [line]);
 }
 
 #[test]

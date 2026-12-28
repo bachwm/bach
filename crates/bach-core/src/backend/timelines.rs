@@ -4,6 +4,7 @@ use std::io;
 use std::os::fd::{AsFd, AsRawFd, BorrowedFd, OwnedFd, RawFd};
 
 use rustix::event::{EventfdFlags, eventfd};
+use rustix::io::Errno;
 use rustix::ioctl::{Opcode, Updater, ioctl, opcode};
 use smithay::backend::drm::{DrmDeviceFd, WeakDrmDeviceFd};
 use smithay::reexports::drm::control::{Device, syncobj};
@@ -38,12 +39,19 @@ impl Timelines {
         timeline: BorrowedFd<'_>,
         does: impl FnOnce(&DrmDeviceFd, syncobj::Handle) -> io::Result<T>,
     ) -> io::Result<T> {
-        let card = self.card.upgrade().ok_or(io::ErrorKind::NotFound)?;
-        let handle = card.fd_to_syncobj(timeline, false)?;
+        let card = self.card.upgrade().ok_or(wayland::GONE)?;
+        let handle = card.fd_to_syncobj(timeline, false).map_err(gone)?;
         let done = does(&card, handle);
         let _ = card.destroy_syncobj(handle);
-        done
+        done.map_err(gone)
     }
+}
+
+fn gone(error: io::Error) -> io::Error {
+    if error.raw_os_error() == Some(Errno::NODEV.raw_os_error()) {
+        return wayland::GONE.into();
+    }
+    error
 }
 
 fn carries(card: &DrmDeviceFd, carrier: syncobj::Handle, fence: BorrowedFd<'_>) -> io::Result<()> {
@@ -160,7 +168,7 @@ mod tests {
         assert_eq!(strange, io::ErrorKind::InvalidInput);
         drop(card);
         let gone = failed(timelines.tells(line.as_fd(), 1));
-        assert_eq!(gone, io::ErrorKind::NotFound);
+        assert_eq!(gone, wayland::GONE);
         assert!(timelines.knows(line.as_fd()));
     }
 

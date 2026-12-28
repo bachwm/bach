@@ -181,6 +181,7 @@ pub enum Over {
     Feedbacks(usize),
     Commits(usize),
     Unfinished(usize),
+    Untold,
     AllWindows(usize),
     AllPanels(usize),
     Kinds(u32),
@@ -254,6 +255,10 @@ impl fmt::Display for Over {
             Over::Unfinished(most) => write!(
                 f,
                 "more than {most} of its commits wait for pictures its graphics card has not finished"
+            ),
+            Over::Untold => write!(
+                f,
+                "the kernel cannot tell Bach when its picture is finished"
             ),
             Over::Kinds(most) => write!(f, "it offered more than {most} kinds of data in one copy"),
             Over::KindName(most) => write!(f, "it named a kind of data in more than {most} bytes"),
@@ -345,6 +350,10 @@ impl<C: Clone + Eq + Hash> Held<C> {
         });
         self.surfaces = self.surfaces.saturating_sub(surfaces);
         self.files = self.files.saturating_sub(files);
+    }
+
+    pub fn has(&self, app: &C) -> bool {
+        self.apps.contains_key(app)
     }
 
     #[cfg(test)]

@@ -1,4 +1,4 @@
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::io;
 use std::os::fd::{AsFd, AsRawFd, BorrowedFd, OwnedFd, RawFd};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError, Weak as Loose};
@@ -28,6 +28,8 @@ use super::held::Kind;
 use super::unfinished::Sign;
 
 pub const VERSION: u32 = 1;
+pub const GONE: io::ErrorKind = io::ErrorKind::NotConnected;
+pub(super) const TRIES: u8 = 16;
 
 pub trait Timelines {
     fn knows(&self, timeline: BorrowedFd<'_>) -> bool;
@@ -65,10 +67,16 @@ impl Point {
 }
 
 #[derive(Clone, Debug, Default)]
-struct Free(Arc<Mutex<HashMap<RawFd, Point>>>);
+struct Free(Arc<Mutex<HashMap<RawFd, Owed>>>);
+
+#[derive(Debug)]
+struct Owed {
+    point: Point,
+    failed: u8,
+}
 
 impl Free {
-    fn points(&self) -> MutexGuard<'_, HashMap<RawFd, Point>> {
+    fn points(&self) -> MutexGuard<'_, HashMap<RawFd, Owed>> {
         self.0.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
@@ -76,8 +84,11 @@ impl Free {
         let mut points = self.points();
         let latest = points
             .entry(point.timeline.as_raw_fd())
-            .or_insert_with(|| point.clone());
-        latest.at = latest.at.max(point.at);
+            .or_insert_with(|| Owed {
+                point: point.clone(),
+                failed: 0,
+            });
+        latest.point.at = latest.point.at.max(point.at);
     }
 }
 
@@ -162,10 +173,15 @@ pub(super) struct Points {
 }
 
 impl Points {
-    pub(super) fn awaits(&self, point: Point) -> Option<Sign> {
-        let card = self.card.as_ref()?;
-        let told = card.tells(point.timeline.as_fd(), point.at).ok()?;
-        Sign::of_a_point(told, point)
+    pub(super) fn awaits(&self, point: Point) -> io::Result<Option<Sign>> {
+        let Some(card) = &self.card else {
+            return Ok(None);
+        };
+        match card.tells(point.timeline.as_fd(), point.at) {
+            Ok(told) => Ok(Sign::of_a_point(told, point)),
+            Err(error) if error.kind() == GONE => Ok(None),
+            Err(error) => Err(error),
+        }
     }
 
     pub(super) fn gone(&mut self) -> impl Iterator<Item = ClientId> {
@@ -202,12 +218,30 @@ impl Server {
     }
 
     pub fn reaches_points(&mut self, once: Option<BorrowedFd<'_>>) {
-        if let Some(card) = &self.points.card {
-            self.points.free.points().retain(|_, point| {
-                let done = card.reaches(point.timeline.as_fd(), point.at, once);
-                done.is_err_and(|error| error.kind() != io::ErrorKind::InvalidInput)
-            });
-        }
+        let Some(card) = &self.points.card else {
+            return;
+        };
+        let mut left: Option<HashSet<*const OwnedFd>> = None;
+        self.points.free.points().retain(|_, owed| {
+            let Point { timeline, at } = &owed.point;
+            match card.reaches(timeline.as_fd(), *at, once) {
+                Ok(()) => false,
+                Err(error) if error.kind() == GONE => {
+                    let left = left.get_or_insert_with(|| {
+                        let leaving = self.points.leaving.iter();
+                        leaving
+                            .filter(|(app, _)| !self.held.has(app))
+                            .map(|(_, timeline)| timeline.as_ptr())
+                            .collect()
+                    });
+                    !left.contains(&Arc::as_ptr(timeline))
+                }
+                Err(error) => {
+                    owed.failed += 1;
+                    error.kind() != io::ErrorKind::InvalidInput && owed.failed < TRIES
+                }
+            }
+        });
     }
 
     pub(super) fn commits_points(&self, surface: &WlSurface) -> bool {
