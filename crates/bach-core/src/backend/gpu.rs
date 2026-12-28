@@ -402,6 +402,15 @@ pub fn asked_until(
     fence.map(SyncPoint::from).ok_or(Unpainted::NoFence)
 }
 
+pub fn tells_when_read(renderer: &mut GlesRenderer) -> bool {
+    asked_until(renderer, fence).is_ok_and(|done| done.export().is_some())
+}
+
+pub fn read(renderer: &mut GlesRenderer) -> Drawn {
+    let handover = Handover::Flip { takes_fences: true };
+    asked_until(renderer, fence).map_or(Drawn::Later, |done| drawn(&done, handover))
+}
+
 pub struct Copies {
     pictures: Vec<(u64, GlesMapping)>,
     done: SyncPoint,

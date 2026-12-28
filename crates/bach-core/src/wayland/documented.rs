@@ -4,6 +4,7 @@ use std::time::Duration;
 use super::Server;
 use super::capturing::lit;
 use super::dmas::offer;
+use super::pointed::StandIn;
 use super::wire::{Wire, globals_with_versions, words};
 
 const PAGE: &str = include_str!("../../../../docs/interfaces.md");
@@ -88,10 +89,15 @@ pub(super) fn told(
     found
 }
 
+fn takes_from_a_card(server: &mut Server) {
+    server.takes_card_pictures(offer()).unwrap();
+    server.takes_points(Some(Box::new(StandIn::default())));
+}
+
 pub(super) fn with_everything() -> Server {
     let mut server = Server::for_real_screens().unwrap();
     server.outputs(&[lit(1, "DP-1", 0)]);
-    server.takes_card_pictures(offer()).unwrap();
+    takes_from_a_card(&mut server);
     server
 }
 
@@ -117,7 +123,7 @@ fn the_page_of_interfaces_says_which_globals_a_sandboxed_app_is_told() {
 fn a_login_program_is_told_what_a_sandboxed_app_is_told_and_of_the_lock_and_nothing_else() {
     let mut server = Server::for_a_login().unwrap();
     server.outputs(&[lit(1, "DP-1", 0)]);
-    server.takes_card_pictures(offer()).unwrap();
+    takes_from_a_card(&mut server);
     let welcome = |server: &mut Server, stream| server.welcome_login_program(stream).map(drop);
     let lock = "ext_session_lock_manager_v1";
     assert_eq!(
@@ -154,7 +160,7 @@ fn the_page_of_interfaces_says_when_each_global_is_there() {
         documented(when("screen on the desktop"))
     );
     let mut server = Server::new().unwrap();
-    server.takes_card_pictures(offer()).unwrap();
+    takes_from_a_card(&mut server);
     assert_eq!(
         told(&mut server, Server::welcome),
         documented(when("graphics card"))

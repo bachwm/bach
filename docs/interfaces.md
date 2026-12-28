@@ -58,6 +58,7 @@ Bach tells an app these globals. A test compares the table with what Bach really
 | `wl_subcompositor` | 1 | always | yes | Surfaces inside surfaces |
 | `wl_shm` | 2 | always | yes | Pictures in ordinary memory |
 | `zwp_linux_dmabuf_v1` | 5 | graphics card | yes | Pictures drawn by the graphics card |
+| `wp_linux_drm_syncobj_manager_v1` | 1 | graphics card | yes | When such a picture is finished and when Bach has read it; only where the driver can tell (ADR 0708) |
 | `wl_seat` | 10 | always | yes | Keyboard and pointer |
 | `wl_output` | 4 | screen on the desktop | yes | One for each lit screen that is part of the desktop |
 | `zxdg_output_manager_v1` | 3 | always | yes | Where a screen stands and what it is called |

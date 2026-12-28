@@ -110,6 +110,9 @@ mod panels;
 #[cfg(test)]
 mod pictures;
 #[cfg(test)]
+mod pointed;
+mod points;
+#[cfg(test)]
 mod popped;
 #[cfg(test)]
 mod preparing;
@@ -346,6 +349,8 @@ pub use listed::WindowTold;
 pub use lock::{LockNow, LockedBy};
 pub use outputs::Lit;
 use outputs::Outputs;
+pub use points::Timelines;
+use points::{Pair, Point, Points, Release};
 pub use rounded::{Rounds, ready as rounds_corners};
 use seat::Hands;
 use shell::Shell;
@@ -480,6 +485,7 @@ fn lift(surface: &WlSurface) -> Waiting {
                 BufferAssignment::NewBuffer(buffer) => Some(buffer),
                 BufferAssignment::Removed => None,
             }),
+            points: points::lifted(states),
             moved: pending.buffer_delta.take().map(|by| (by.x, by.y)),
             changed: std::mem::take(states.cached_state.get::<Changed>().pending()),
             frames: std::mem::take(&mut pending.frame_callbacks),
@@ -503,6 +509,7 @@ fn lay(surface: &WlSurface, update: Waiting) {
             Some(buffer) => BufferAssignment::NewBuffer(buffer),
             None => BufferAssignment::Removed,
         });
+        points::laid(states, update.points);
         pending.buffer_delta = update.moved.map(Into::into);
         pending.frame_callbacks = update.frames;
         *states.cached_state.get::<Changed>().pending() = update.changed;
@@ -529,7 +536,7 @@ fn numbered(
     surface: &WlSurface,
     (ticket, closes): (u64, bool),
     waited: bool,
-) -> Sent<WlBuffer, WlCallback, Look> {
+) -> (Sent<WlBuffer, WlCallback, Look>, Option<Point>) {
     with_states(surface, |states| {
         let mut waits = states.cached_state.get::<Waits>();
         let waits = waits.pending();
@@ -539,7 +546,8 @@ fn numbered(
         let pending = cached.pending();
         let view = *states.cached_state.get::<ViewportCachedState>().pending();
         let said = states.cached_state.get::<Said>().pending().clone();
-        Sent {
+        let Pair { acquire, release } = points::lifted(states);
+        let commit = Sent {
             ticket,
             picture: match &pending.buffer {
                 Some(BufferAssignment::NewBuffer(buffer)) if waited || buffer.is_alive() => {
@@ -547,9 +555,11 @@ fn numbered(
                 }
                 _ => None,
             },
+            release,
             frames: pending.frame_callbacks.clone(),
             look: Look::of(pending, view, said),
-        }
+        };
+        (commit, acquire)
     })
 }
 
@@ -571,11 +581,12 @@ fn room_for_files() -> u64 {
     getrlimit(Limited::Nofile).current.unwrap_or(u64::MAX)
 }
 
-#[derive(Clone, Debug)]
+#[derive(Debug)]
 struct Gifts {
     first: u64,
     last: u64,
     changes: Arc<Changes>,
+    release: Option<Release>,
 }
 
 pub struct Server {
@@ -597,6 +608,7 @@ pub struct Server {
     unfinished: Unfinished<Client, ObjectId>,
     lost: bool,
     dma: dma::Dma,
+    points: Points,
     leaving: Vec<WlBuffer>,
     parting: Vec<WlBuffer>,
     parted: HashMap<ObjectId, Gifts>,
@@ -746,6 +758,7 @@ impl Server {
             unfinished,
             lost: false,
             dma: dma::Dma::default(),
+            points: Points::default(),
             leaving: Vec::new(),
             parting: Vec::new(),
             parted: HashMap::new(),
@@ -1043,20 +1056,25 @@ impl Server {
         }
     }
 
-    fn show(&mut self, surface: &WlSurface, buffer: Option<WlBuffer>, changed: Changed) {
-        if buffer.is_some() {
+    fn show(
+        &mut self,
+        surface: &WlSurface,
+        picture: Option<(WlBuffer, Option<Release>)>,
+        changed: Changed,
+    ) {
+        if let Some((buffer, release)) = picture {
             self.gifts = self.gifts.wrapping_add(1);
             let last = self.gifts;
             let gifts = self.given.entry(surface.id()).or_insert_with(|| Gifts {
                 first: last,
                 last,
                 changes: Arc::default(),
+                release: None,
             });
             gifts.last = last;
+            gifts.release = release;
             Arc::make_mut(&mut gifts.changes).gives(last, changed);
-        }
-        if buffer.is_some() {
-            let free = self.shown.show(surface.id(), buffer);
+            let free = self.shown.show(surface.id(), Some(buffer));
             self.free(free);
             return;
         }
@@ -1215,16 +1233,16 @@ impl Server {
         let below = aside.iter().map(|(below, _)| (below, true));
         for (surface, waited) in std::iter::once((top, waited)).chain(below) {
             self.tickets += 1;
-            let commit = numbered(surface, (self.tickets, surface == top), waited);
+            let (commit, acquire) = numbered(surface, (self.tickets, surface == top), waited);
             self.feedbacks_sent(surface, self.tickets);
             if let Some(picture) = commit.picture.as_ref().and_then(|b| get_dmabuf(b).ok()) {
-                let planes = unfinished::unfinished(picture);
-                if !planes.is_empty() {
-                    waits_for.push(Asked {
-                        surface: surface.id(),
-                        picture: picture.clone(),
-                        planes,
-                    });
+                let signs = match acquire {
+                    Some(point) => self.points.awaits(point).into_iter().collect(),
+                    None => unfinished::unfinished(picture),
+                };
+                if !signs.is_empty() {
+                    let surface = surface.id();
+                    waits_for.push(Asked { surface, signs });
                 }
             }
             self.queued.sent(surface.id(), commit);
@@ -1420,8 +1438,10 @@ impl CompositorHandler for Server {
         let painted = matches!(given, Some(BufferAssignment::NewBuffer(_)));
         match given {
             Some(BufferAssignment::NewBuffer(buffer)) => {
-                let usable = buffer.is_alive() || whole.as_ref() == Some(&buffer);
-                self.show(surface, usable.then_some(buffer), changed);
+                let (known, release) = whole.unzip();
+                let usable = buffer.is_alive() || known.as_ref() == Some(&buffer);
+                let picture = usable.then_some((buffer, release.flatten()));
+                self.show(surface, picture, changed);
             }
             Some(BufferAssignment::Removed) => self.show(surface, None, changed),
             None => {
@@ -2026,6 +2046,9 @@ impl Dispatch<WlSurface, SurfaceUserData> for Server {
             wl_surface::Request::Damage { .. } | wl_surface::Request::DamageBuffer { .. }
         );
         if matches!(request, wl_surface::Request::Commit) {
+            if !state.commits_points(resource) {
+                return;
+            }
             let anew = commits_changes(resource);
             state.feedbacks_commit(resource, anew);
             #[cfg(test)]

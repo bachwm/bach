@@ -7,7 +7,7 @@ use super::lock::LockedBy;
 use super::locking::{LOCKED, Locker};
 use super::wire::{Wire, bind, error, globals, hears_all, words};
 
-const TYPES_AND_POINTS_FOR_NOBODY: [(&str, u32); 35] = [
+const TYPES_AND_POINTS_FOR_NOBODY: [(&str, u32); 36] = [
     ("bach_wm_v1", 5),
     ("ext_background_effect_manager_v1", 1),
     ("ext_data_control_manager_v1", 1),
@@ -27,6 +27,7 @@ const TYPES_AND_POINTS_FOR_NOBODY: [(&str, u32); 35] = [
     ("wl_subcompositor", 1),
     ("wp_cursor_shape_manager_v1", 2),
     ("wp_fractional_scale_manager_v1", 1),
+    ("wp_linux_drm_syncobj_manager_v1", 1),
     ("wp_presentation", 2),
     ("wp_security_context_manager_v1", 1),
     ("wp_viewporter", 1),

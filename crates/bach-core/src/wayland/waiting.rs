@@ -6,6 +6,8 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use smithay::reexports::wayland_server::DisplayHandle;
 use smithay::wayland::compositor::Cacheable;
 
+use super::points::Release;
+
 #[derive(Clone, Debug, Default)]
 pub struct Count(Arc<AtomicUsize>);
 
@@ -73,6 +75,7 @@ impl Cacheable for Waits {
 pub struct Sent<B, F, L> {
     pub ticket: u64,
     pub picture: Option<B>,
+    pub release: Option<Release>,
     pub frames: Vec<F>,
     pub look: L,
 }
@@ -100,12 +103,15 @@ impl<S: Clone + Eq + Hash, B: Clone + Eq + Hash, F, L> Queue<S, B, F, L> {
         self.of.entry(surface).or_default().push_back(commit);
     }
 
-    pub fn applied(&mut self, surface: &S, ticket: u64) -> Option<B> {
+    pub fn applied(&mut self, surface: &S, ticket: u64) -> Option<(B, Option<Release>)> {
         let commits = self.of.get_mut(surface)?;
         let mut newest = None;
         while let Some(commit) = commits.pop_front_if(|commit| commit.ticket <= ticket) {
             forgets(&mut self.pictures, commit.picture.as_ref());
-            newest = commit.picture.or(newest);
+            newest = commit
+                .picture
+                .map(|picture| (picture, commit.release))
+                .or(newest);
         }
         if commits.is_empty() {
             self.of.remove(surface);
@@ -197,9 +203,14 @@ mod tests {
         Sent {
             ticket,
             picture,
+            release: None,
             frames: frames.to_vec(),
             look,
         }
+    }
+
+    fn picture(applied: Option<(char, Option<Release>)>) -> Option<char> {
+        applied.map(|(picture, _)| picture)
     }
 
     #[test]
@@ -211,14 +222,14 @@ mod tests {
         queue.sent("window", sent(4, Some('b'), &[3], 4));
         assert_eq!(queue.newest(&"window"), Some(&4));
         assert_eq!((queue.frames(&"window"), queue.frames(&"menu")), (3, 0));
-        assert_eq!(queue.applied(&"window", 0), None);
-        assert_eq!(queue.applied(&"window", 2), Some('a'));
+        assert_eq!(picture(queue.applied(&"window", 0)), None);
+        assert_eq!(picture(queue.applied(&"window", 2)), Some('a'));
         assert!(queue.holds(&'a') && queue.holds(&'b'));
-        assert_eq!(queue.applied(&"menu", 3), Some('a'));
+        assert_eq!(picture(queue.applied(&"menu", 3)), Some('a'));
         assert!(!queue.holds(&'a'));
         assert_eq!(queue.newest(&"menu"), None);
-        assert_eq!(queue.applied(&"window", 9), Some('b'));
-        assert_eq!(queue.applied(&"window", 9), None);
+        assert_eq!(picture(queue.applied(&"window", 9)), Some('b'));
+        assert_eq!(picture(queue.applied(&"window", 9)), None);
         assert!(queue.is_empty());
     }
 
@@ -237,9 +248,9 @@ mod tests {
         assert!(queue.brings(&"menu"));
         assert!(queue.outdated(&"menu", 1) && queue.outdated(&"menu", 2));
         assert!(!queue.outdated(&"menu", 4) && !queue.outdated(&"window", 3));
-        assert_eq!(queue.applied(&"menu", 1), Some('a'));
-        assert_eq!(queue.applied(&"menu", 2), None);
-        assert_eq!(queue.applied(&"menu", 4), Some('b'));
+        assert_eq!(picture(queue.applied(&"menu", 1)), Some('a'));
+        assert_eq!(picture(queue.applied(&"menu", 2)), None);
+        assert_eq!(picture(queue.applied(&"menu", 4)), Some('b'));
         assert_eq!(queue.dropped(&"window").count(), 1);
         assert!(queue.is_empty());
     }

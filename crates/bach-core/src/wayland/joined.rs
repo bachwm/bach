@@ -1,8 +1,10 @@
 use super::changed::Changed;
+use super::points::Pair;
 
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Debug)]
 pub struct Update<B, F, L> {
     pub picture: Option<Option<B>>,
+    pub points: Pair,
     pub moved: Option<(i32, i32)>,
     pub changed: Changed,
     pub frames: Vec<F>,
@@ -11,6 +13,9 @@ pub struct Update<B, F, L> {
 
 impl<B: PartialEq, F, L> Update<B, F, L> {
     pub fn then(&mut self, newer: Update<B, F, L>) -> Option<B> {
+        if newer.picture.is_some() {
+            self.points = newer.points;
+        }
         let mut free = None;
         if let Some(picture) = newer.picture
             && let Some(Some(before)) = self.picture.replace(picture)
@@ -39,6 +44,7 @@ mod tests {
     fn update(picture: Option<Option<u8>>, frames: &[u8]) -> Update<u8, u8, u8> {
         Update {
             picture,
+            points: Pair::default(),
             moved: None,
             changed: Changed::default(),
             frames: frames.to_vec(),
