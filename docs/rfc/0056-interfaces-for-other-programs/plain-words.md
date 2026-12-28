@@ -27,9 +27,9 @@ For example, a settings window written by someone else shows your monitors, trie
 ## What others can rely on
 
 - Within a version, things are only added. Nothing changes its meaning or goes away.
-- A change that would break programs gets a new version number. From release 1.0 on, Bach then speaks the old one for at least six months more. During the public alpha an old version may stop working, with a clear message.
+- A change that would break programs gets a new version number. From the beta on, Bach then speaks the old one for at least six months more. During the public alpha an old version may stop working, with a clear message.
 - Bach refuses a version it does not speak before anything changes.
-- Your settings file is treated more carefully: Bach goes on reading every version of it, in the public alpha too.
+- Your settings file is treated more carefully: from the beta on, Bach goes on reading every version of it.
 - A lock program is checked when you choose it. One that does not fit is not taken, and the one before stays. The screen always locks at once, whatever program is chosen. If that program turns out not to work, another one takes over when there is one. Until then the session stays locked, and you can start a lock program from another console.
 
 ## Who may use it
