@@ -3376,6 +3376,11 @@ impl State {
             Ok(gpu) => {
                 self.card
                     .remark(&format!("driving the graphics card at {}", path.display()));
+                if let Some(server) = self.server.as_mut() {
+                    let card = Timelines::of(&gpu.fd);
+                    server
+                        .meets_card(card.map(|card| Box::new(card) as Box<dyn wayland::Timelines>));
+                }
                 self.card.gpu = Some(gpu);
                 self.card.choose_drawing();
                 self.card_replaced();

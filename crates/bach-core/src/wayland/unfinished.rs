@@ -24,13 +24,17 @@ impl Blocker for Until {
 
 pub enum Sign {
     Plane(Dmabuf, usize),
-    Point { told: OwnedFd, _of: Point },
+    Point {
+        told: OwnedFd,
+        of: Point,
+        asked: bool,
+    },
 }
 
 impl Sign {
-    pub fn of_a_point(told: OwnedFd, point: Point) -> Option<Sign> {
+    pub fn of_a_point(told: OwnedFd, of: Point, asked: bool) -> Option<Sign> {
         let done = finished(&[told.as_fd()], PollFlags::IN) == [true];
-        (!done).then_some(Sign::Point { told, _of: point })
+        (!done).then_some(Sign::Point { told, of, asked })
     }
 
     fn file(&self) -> Option<BorrowedFd<'_>> {
@@ -167,6 +171,15 @@ impl<A: Clone + PartialEq, S: Clone + PartialEq> Unfinished<A, S> {
             }
         }
         Some(raw)
+    }
+
+    pub fn unasked(&mut self) -> impl Iterator<Item = (&OwnedFd, &Point, &mut bool)> {
+        self.signs
+            .values_mut()
+            .filter_map(|known| match &mut known.sign {
+                Sign::Point { told, of, asked } if !*asked => Some((&*told, &*of, asked)),
+                _ => None,
+            })
     }
 
     pub fn finished(&mut self) -> Vec<A> {

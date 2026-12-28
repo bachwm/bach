@@ -1,9 +1,8 @@
 #![allow(unsafe_code)]
 
 use std::io;
-use std::os::fd::{AsFd, AsRawFd, BorrowedFd, OwnedFd, RawFd};
+use std::os::fd::{AsFd, AsRawFd, BorrowedFd, RawFd};
 
-use rustix::event::{EventfdFlags, eventfd};
 use rustix::io::Errno;
 use rustix::ioctl::{Opcode, Updater, ioctl, opcode};
 use smithay::backend::drm::{DrmDeviceFd, WeakDrmDeviceFd};
@@ -71,12 +70,10 @@ impl wayland::Timelines for Timelines {
         !asked.is_err_and(|error| error.kind() == io::ErrorKind::InvalidInput)
     }
 
-    fn tells(&self, timeline: BorrowedFd<'_>, point: u64) -> io::Result<OwnedFd> {
-        let told = eventfd(0, EventfdFlags::CLOEXEC | EventfdFlags::NONBLOCK)?;
+    fn tells(&self, timeline: BorrowedFd<'_>, point: u64, told: BorrowedFd<'_>) -> io::Result<()> {
         self.with(timeline, |card, timeline| {
-            card.syncobj_eventfd(timeline, point, told.as_fd(), false)
-        })?;
-        Ok(told)
+            card.syncobj_eventfd(timeline, point, told, false)
+        })
     }
 
     fn reaches(
@@ -101,9 +98,10 @@ impl wayland::Timelines for Timelines {
 #[cfg(test)]
 mod tests {
     use std::fs::{File, OpenOptions};
+    use std::os::fd::OwnedFd;
     use std::time::{Duration, Instant};
 
-    use rustix::event::{PollFd, PollFlags, Timespec, poll};
+    use rustix::event::{EventfdFlags, PollFd, PollFlags, Timespec, eventfd, poll};
     use smithay::backend::allocator::Fourcc;
     use smithay::backend::allocator::gbm::GbmDevice;
     use smithay::backend::renderer::gles::GlesTexture;
@@ -134,6 +132,12 @@ mod tests {
         (handle, card.syncobj_to_fd(handle, false).unwrap())
     }
 
+    fn asks(timelines: &Timelines, line: impl AsFd, point: u64) -> io::Result<OwnedFd> {
+        let told = eventfd(0, EventfdFlags::CLOEXEC | EventfdFlags::NONBLOCK)?;
+        timelines.tells(line.as_fd(), point, told.as_fd())?;
+        Ok(told)
+    }
+
     fn told(file: impl AsFd, within: Duration) -> bool {
         let mut asked = [PollFd::new(&file, PollFlags::IN)];
         let within = Timespec::try_from(within).unwrap();
@@ -149,25 +153,25 @@ mod tests {
         assert!(timelines.knows(line.as_fd()));
         let other = File::open("/dev/null").unwrap();
         assert!(!timelines.knows(other.as_fd()));
-        let begun = timelines.tells(line.as_fd(), 0).unwrap();
+        let begun = asks(&timelines, &line, 0).unwrap();
         assert!(!told(&begun, Duration::ZERO));
-        let second = timelines.tells(line.as_fd(), 2).unwrap();
+        let second = asks(&timelines, &line, 2).unwrap();
         timelines.reaches(line.as_fd(), 1, None).unwrap();
         assert!(told(&begun, SOON));
         assert!(!told(&second, Duration::from_millis(50)));
         timelines.reaches(line.as_fd(), 2, None).unwrap();
         assert!(told(&second, SOON));
-        let past = timelines.tells(line.as_fd(), 1).unwrap();
+        let past = asks(&timelines, &line, 1).unwrap();
         assert!(told(&past, SOON));
         card.destroy_syncobj(handle).unwrap();
-        let kept = timelines.tells(line.as_fd(), 3).unwrap();
+        let kept = asks(&timelines, &line, 3).unwrap();
         timelines.reaches(line.as_fd(), 3, None).unwrap();
         assert!(told(&kept, SOON));
         let failed = |asked: io::Result<OwnedFd>| asked.unwrap_err().kind();
-        let strange = failed(timelines.tells(other.as_fd(), 1));
+        let strange = failed(asks(&timelines, &other, 1));
         assert_eq!(strange, io::ErrorKind::InvalidInput);
         drop(card);
-        let gone = failed(timelines.tells(line.as_fd(), 1));
+        let gone = failed(asks(&timelines, &line, 1));
         assert_eq!(gone, wayland::GONE);
         assert!(timelines.knows(line.as_fd()));
     }
@@ -198,7 +202,7 @@ mod tests {
         let Drawn::Fenced(read) = gpu::read(renderer) else {
             panic!("the card was done at once or gave no fence");
         };
-        let point = timelines.tells(line.as_fd(), 5).unwrap();
+        let point = asks(&timelines, &line, 5).unwrap();
         timelines
             .reaches(line.as_fd(), 5, Some(read.as_fd()))
             .unwrap();

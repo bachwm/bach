@@ -3,6 +3,7 @@ use std::io;
 use std::os::fd::{AsFd, AsRawFd, BorrowedFd, OwnedFd, RawFd};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError, Weak as Loose};
 
+use rustix::event::{EventfdFlags, eventfd};
 use smithay::reexports::wayland_protocols::wp::linux_drm_syncobj::v1::server::wp_linux_drm_syncobj_manager_v1::{
     self, WpLinuxDrmSyncobjManagerV1,
 };
@@ -34,7 +35,7 @@ pub(super) const TRIES: u8 = 16;
 pub trait Timelines {
     fn knows(&self, timeline: BorrowedFd<'_>) -> bool;
 
-    fn tells(&self, timeline: BorrowedFd<'_>, point: u64) -> io::Result<OwnedFd>;
+    fn tells(&self, timeline: BorrowedFd<'_>, point: u64, told: BorrowedFd<'_>) -> io::Result<()>;
 
     fn reaches(
         &self,
@@ -180,12 +181,16 @@ pub(super) struct Points {
 
 impl Points {
     pub(super) fn awaits(&self, point: Point) -> io::Result<Option<Sign>> {
-        let Some(card) = &self.card else {
-            return Ok(None);
-        };
-        match card.tells(point.timeline.file.as_fd(), point.at) {
-            Ok(told) => Ok(Sign::of_a_point(told, point)),
-            Err(error) if error.kind() == GONE => Ok(None),
+        let told = eventfd(0, EventfdFlags::CLOEXEC | EventfdFlags::NONBLOCK)?;
+        let asked = self.asks(&point, told.as_fd())?;
+        Ok(Sign::of_a_point(told, point, asked))
+    }
+
+    fn asks(&self, point: &Point, told: BorrowedFd<'_>) -> io::Result<bool> {
+        let card = self.card.as_ref().ok_or(io::ErrorKind::Unsupported)?;
+        match card.tells(point.timeline.file.as_fd(), point.at, told) {
+            Ok(()) => Ok(true),
+            Err(error) if error.kind() == GONE => Ok(false),
             Err(error) => Err(error),
         }
     }
@@ -210,12 +215,28 @@ impl Server {
             }
             return;
         }
-        self.points.card = card;
+        self.meets_card(card);
         if self.points.global.is_none() {
             self.points.global = Some(
                 self.handle
                     .create_global::<Server, WpLinuxDrmSyncobjManagerV1, ()>(VERSION, ()),
             );
+        }
+    }
+
+    pub fn meets_card(&mut self, card: Option<Box<dyn Timelines>>) {
+        self.points.card = card;
+        let mut let_go = HashSet::new();
+        for (told, point, asked) in self.unfinished.unasked() {
+            match self.points.asks(point, told.as_fd()) {
+                Ok(now) => *asked = now,
+                Err(_) => {
+                    let_go.insert(point.timeline.app.clone());
+                }
+            }
+        }
+        for app in let_go {
+            self.throws_out(&app, &Over::Untold);
         }
     }
 
@@ -232,13 +253,15 @@ impl Server {
     }
 
     fn tries_points(&mut self, tries: impl Fn(&dyn Timelines, &Point) -> io::Result<()>) {
-        let Some(card) = &self.points.card else {
-            return;
-        };
+        let card = self.points.card.as_deref();
         let mut let_go = HashSet::new();
         self.points.free.points().retain(|_, owed| {
             let app = &owed.point.timeline.app;
-            match tries(card.as_ref(), &owed.point) {
+            let done = card.map_or_else(
+                || Err(io::ErrorKind::InvalidInput.into()),
+                |card| tries(card, &owed.point),
+            );
+            match done {
                 Ok(()) => false,
                 Err(error) if error.kind() == GONE => self.held.has(app),
                 Err(error) => {
