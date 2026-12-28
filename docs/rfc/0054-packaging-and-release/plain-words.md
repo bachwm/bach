@@ -2,7 +2,7 @@
 
 ## What this is about
 
-Today only its author can use Bach, from a folder with the source. This RFC says how it becomes something that other people install with one command, on Arch Linux first. Nothing of it is built yet.
+Bach is available as packages for Arch Linux. The [installation guide](../../install.md) also covers building from source on other distributions. This RFC explains how packaging and updates work.
 
 ## The packages
 
@@ -24,7 +24,7 @@ To use our login screen you run `sudo bachctl login setup gui`, or `tui` for a p
 
 On a computer with nothing but Arch, you install `bach-desktop`, run that one command, restart, and have a complete desktop.
 
-The command sets up our own login only. Another lock or login is named in settings files, as the guides will say.
+The setup command configures Bach’s own login. Choose a replacement lock or login program in the settings files.
 
 ## The first login
 
@@ -34,11 +34,11 @@ No file is written into your home folder. The default settings lie in `/etc/xdg/
 
 Whoever has such a file already sees no change.
 
-One thing in Bach itself changes: without a line that names a window manager it starts ours. Today it shows a number on each screen and nothing else.
+If you leave out the window manager setting, Bach starts `bach-wm` (ADR 0555).
 
 ## Updates
 
-An update replaces files while you work. Today that can go wrong: if the window manager crashes after it, the new one starts under the old Bach, and the two may not understand each other.
+An update can replace the window manager while the compositor is running. A restart must keep the two on compatible versions (ADR 0551).
 
 So Bach keeps its own window manager open from the start, as it already does with the lock. What was running stays the old version until you log out. The next login has the new one. In the rare case that an update would take away something the running session needs, `pacman` changes nothing and asks you to log out first. The same goes for removing Bach while it runs.
 
@@ -48,13 +48,11 @@ The program is called `bach`, so tools that show the window manager say "bach" a
 
 ## Does it work with the programs of other people?
 
-Trying that once is not enough, because Arch changes every day. A test installs everything on a fresh Arch each week and before each release, starts the desktop and checks the bar, the launcher, a notification and an X11 app. When a new Waybar breaks our bar, we hear it from the test.
+The release plan calls for testing a fresh Arch installation each week and before release. The checks cover the bar, launcher, notifications and an X11 app.
 
 ## How it gets to people
 
-The maintainer builds the packages and signs them on their own computer, with a key that never leaves it. So nobody can change a package after that. GitHub, which hands out the source, has to be trusted for now. They lie on a GitHub release page, and people add that page to `pacman` once. After that Bach is updated with the rest of the system.
-
-Where Bach becomes public is still open, and most of the work does not wait for it.
+The maintainer signs packages locally and publishes them on [GitHub Releases](https://github.com/bachwm/bach/releases). After you configure the repository and trust the signing key, `pacman` checks package signatures and updates Bach with the rest of the system. The build still relies on GitHub for the source.
 
 ## The order of work
 
@@ -72,6 +70,6 @@ Where Bach becomes public is still open, and most of the work does not wait for 
 
 Decided are the packages and the login command, `bach-wm` as the window manager when the settings name none, locking after five minutes, the programs of the desktop and its look, and the way of updates and signing.
 
-Locking by itself comes only once the lock has had its last review, and only for accounts of this computer that have a password. For others, such as company accounts, our lock might not be able to check it.
+With no lock block, Bach enables automatic locking only for a local account with a password. Run `bachctl status` to check whether it is enabled. See the [configuration template](../../../share/bach/templates/config.kdl) for explicit settings.
 
-Still open is whether the package name `bach` is free.
+Arch uses the package name `bach` (ADR 0582). Check availability separately when packaging for another distribution.

@@ -193,7 +193,7 @@ Bach's tests break things on purpose:
 
 ## Feedback and contributions
 
-Bug reports, hardware testing and feedback are welcome. Attach the file that `bachctl doctor report` creates to your [bug report](https://github.com/bachwm/bach/issues/new?template=bug.md). Please [report security vulnerabilities privately](SECURITY.md).
+Bug reports, hardware testing and feedback are welcome. Run `bachctl doctor report`, review the file, then attach it to your [bug report](https://github.com/bachwm/bach/issues/new?template=bug.md). Please [report security vulnerabilities privately](SECURITY.md).
 
 Code and documentation are welcome too. [CONTRIBUTING.md](CONTRIBUTING.md) shows how to start.
 

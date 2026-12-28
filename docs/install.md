@@ -5,8 +5,9 @@ Installing Bach does not change how your computer starts or who logs you in. "Ba
 | Distribution | How | Tried |
 |---|---|---|
 | Arch Linux | [packages](../README.md#arch-linux) | used every day |
-| Ubuntu 26.04, Debian 13, Fedora 45 | [from source](../README.md#build-and-install) | in a virtual computer, not yet on a real one |
-| Ubuntu 26.10 | from source, like 26.04 | it builds; nobody ran it yet |
+| Ubuntu 26.04 and Fedora 45 | [from source](../README.md#build-and-install) | tested in a virtual machine |
+| Debian 13 | [from source](../README.md#build-and-install) | tested in a virtual machine without screen sharing |
+| Ubuntu 26.10 | from source, as for 26.04 | build verified only |
 | Ubuntu 24.04 | not recommended | it builds, but parts of the desktop are too old there |
 | NixOS and others | not yet | Bach builds with Nix, but needs a module for passwords and paths |
 

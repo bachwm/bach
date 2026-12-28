@@ -1,38 +1,32 @@
 # Attacks on lock screens, login screens and fingerprint readers
 
-This page belongs to [RFC 0055](rfc.md) and is reviewed with it. It goes through the known attacks and the other lock screens, does the same for the login and for fingerprint readers, and looks for what the design had missed.
+This page is part of [RFC 0055](rfc.md). It describes the cases considered during the design and review of Bach’s lock screen, login screen and fingerprint support.
 
-Each row names a case that happened, what Bach does about it, and what shows that: a test, the version of another program that closed it, or the reason why there is nothing to test. "Bach" means the design of the RFC. Most of it is not built yet; where something is built, the row says so.
+The tables link to reports, explain how the design handles each case and identify the relevant tests or limits. A test number refers to the RFC’s test plan. Look for **Built** to see which protections have a test on `main`.
 
 ## In plain words
 
-**Most lock screens were opened in one way: the lock was only a window in front of the desktop.** Somebody made the program behind it crash, and the desktop was there. A very long password did it, or holding down Enter, unplugging a monitor, pressing the lock key a second time. In Bach the session is locked by Bach itself. A lock program that crashes leaves a small padlock on a black screen and nothing else.
+**What happens if the lock screen crashes?** In some desktops, a crash removed the window covering the session. In Bach, the compositor keeps the session locked even if the program drawing the lock screen stops. Until a lock screen takes over, Bach shows a padlock on a black background.
 
-**This is what our design had missed:**
+**The design and review covered these scenarios**
 
-1. Three wrong fingers were allowed, and three more each time the screens went off and on.
-2. A small device in a USB port could have posed as a second fingerprint reader and said "yes, this is the owner".
-3. A password could be tried without being counted, by closing the lid half a second after Enter. A right password opens faster than that.
-4. The lock program is offered what was copied last, so a stranger could paste it into the password field. Bach does this today.
-5. What is typed at the lock could end up in a debug log, or in the memory file of a crash.
-6. A second desktop or a text console beside Bach stays open when Bach locks.
-7. A screen can be dark and not locked. The owner takes it for locked, and leaves, or types the password into a chat.
-8. An update of Bach while it runs would have left the next lock with programs of another build.
-9. A lock that Bach had given up on showed nothing that helps the owner.
+1. The screen turns off and on after several failed fingerprint checks.
+2. A newly connected device claims to be a fingerprint reader.
+3. The lid closes while a password check is in progress.
+4. The clipboard contains private text when the screen locks.
+5. Debug logs or crash dumps could retain input from the lock screen.
+6. The same user has another desktop or text console open.
+7. A dark screen looks locked while an application still has keyboard focus.
+8. An update replaces the lock program during a session.
+9. The lock program reaches its restart limit and the owner needs a way back in.
+10. An untrusted reader is already present at startup.
+11. The graphical login fails and the text login must enforce the same rules for choosing a session.
+12. A required lock program is missing and the fallback would apply different rules.
+13. After `SysRq`+`R`, the underlying console could receive input intended for the lock screen.
 
-Each of these has a rule and a test now. The external review of this page then found three more in our answers:
+External review identified cases 10 to 12. A follow-up review identified case 13. The table on [Bach’s own lock](#what-we-found-in-bach-itself) records earlier behaviour and fixes, including the two shortcuts corrected in ADR 0380.
 
-10. A false fingerprint reader that was there from the start would have been trusted, because Bach only noticed when a reader changed.
-11. The text login that comes when our login fails had none of its rules. Anyone could have typed a command there that runs as the person who logs in next.
-12. A strict lock program that was missing would have been replaced by Bach's own, which may ask for less.
-
-A second look by ourselves found one more:
-
-13. When somebody had pressed `SysRq`+`R` at the locked screen, the password typed there later would also have stood on the text console beneath Bach. Other login screens had such a leak.
-
-These four are closed in the design too. The search also found two holes in the Bach of today: two key combinations that did something at the locked screen. Both are closed (ADR 0380).
-
-**A finger is a convenience, not a second lock.** It can be copied from a glass, and you can be made to put it on the reader. So whatever goes wrong with a finger ends at the password: three misses, two days without a password, a reader that is not built into the machine, or a second press of the lock key.
+**Fingerprint support is planned as a convenience.** The design requires a password after three failed scans, after two days without a password, when the reader is not built in or when the lock key is pressed again.
 
 **What no lock screen stops** is listed further down: programs that already run as you, and someone who opens the machine or starts another system on it.
 
@@ -231,7 +225,7 @@ That is about 300 tries on the first day and 288 on each day after it. The waits
 | One reader, known for certain and wired to the inside of the machine; the sign only while we have it | Fingerprint | L.35 |
 | An empty field, a held key and a key that lights the screens start nothing; too long is refused as a whole | `bach-lock`, and `contracts.md` for others | L.36 |
 | The lock starts in the first keyboard layout, shows it, and gives the old one back | Bach's part for the lock | L.37 |
-| No clipboard while locked | Bach's part for the lock | L.52 |
+| The lock program cannot read or set either clipboard | Bach's part for the lock | L.52 |
 | Black under every lock surface | Bach's part for the lock | L.48 |
 | Dark means locked | Bach's part for the lock | L.45 |
 | No key in a log, no memory file | The password | L.42 |

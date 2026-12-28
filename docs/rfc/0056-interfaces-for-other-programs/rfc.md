@@ -215,7 +215,7 @@ A listener has no time limit: a stopped script is no mistake, and it costs one l
 
 - Only the same user is answered (ADR 0047), and no program is asked for more. A program that runs as the person can already change `config.kdl` and use `bachctl`.
 - **Sandboxed apps** are kept out only as long as their sandbox does not show them the runtime folder. Bach cannot tell such an app from another on this socket. That is so today, and this RFC adds no power that `bachctl` does not give.
-- The state holds no window titles, app names, keys or pictures. A request that depends on which window asks, such as "the next button pressed on this tablet", cannot be made here, because the socket does not know the window. It belongs in a Wayland protocol.
+- The state reply contains no window titles, app names, keystrokes or pictures. Separate window and logout requests can return titles and app names (see [the interface reference](../../interfaces.md#the-windows)). A request that depends on which window asks, such as "the next button pressed on this tablet", cannot be made here, because the socket does not know the window. It belongs in a Wayland protocol.
 - Bach parses only short lines of words, with the code `bachctl output` uses.
 - The black box records a change as a tool's, without the monitor's name or the program's.
 
@@ -280,6 +280,6 @@ A listener has no time limit: a stopped script is no mistake, and it costs one l
 
 The settings window starts after step 4 and uses nothing else.
 
-## Open questions
+## Licence
 
 - **The licence** is GPL 3 or later for the programs and MIT for the interfaces (ADR 0540).

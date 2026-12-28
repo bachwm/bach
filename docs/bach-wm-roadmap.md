@@ -2,7 +2,7 @@
 
 `bach-wm` is Bach's window manager: the separate program that decides where windows go, which one has focus, the workspaces, the keys, the rules and how windows look and move. Bach (`bach-core`) keeps the apps, the screens, the input, the lock and the drawing, and does what `bach-wm` asks through Bach's window manager protocol, derived from River's (ADR 0014, ADR 0190). This roadmap holds `bach-wm`'s work and the parts of `bach-core` that only `bach-wm` needs, such as drawing its looks and animations. The compositor's own roadmap is `docs/bach-roadmap.md`; its M7 builds the protocol that W1 starts on.
 
-What `bach-wm` should be was decided in a design from Dec 17 to Dec 20, 2026. It is built for daily use first, to replace Hyprland with something that does not fall over. Close calls go to what fits a Hyprland-style daily setup with i3's keys.
+This roadmap records the design decisions from December 17 to 20, 2026. The goal is a reliable desktop for daily use, with a Hyprland-style layout and i3 keyboard shortcuts.
 
 ## Ground rules
 
@@ -46,7 +46,7 @@ W3 and W5 can run beside W2. The order of W5 and W6 is fixed because animations 
 
 ### W2: Workspaces and monitors
 
-**Goal:** Hyprland's workspaces, with monitors that come and go.
+**Goal:** Keep workspaces usable as monitors connect and disconnect.
 
 - One set of workspaces numbered across all monitors, each living on one monitor, so Super+3 always means the same place; made on first use, empty ones vanish; `wm.kdl` can tie workspaces to a monitor by its name from `config.kdl`.
 - A monitor that leaves: after Bach's grace period its workspaces move to a remaining monitor with the same numbers and windows. Each remembers its home monitor by identity, not port, and goes home when that monitor returns, after a minute or after hours, across a `bach-wm` restart and a reboot. A workspace moved by hand meanwhile stays where it was put.
@@ -84,7 +84,7 @@ W3 and W5 can run beside W2. The order of W5 and W6 is fixed because animations 
 
 ### W5: Looks
 
-**Goal:** Hyprland-like looks, drawn by Bach, asked for by `bach-wm`.
+**Goal:** Let `bach-wm` choose window effects and Bach draw them.
 
 - The protocol's part for looks, per window: corner radius, border width with a colour or gradient, shadow, glow, dimming of unfocused windows, opacity, blur (only the wallpaper by default, real blur as an option). `ext-background-effect-v1` for apps that ask for blur behind them.
 - `bach-core` draws them with the GPU, with an opaque and simpler fallback when it draws with the CPU, and drops them for a fullscreen window and under load first (ADR 0013, priority 6). Window share cuts a window to its real edges, without its shadow.
@@ -103,12 +103,12 @@ W3 and W5 can run beside W2. The order of W5 and W6 is fixed because animations 
 
 ### W7: Daily driver
 
-**Goal:** Bach and `bach-wm` replace Hyprland on a laptop in daily use.
+**Goal:** Use Bach and `bach-wm` as the primary laptop desktop.
 
 - The usual tools work: waybar, swaync, rofi, wlogout, a locker and idle tool, a wallpaper tool, nm-applet, blueman, a polkit agent, kanshi. Layer shell comes from the compositor's M8.
 - A week of daily use with the black boxes of Bach and `bach-wm` kept; every crash or hang found gets a regression test.
 
-**Exit criteria:** A week of daily work on the laptop without going back to Hyprland.
+**Exit criteria:** Complete a week of daily work on the laptop without switching back to another compositor.
 
 ## Later
 

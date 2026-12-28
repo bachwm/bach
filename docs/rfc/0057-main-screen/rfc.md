@@ -18,6 +18,8 @@ Each step of the plan gets its own ADR (0610 to 0619 are set aside). It builds o
 
 ## Problem statement
 
+The following example describes the behaviour before ADR 0610.
+
 When a monitor goes for good, `bach-wm` gives all its workspaces to "the first lit screen that is left" (ADR 0246 rule 2). In the code that is the lit screen with the lowest number in `bach-wm` (`first_lit` and `hand_over` in `crates/bach-wm-model/src/lib.rs`). Numbers are given in the order in which screens appear. So it is the screen that has been there longest since it was last plugged in.
 
 For the person that order means nothing. An example with a laptop, a big Dell and a small Dell on a dock:
@@ -26,7 +28,7 @@ For the person that order means nothing. An example with a laptop, a big Dell an
 - The person pulls the cable of the small Dell. Its workspaces go to the laptop's panel, though the big Dell is right in front of them.
 - Had the big Dell been there before the panel, they would have gone to it.
 
-There are two ways out today, and neither fits:
+Neither earlier workaround met both needs:
 
 - **Moving each workspace by hand** (Mod+Ctrl and a direction) gives it a new home. It then stays there when its monitor returns (ADR 0246 rule 5).
 - **A tie in `wm.kdl`** (ADR 0247) says where a workspace lives while its monitor is there, and nothing about where it goes when that monitor is away.
@@ -84,10 +86,10 @@ From that follow the cases:
 
 What counts is what the window manager was told. A lid that is closed and opened again while one round is open, or between two rounds, leaves nothing to tell (ADR 0192 rule 3), so `bach-wm` keeps the screen and its age, and so does Bach. For that Bach compares the screens it tells in one manage round with those of the round before. A screen that was not told yet is newer than all that were. Without a window manager every change on the desktop counts.
 
-Two things differ from today for somebody who never names one, both only after a screen has left the desktop and come back, or was held:
+Two cases changed even for users who never choose a main screen. Both involve a screen that returned or was held during a disconnection.
 
-- After a restart of `bach-wm` it counts all screens anew today, by their places and without those that are held. Bach goes on counting, so a restart changes nothing any more.
-- The pointer and safe mode take the lit screen with the lowest place today. They now take the same screen as the workspaces.
+- Previously, restarting `bach-wm` discarded the connection order and skipped held screens. Bach now keeps the order across restarts.
+- The pointer and safe mode used to pick the lit screen with the lowest place. They now follow the same choice as the workspaces.
 
 **There is no "none".** Something has to take the workspaces, so Bach always names one, and a program can rely on it.
 

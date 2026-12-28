@@ -2,9 +2,9 @@
 
 ## What this is about
 
-Bach will come with more programs: a lock screen, a login screen, a settings window. Each of them, and `bach-wm`, should be replaceable. Someone else writes their own, and it works with Bach as well as ours does. It does not have to work with other compositors.
+Bach’s window manager, lock screen, login screen and settings window use [documented interfaces](../../interfaces.md). You can write a replacement specifically for Bach.
 
-For that Bach needs one rule, one page that says what others can rely on, and one new way for programs to ask Bach things. It is built in four steps; the RFC says how far that is.
+The RFC describes the rules for those interfaces and the four steps that implemented them.
 
 ## The rule
 
@@ -36,23 +36,19 @@ For example, a settings window written by someone else shows your monitors, trie
 
 Any program that you run yourself, and no other user of the machine. That is today's rule for `bachctl`. Such a program can already read your files and change your settings, so finer permissions would protect little. Flatpak apps normally cannot see the socket.
 
-A program never hears what you type, what is on the screen, or the titles of your windows.
+The state and watch replies omit keystrokes, screen images and window titles. Separate requests for [capturable windows](../../interfaces.md#the-windows) and [open windows at logout](../../interfaces.md#logging-out) can return window titles and app names.
 
 **While the session is locked, monitors can still be changed,** as today. Someone at your keyboard reaches only the lock. A program that was already running can arrange the monitors after you plug in the dock, and you can repair a dark screen from another console. The session stays locked.
 
-## The order of work
+## What the four steps delivered
 
 1. The rule and the page of interfaces.
 2. Reading the state.
 3. Listening.
 4. Changing monitors, with a small sample program written only from the documentation.
 
-The settings window comes after that. Two things follow later, each with its own design: moving the setup of the login session out of `bach-wm`, so that every window manager gets it, and giving the window manager protocol a first stable version.
+The settings window uses these interfaces. Moving login setup out of `bach-wm` and stabilising the window manager protocol are separate projects.
 
 ## The licence
 
 ADR 0540 records the terms: GPL 3 or later for Bach's programs, and MIT for the parts that other programs build on.
-
-## What is still open
-
-- **When something becomes public.** The repository stays private while our own CI machines are attached to it.
