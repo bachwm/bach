@@ -229,12 +229,12 @@ Steps 5, 8 and 13 touch the lock. They begin only once the strict look at the wh
 
 ## Implementation plan
 
-These milestones record the original sequence. They do not establish which changes shipped in the beta.
+These milestones record the original sequence. They do not establish which changes shipped in the public alpha.
 
 | When | Steps | Why then |
 |---|---|---|
 | First | 1, 2, 3 | They help every other thread at once and touch no code of Bach |
-| Before the beta | 11, 12, 13 | What was never shipped need not be supported. 13 after the strict look at the lock, and once Bach's own lock has proven itself on the laptop |
+| Before the public alpha | 11, 12, 13 | What was never shipped need not be supported. 13 after the strict look at the lock, and once Bach's own lock has proven itself on the laptop |
 | Between features | 4, 5, 6, 7, 8 | One at a time. 8 after the screenshot tool and the theme |
 | Later, spread out | 9 | The largest one, a subject at a time |
 

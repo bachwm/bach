@@ -44,7 +44,7 @@ So Bach keeps its own window manager open from the start, as it already does wit
 
 ## The name and the version
 
-The program is called `bach`, so tools that show the window manager say "bach" and not "bach-core". Every program can say its version. The first is 0.1.0, and everything before 1.0 is the beta.
+The program is called `bach`, so tools that show the window manager say "bach" and not "bach-core". Every program can say its version. The first is 0.1.0, and everything before 1.0 is the public alpha.
 
 ## Does it work with the programs of other people?
 

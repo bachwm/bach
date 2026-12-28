@@ -17,7 +17,7 @@ Before the three years are over, `gpg --quick-set-expire FINGERPRINT 3y` gives t
 
 ## Which number comes next
 
-All of Bach has one version. The middle number grows when something is new or a setting changed, the last one when there are only repairs. `1.0.0` ends the beta.
+All of Bach has one version. The middle number grows when something is new or a setting changed, the last one when there are only repairs. `1.0.0` ends the public alpha.
 
 ## For each version
 

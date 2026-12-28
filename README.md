@@ -19,7 +19,7 @@ Unplug your monitor. Restart the window manager. Move to another desk. Your appl
 
 ![A code editor, a file manager and Bach's settings window side by side, above the Aurora wallpaper](docs/pictures/desktop.jpg)
 
-> **Bach is in beta.** It is under active development and has been tested on a limited range of hardware. Keep your existing desktop installed alongside it.
+> **Bach is in public alpha.** It is under active development and has been tested on a limited range of hardware. Keep your existing desktop installed alongside it.
 
 ## Why Bach?
 
@@ -199,7 +199,7 @@ Code and documentation are welcome too. [CONTRIBUTING.md](CONTRIBUTING.md) shows
 
 ## Roadmap
 
-Bach is a beta. This is what we work on, in this order. The order can change when your bug reports show something more urgent.
+Bach is in public alpha. This is what we work on, in this order. The order can change when your bug reports show something more urgent.
 
 **Now: a first release you can rely on**
 

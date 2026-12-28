@@ -16,7 +16,7 @@ This page is under the MIT licence ([LICENSE-MIT](../LICENSE-MIT)), so you can c
 | **changing** | Described, but it works only with the Bach it was built with |
 | **private** | No promise. It can change with every build |
 
-From release 1.0 on, Bach will speak an old version of a stable interface for at least six months after the first release with a new one. During the beta, before 1.0, an old version can stop working with any build.
+From release 1.0 on, Bach will speak an old version of a stable interface for at least six months after the first release with a new one. During the public alpha, before 1.0, an old version can stop working with any build.
 
 ## All interfaces
 
