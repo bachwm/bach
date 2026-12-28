@@ -2,6 +2,10 @@
 
 Newest version first. New settings are named, because an older Bach does not know them: whoever goes back one version takes those lines out of the settings files.
 
+## Not released yet
+
+- The lock screen, the login screen and Bach's other programs no longer end at once when a keyboard layout of your own has no name.
+
 ## 0.2.0
 
 - The workspace in focus can be filled with a colour in the bar, with its own colours for the number and the icons. In a scrolling row the colour fills the part that is on the screen. The names are `bach_active_workspace`, `bach_active_text` and `bach_active_icon` in Waybar's `style.css`. The new setting `separator` puts a character such as `:` between the number and the icons. `/usr/share/bach/waybar/widget.jsonc` has an example.

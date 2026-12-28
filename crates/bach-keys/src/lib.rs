@@ -131,8 +131,9 @@ impl Keys {
         )?;
         let compose =
             table(&context).map(|table| compose::State::new(&table, compose::STATE_NO_FLAGS));
+        let names = (0..keymap.num_layouts()).map(|layout| keymap.layout_get_name(layout));
         Some(Self {
-            layouts: labels(keymap.layouts().map(str::to_string).collect()),
+            layouts: labels(names.map(str::to_string).collect()),
             compose,
             state: State::new(&keymap),
             keypad_off: false,
@@ -489,6 +490,21 @@ mod tests {
         );
         assert_eq!(code("Tamazight (Latin)"), "tam");
         assert_eq!(code(""), "");
+    }
+
+    #[test]
+    fn a_layout_without_a_name_types_and_goes_by_none() {
+        let named = keymap("us,de", "", "").unwrap();
+        let names = |line: &str| line.trim_start().starts_with("name[");
+        let lines = named.lines();
+        let lines = lines.filter(|line| !names(line) || line.contains("German"));
+        let nameless = lines.collect::<Vec<_>>().join("\n");
+        assert_ne!(nameless, named);
+        let mut keys = Keys::with(nameless, |_| None).unwrap();
+        assert_eq!(types(&mut keys, &[KEY_A]).0, "a");
+        assert_eq!(keys.stands().layout, "");
+        keys.stand([0, 0, 0, 1]);
+        assert_eq!(keys.stands().layout, "de");
     }
 
     #[test]
