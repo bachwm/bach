@@ -48,7 +48,7 @@ Bach adds a session to your login screen and leaves the others alone, so you can
 | [Debian 13](#debian-13) | from source, with one script | in a virtual machine, without screen sharing |
 | [Fedora 45](#fedora-45) | from source, with one script | in a virtual machine |
 
-Bach currently drives one graphics chip. On laptops with two, a monitor connected to the second one stays dark. NVIDIA's driver has not been tested yet.
+Bach currently drives one graphics chip. On laptops with two, a monitor connected to the second one stays dark. NVIDIA's driver has been tried on one card so far, an RTX 3090.
 
 ### Arch Linux
 
@@ -79,6 +79,8 @@ sudo pacman -Syu bach-desktop
 This also updates the rest of your system, because Arch does not support installing new packages on an outdated one.
 
 With a bar and a launcher of your own, `bach` alone is enough. Log out and choose "Bach" at your login screen. `Super+F1` shows the most important keys. Later updates come with `sudo pacman -Syu`.
+
+You keep the login screen you have. If you would like Bach's own instead, run `sudo bachctl login setup gui`. It says what it will change and asks first. [More about it](docs/install.md#bach-as-the-login-screen).
 
 ### Ubuntu 26.04
 
@@ -211,7 +213,7 @@ Bach is in public alpha. This is what we work on, in this order. The order can c
 
 - **Bach's own bar.** Small, in Bach's look, and ready without any setup. Waybar keeps working.
 - **Laptops with two graphics chips.** Today Bach drives one chip, so monitors wired to the other stay dark.
-- **NVIDIA.** Bach isn't tested on NVIDIA's driver yet.
+- **NVIDIA.** Tried on one card so far, an RTX 3090. Tell us how yours works.
 - **Night light.**
 
 **Later**
