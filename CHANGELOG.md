@@ -6,7 +6,7 @@ Newest version first. New settings are named, because an older Bach does not kno
 
 - The workspace in focus can be filled with a colour in the bar, with its own colours for the number and the icons. In a scrolling row the colour fills the part that is on the screen. The names are `bach_active_workspace`, `bach_active_text` and `bach_active_icon` in Waybar's `style.css`. The new setting `separator` puts a character such as `:` between the number and the icons. `/usr/share/bach/waybar/widget.jsonc` has an example.
 - The bar of `bach-desktop` has a new look: three dark groups with a glowing edge, in the colours of your theme. The clock stands in the middle, where the title of the window was. The icons that programs put into the bar come out when the mouse is on the small arrow. A bar of your own stays as it is.
-- On NVIDIA cards, videos and games in apps such as Chrome no longer blink or jitter because Bach showed a picture before the card had finished it.
+- On NVIDIA cards, Bach now waits until an app such as Chromium has finished a picture, when the app says so. Before, videos could blink and jitter, because Bach showed pictures that were half drawn.
 
 ## 0.1.0
 
