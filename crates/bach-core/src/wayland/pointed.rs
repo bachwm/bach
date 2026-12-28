@@ -667,9 +667,12 @@ fn a_file_that_is_no_timeline_is_refused_as_soon_as_a_card_can_look_at_it() {
     app.card.goes(false);
     app.turns(&mut server);
     assert!(!server.owes_points());
+    let mut late = Pointed::beside(&mut server, app.card.clone(), app.name.clone());
     let mut other = Pointed::beside(&mut server, app.card.clone(), app.name.clone());
-    app.line();
-    let (code, why) = app.thrown_out(&mut server);
+    let (_, why) = app.thrown_out(&mut server);
+    assert!(why.contains("has read its picture"), "{why}");
+    late.line();
+    let (code, why) = late.thrown_out(&mut server);
     assert_eq!(code, 1);
     assert!(why.contains("no timeline"), "{why}");
     other.card.goes(true);
@@ -692,37 +695,69 @@ fn an_app_whose_point_nobody_can_wait_for_is_let_go_and_never_shown_unfinished()
     let line = other.line();
     let picture = other.gives(kept, (&line, 0), (&line, 1));
     other.turns(&mut server);
+    let before = server.gifts;
     app.card.fails(1);
     app.gives(window, (&acquire, 1), (&release, 1));
     let (_, why) = app.thrown_out(&mut server);
+    assert_eq!(server.gifts, before);
     assert!(why.contains("cannot tell Bach"), "{why}");
     other.turns(&mut server);
     assert_eq!(shown(&server, kept.0), Some(picture));
     assert!(server.unfinished.is_empty());
 }
 
-#[test]
-fn a_point_that_cannot_be_reached_is_tried_again_a_few_times_only() {
-    let (mut server, mut app) = pointed("tried");
+fn owing(name: &str) -> (Server, Pointed, Line) {
+    let (mut server, mut app) = pointed(name);
     let window = app.window();
-    let (one, two) = (app.line(), app.line());
-    let tries = usize::from(TRIES);
-    for (line, failures, reached) in [(&one, tries - 1, 1), (&two, usize::MAX, 0)] {
-        app.gives(window, (line, 0), (line, 1));
+    let line = app.line();
+    app.gives(window, (&line, 0), (&line, 1));
+    app.turns(&mut server);
+    app.artist.tree.app.gives(window.0, 0);
+    app.artist.read(&mut server);
+    assert!(server.owes_points());
+    (server, app, line)
+}
+
+#[test]
+fn a_point_that_cannot_be_reached_at_first_is_tried_again() {
+    let (mut server, mut app, line) = owing("tried");
+    app.card.fails(usize::from(TRIES) - 2);
+    server.misses_points();
+    for _ in 0..TRIES {
         app.turns(&mut server);
-        app.artist.tree.app.gives(window.0, 0);
-        app.artist.read(&mut server);
-        app.card.fails(failures);
-        app.card.0.borrow_mut().tried = 0;
-        for _ in 0..3 * tries {
-            app.turns(&mut server);
-        }
-        assert_eq!(app.card.0.borrow().tried, tries);
-        assert_eq!(app.card.reached(&line.file), reached);
-        assert!(!server.owes_points());
     }
-    app.card.fails(0);
-    app.ends(server, [one, two]);
+    assert_eq!(app.card.reached(&line.file), 1);
+    assert!(!server.owes_points());
+    app.ends(server, [line]);
+}
+
+#[test]
+fn an_app_whose_picture_cannot_be_given_back_is_let_go_after_a_few_tries() {
+    let (mut server, app, line) = owing("refused");
+    app.card.fails(usize::MAX);
+    app.card.0.borrow_mut().tried = 0;
+    for _ in 0..3 * TRIES {
+        server.reaches_points(None);
+    }
+    assert_eq!(app.card.0.borrow().tried, usize::from(TRIES));
+    assert_eq!(app.card.reached(&line.file), 0);
+    assert!(!server.owes_points());
+    let (_, why) = app.thrown_out(&mut server);
+    assert!(why.contains("has read its picture"), "{why}");
+}
+
+#[test]
+fn an_app_is_let_go_when_the_card_never_says_that_bach_has_read() {
+    let (mut server, app, line) = owing("missed");
+    for _ in 1..TRIES {
+        server.misses_points();
+        assert!(server.owes_points());
+    }
+    server.misses_points();
+    assert!(!server.owes_points());
+    assert_eq!(app.card.reached(&line.file), 0);
+    let (_, why) = app.thrown_out(&mut server);
+    assert!(why.contains("has read its picture"), "{why}");
 }
 
 #[test]

@@ -182,6 +182,7 @@ pub enum Over {
     Commits(usize),
     Unfinished(usize),
     Untold,
+    Kept,
     AllWindows(usize),
     AllPanels(usize),
     Kinds(u32),
@@ -259,6 +260,10 @@ impl fmt::Display for Over {
             Over::Untold => write!(
                 f,
                 "the kernel cannot tell Bach when its picture is finished"
+            ),
+            Over::Kept => write!(
+                f,
+                "the graphics card cannot tell it that Bach has read its picture"
             ),
             Over::Kinds(most) => write!(f, "it offered more than {most} kinds of data in one copy"),
             Over::KindName(most) => write!(f, "it named a kind of data in more than {most} bytes"),

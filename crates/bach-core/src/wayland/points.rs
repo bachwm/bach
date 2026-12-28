@@ -24,7 +24,7 @@ use smithay::wayland::compositor::{
 use smithay::wayland::dmabuf::get_dmabuf;
 
 use super::Server;
-use super::held::Kind;
+use super::held::{Kind, Over};
 use super::unfinished::Sign;
 
 pub const VERSION: u32 = 1;
@@ -44,11 +44,17 @@ pub trait Timelines {
     ) -> io::Result<()>;
 }
 
-pub struct Timeline(Arc<OwnedFd>);
+#[derive(Debug)]
+struct Line {
+    file: OwnedFd,
+    app: ClientId,
+}
+
+pub struct Timeline(Arc<Line>);
 
 #[derive(Clone, Debug)]
 pub struct Point {
-    timeline: Arc<OwnedFd>,
+    timeline: Arc<Line>,
     at: u64,
 }
 
@@ -83,7 +89,7 @@ impl Free {
     fn adds(&self, point: Point) {
         let mut points = self.points();
         let latest = points
-            .entry(point.timeline.as_raw_fd())
+            .entry(point.timeline.file.as_raw_fd())
             .or_insert_with(|| Owed {
                 point: point.clone(),
                 failed: 0,
@@ -168,7 +174,7 @@ fn wrong(picture: Option<&WlBuffer>, pair: &Pair) -> Option<(Error, &'static str
 pub(super) struct Points {
     card: Option<Box<dyn Timelines>>,
     global: Option<GlobalId>,
-    leaving: Vec<(ClientId, Loose<OwnedFd>)>,
+    leaving: Vec<(ClientId, Loose<Line>)>,
     free: Free,
 }
 
@@ -177,7 +183,7 @@ impl Points {
         let Some(card) = &self.card else {
             return Ok(None);
         };
-        match card.tells(point.timeline.as_fd(), point.at) {
+        match card.tells(point.timeline.file.as_fd(), point.at) {
             Ok(told) => Ok(Sign::of_a_point(told, point)),
             Err(error) if error.kind() == GONE => Ok(None),
             Err(error) => Err(error),
@@ -218,30 +224,36 @@ impl Server {
     }
 
     pub fn reaches_points(&mut self, once: Option<BorrowedFd<'_>>) {
+        self.tries_points(|card, point| card.reaches(point.timeline.file.as_fd(), point.at, once));
+    }
+
+    pub fn misses_points(&mut self) {
+        self.tries_points(|_, _| Err(io::ErrorKind::Other.into()));
+    }
+
+    fn tries_points(&mut self, tries: impl Fn(&dyn Timelines, &Point) -> io::Result<()>) {
         let Some(card) = &self.points.card else {
             return;
         };
-        let mut left: Option<HashSet<*const OwnedFd>> = None;
+        let mut let_go = HashSet::new();
         self.points.free.points().retain(|_, owed| {
-            let Point { timeline, at } = &owed.point;
-            match card.reaches(timeline.as_fd(), *at, once) {
+            let app = &owed.point.timeline.app;
+            match tries(card.as_ref(), &owed.point) {
                 Ok(()) => false,
-                Err(error) if error.kind() == GONE => {
-                    let left = left.get_or_insert_with(|| {
-                        let leaving = self.points.leaving.iter();
-                        leaving
-                            .filter(|(app, _)| !self.held.has(app))
-                            .map(|(_, timeline)| timeline.as_ptr())
-                            .collect()
-                    });
-                    !left.contains(&Arc::as_ptr(timeline))
-                }
+                Err(error) if error.kind() == GONE => self.held.has(app),
                 Err(error) => {
                     owed.failed += 1;
-                    error.kind() != io::ErrorKind::InvalidInput && owed.failed < TRIES
+                    let again = error.kind() != io::ErrorKind::InvalidInput && owed.failed < TRIES;
+                    if !again && self.held.has(app) {
+                        let_go.insert(app.clone());
+                    }
+                    again
                 }
             }
         });
+        for app in let_go {
+            self.throws_out(&app, &Over::Kept);
+        }
     }
 
     pub(super) fn commits_points(&self, surface: &WlSurface) -> bool {
@@ -319,7 +331,8 @@ impl Dispatch<WpLinuxDrmSyncobjManagerV1, ()> for Server {
                     );
                     return;
                 }
-                data_init.init(id, Timeline(Arc::new(fd)));
+                let app = client.id();
+                data_init.init(id, Timeline(Arc::new(Line { file: fd, app })));
                 state.made(client, Kind::Timeline);
             }
             _ => {}

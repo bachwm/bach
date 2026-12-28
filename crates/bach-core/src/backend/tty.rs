@@ -2764,7 +2764,7 @@ impl State {
         match gl.map_or(gpu::Drawn::Done, |gl| gpu::read(gl.drawing.renderer())) {
             gpu::Drawn::Done => server.reaches_points(None),
             gpu::Drawn::Fenced(read) => server.reaches_points(Some(read.as_fd())),
-            gpu::Drawn::Later => {}
+            gpu::Drawn::Later => server.misses_points(),
         }
     }
 

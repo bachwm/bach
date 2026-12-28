@@ -1034,9 +1034,13 @@ impl Server {
     }
 
     fn refuse(&mut self, client: &Client, over: Over) {
+        self.throws_out(&client.id(), &over);
+    }
+
+    fn throws_out(&mut self, client: &ClientId, over: &Over) {
         let backend = self.handle.backend_handle();
         let mut display = None;
-        let _ = backend.with_all_objects_for(client.id(), |object| {
+        let _ = backend.with_all_objects_for(client.clone(), |object| {
             if object.protocol_id() == 1 {
                 display = Some(object);
             }
@@ -1045,7 +1049,7 @@ impl Server {
         match (display, CString::new(message.clone())) {
             (Some(display), Ok(text)) => backend.post_error(display, NO_MEMORY, text),
             _ => backend.kill_client(
-                client.id(),
+                client.clone(),
                 DisconnectReason::ProtocolError(ProtocolError {
                     code: NO_MEMORY,
                     object_id: 1,
@@ -1204,7 +1208,9 @@ impl Server {
             return;
         };
         let aside = self.gathers(surface);
-        self.numbers(client, (surface, waited), &aside);
+        if !self.numbers(client, (surface, waited), &aside) {
+            return;
+        }
         let commit = wl_surface::Request::Commit;
         let lent = self.is_a_face(surface) && with_states(surface, fitted::names_its_size);
         Dispatch2::<WlSurface, Server>::request(
@@ -1228,7 +1234,7 @@ impl Server {
         client: &Client,
         (top, waited): (&WlSurface, bool),
         aside: &[(WlSurface, Waiting)],
-    ) {
+    ) -> bool {
         let mut waits_for: Vec<Asked<ObjectId>> = Vec::new();
         let below = aside.iter().map(|(below, _)| (below, true));
         for (surface, waited) in std::iter::once((top, waited)).chain(below) {
@@ -1241,7 +1247,7 @@ impl Server {
                         Ok(sign) => sign.into_iter().collect(),
                         Err(_) => {
                             self.refuse(client, Over::Untold);
-                            Vec::new()
+                            return false;
                         }
                     },
                     None => unfinished::unfinished(picture),
@@ -1256,6 +1262,7 @@ impl Server {
         if !waits_for.is_empty() {
             add_blocker(top, self.unfinished.awaits(client.clone(), waits_for));
         }
+        true
     }
 
     fn catches_up(
