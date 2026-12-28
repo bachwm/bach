@@ -75,7 +75,7 @@ fn in_layouts(count: usize) -> Offer {
     }
 }
 
-fn offering() -> Server {
+pub(super) fn offering() -> Server {
     let mut server = server();
     server.takes_card_pictures(offer()).unwrap();
     server
@@ -100,12 +100,16 @@ fn events(bytes: &[u8], from: u32) -> Vec<(u32, Vec<u8>)> {
 }
 
 fn offered(server: &mut Server) -> bool {
+    offers(server, LINUX_DMABUF)
+}
+
+pub(super) fn offers(server: &mut Server, wanted: &str) -> bool {
     let mut app = desk(server);
     let registry = app.wire.id();
     app.wire.send(1, 1, &words(&[registry]));
     globals(&app.wire.read(server), registry)
         .iter()
-        .any(|(_, interface)| interface == LINUX_DMABUF)
+        .any(|(_, interface)| interface == wanted)
 }
 
 pub(super) struct Unready {
@@ -134,19 +138,19 @@ impl Unready {
     }
 }
 
-struct Artist {
-    tree: Tree,
+pub(super) struct Artist {
+    pub(super) tree: Tree,
     door: u32,
 }
 
 impl Artist {
-    fn new(server: &mut Server, file: &OwnedFd) -> Artist {
+    pub(super) fn new(server: &mut Server, file: &OwnedFd) -> Artist {
         let mut tree = Tree::new(server, file);
         let door = tree.app.desk.door(server, LINUX_DMABUF, 5);
         Artist { tree, door }
     }
 
-    fn send(&mut self, object: u32, opcode: u32, args: &[u32]) {
+    pub(super) fn send(&mut self, object: u32, opcode: u32, args: &[u32]) {
         self.tree.app.desk.wire.send(object, opcode, &words(args));
     }
 
@@ -164,7 +168,7 @@ impl Artist {
             .send_file(plan, 1, &words(&[index, offset, stride, 0, 0]), file);
     }
 
-    fn picture(&mut self, file: BorrowedFd<'_>) -> u32 {
+    pub(super) fn picture(&mut self, file: BorrowedFd<'_>) -> u32 {
         let plan = self.plan();
         self.plane(plan, 0, (0, 4), file);
         let buffer = self.tree.app.desk.wire.id();
@@ -173,7 +177,7 @@ impl Artist {
         buffer
     }
 
-    fn read(&mut self, server: &mut Server) -> Vec<u8> {
+    pub(super) fn read(&mut self, server: &mut Server) -> Vec<u8> {
         let heard = self.tree.app.desk.wire.id();
         self.send(1, 0, &[heard]);
         hears_all(server);
@@ -201,7 +205,7 @@ pub(super) fn picture_of(size: [u32; 2], app: &mut App, door: u32, file: Borrowe
     picture
 }
 
-fn shown(server: &Server, surface: u32) -> Option<u32> {
+pub(super) fn shown(server: &Server, surface: u32) -> Option<u32> {
     let surface = server
         .surfaces
         .iter()
@@ -218,13 +222,13 @@ fn wakes(server: &mut Server) -> bool {
     poll(&mut ready, Some(&Timespec::default())).unwrap() == 1
 }
 
-fn all_done(artist: Artist, server: Server) {
+pub(super) fn all_done(artist: Artist, server: Server) {
     assert!(server.queued.is_empty());
     assert!(server.unfinished.is_empty());
     ends_clean(artist.tree.app, server);
 }
 
-fn nothing_is_left(server: &mut Server) {
+pub(super) fn nothing_is_left(server: &mut Server) {
     stay(server, 0, "at the end");
     server.tick();
     assert!(server.held.is_empty());
@@ -232,6 +236,7 @@ fn nothing_is_left(server: &mut Server) {
     assert!(server.queued.is_empty());
     assert!(server.unfinished.is_empty());
     assert!(server.dma.is_quiet());
+    assert!(server.points.is_quiet());
     assert!(server.leaving.is_empty());
     assert_eq!(server.waits.now(), 0);
     assert!(!wakes(server));

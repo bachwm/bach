@@ -4,6 +4,8 @@ use super::super::capturing::{Recorder, lit};
 use super::super::cards::{WINDOW as OF_THE_CARD, drawn_with, offering};
 use super::super::drawing::{Drew, XRGB, YELLOW, onto_screen_at};
 use super::super::drawn::Drawn;
+use super::super::lifecycle::memory;
+use super::super::pointed::{SYNC, StandIn};
 use super::super::sharp::part;
 use super::super::wire::{heard_from, times_heard_from};
 use super::*;
@@ -239,6 +241,43 @@ fn a_picture_of_the_card_is_copied_once_before_the_app_gets_it_back() {
         assert!(close_to(seen, [0x80, 0x80, 0]), "{seen:x}");
         one.desk.passes(50);
         assert!(!one.drawn().motion);
+    }
+}
+
+#[test]
+fn the_point_of_a_closing_picture_is_reached_only_after_it_was_copied() {
+    for unmaps in [false, true] {
+        let mut one = closes([1, 50], |_, _| ());
+        let (card, file) = (StandIn::default(), memory("bach-closing-point"));
+        card.finishes(&file, 0);
+        let surface = one.desk.opened;
+        let (app, server) = (&mut one.desk.studio.desk, &mut one.desk.server);
+        server.takes_points(Some(Box::new(card.clone())));
+        let door = app.door(server, SYNC, 1);
+        let (synced, line) = (app.wire.id(), app.wire.id());
+        app.wire.send(door, 1, &words(&[synced, surface]));
+        app.wire.send_file(door, 2, &words(&[line]), file.as_fd());
+        app.wire.send(synced, 1, &words(&[line, 0, 0]));
+        app.wire.send(synced, 2, &words(&[line, 0, 1]));
+        let buffer = one.draws_with_the_card(BY_THE_CARD);
+        one.desk.passes(500);
+        assert!(one.drawn().read_an_app);
+        one.turns();
+        if unmaps {
+            one.desk.studio.gives(surface, 0);
+            one.desk.drawn -= 1;
+            assert!(!one.hears(buffer));
+        } else {
+            one.closes();
+        }
+        assert!(!one.desk.server.owes_points());
+        one.turns();
+        assert_eq!(card.reached(&file), 0);
+        assert!(one.desk.server.owes_points());
+        one.desk.server.reaches_points(None);
+        assert_eq!(card.reached(&file), 1);
+        one.desk.passes(0);
+        assert!(one.drawn().motion);
     }
 }
 

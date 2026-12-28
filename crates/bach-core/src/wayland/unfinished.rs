@@ -1,11 +1,14 @@
 use std::collections::HashMap;
-use std::os::fd::{AsFd, BorrowedFd, OwnedFd};
+use std::collections::hash_map::Entry;
+use std::os::fd::{AsFd, AsRawFd, BorrowedFd, OwnedFd, RawFd};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
 use rustix::event::{PollFd, PollFlags, Timespec, epoll, poll};
 use smithay::backend::allocator::dmabuf::Dmabuf;
 use smithay::wayland::compositor::{Blocker, BlockerState};
+
+use super::points::Point;
 
 pub struct Until(Arc<AtomicBool>);
 
@@ -19,32 +22,49 @@ impl Blocker for Until {
     }
 }
 
+pub enum Sign {
+    Plane(Dmabuf, usize),
+    Point {
+        told: OwnedFd,
+        of: Point,
+        asked: bool,
+    },
+}
+
+impl Sign {
+    pub fn of_a_point(told: OwnedFd, of: Point, asked: bool) -> Option<Sign> {
+        let done = finished(&[told.as_fd()], PollFlags::IN) == [true];
+        (!done).then_some(Sign::Point { told, of, asked })
+    }
+
+    fn file(&self) -> Option<BorrowedFd<'_>> {
+        match self {
+            Sign::Plane(picture, plane) => picture.handles().nth(*plane),
+            Sign::Point { told, .. } => Some(told.as_fd()),
+        }
+    }
+}
+
 struct Commit<A, S> {
     app: A,
-    pictures: Vec<(S, Dmabuf)>,
+    signs: Vec<(S, RawFd)>,
     finished: Arc<AtomicBool>,
 }
 
-#[derive(Default)]
 struct Watched {
-    planes: Vec<usize>,
+    sign: Sign,
     wanted: usize,
 }
 
 pub struct Asked<S> {
     pub surface: S,
-    pub picture: Dmabuf,
-    pub planes: Vec<usize>,
+    pub signs: Vec<Sign>,
 }
 
 pub struct Unfinished<A, S> {
     watched: OwnedFd,
-    pictures: HashMap<Dmabuf, Watched>,
+    signs: HashMap<RawFd, Watched>,
     commits: Vec<Commit<A, S>>,
-}
-
-fn file(picture: &Dmabuf, plane: usize) -> Option<BorrowedFd<'_>> {
-    picture.handles().nth(plane)
 }
 
 fn finished(files: &[BorrowedFd<'_>], how: PollFlags) -> Vec<bool> {
@@ -61,12 +81,13 @@ fn finished(files: &[BorrowedFd<'_>], how: PollFlags) -> Vec<bool> {
     }
 }
 
-pub fn unfinished(picture: &Dmabuf) -> Vec<usize> {
+pub fn unfinished(picture: &Dmabuf) -> Vec<Sign> {
     let files: Vec<BorrowedFd<'_>> = picture.handles().collect();
     let done = finished(&files, PollFlags::IN);
     (0..files.len())
         .zip(done)
-        .filter_map(|(plane, done)| (!done).then_some(plane))
+        .filter(|(_, done)| !done)
+        .map(|(plane, _)| Sign::Plane(picture.clone(), plane))
         .collect()
 }
 
@@ -77,7 +98,7 @@ pub fn writable(picture: &Dmabuf) -> bool {
         .all(|done| done)
 }
 
-impl<A: Clone + PartialEq, S: PartialEq> Unfinished<A, S> {
+impl<A: Clone + PartialEq, S: Clone + PartialEq> Unfinished<A, S> {
     pub fn beside(clients: BorrowedFd<'_>) -> Result<Unfinished<A, S>, String> {
         let failed = |e| format!("cannot watch the Wayland clients: {e}");
         let watched = epoll::create(epoll::CreateFlags::CLOEXEC).map_err(failed)?;
@@ -90,7 +111,7 @@ impl<A: Clone + PartialEq, S: PartialEq> Unfinished<A, S> {
         .map_err(failed)?;
         Ok(Unfinished {
             watched,
-            pictures: HashMap::new(),
+            signs: HashMap::new(),
             commits: Vec::new(),
         })
     }
@@ -104,8 +125,8 @@ impl<A: Clone + PartialEq, S: PartialEq> Unfinished<A, S> {
     }
 
     #[cfg(test)]
-    pub fn pictures(&self) -> usize {
-        self.pictures.len()
+    pub fn signs(&self) -> usize {
+        self.signs.len()
     }
 
     pub fn has(&self, app: &A) -> bool {
@@ -113,67 +134,72 @@ impl<A: Clone + PartialEq, S: PartialEq> Unfinished<A, S> {
     }
 
     pub fn awaits(&mut self, app: A, asked: Vec<Asked<S>>) -> Until {
+        let mut signs = Vec::new();
         for Asked {
-            picture, planes, ..
-        } in &asked
+            surface,
+            signs: asked,
+        } in asked
         {
-            let known = self.pictures.entry(picture.clone()).or_default();
-            known.wanted += 1;
-            for plane in planes {
-                if known.planes.contains(plane) {
-                    continue;
-                }
-                known.planes.push(*plane);
-                if let Some(file) = file(picture, *plane) {
-                    let _ = epoll::add(
-                        &self.watched,
-                        file,
-                        epoll::EventData::new_u64(0),
-                        epoll::EventFlags::IN,
-                    );
-                }
-            }
+            signs.extend(
+                asked
+                    .into_iter()
+                    .filter_map(|sign| Some((surface.clone(), self.watches(sign)?))),
+            );
         }
         let finished = Arc::new(AtomicBool::new(false));
         self.commits.push(Commit {
             app,
-            pictures: asked
-                .into_iter()
-                .map(|asked| (asked.surface, asked.picture))
-                .collect(),
+            signs,
             finished: Arc::clone(&finished),
         });
         Until(finished)
     }
 
-    pub fn finished(&mut self) -> Vec<A> {
-        let asked: Vec<(Dmabuf, usize)> = self
-            .pictures
-            .iter()
-            .flat_map(|(picture, known)| known.planes.iter().map(|plane| (picture.clone(), *plane)))
-            .collect();
-        let files: Vec<BorrowedFd<'_>> = asked
-            .iter()
-            .filter_map(|(picture, plane)| file(picture, *plane))
-            .collect();
-        for ((picture, plane), done) in asked.iter().zip(finished(&files, PollFlags::IN)) {
-            if !done {
-                continue;
+    fn watches(&mut self, sign: Sign) -> Option<RawFd> {
+        let file = sign.file()?;
+        let raw = file.as_raw_fd();
+        match self.signs.entry(raw) {
+            Entry::Occupied(mut known) => known.get_mut().wanted += 1,
+            Entry::Vacant(new) => {
+                let _ = epoll::add(
+                    &self.watched,
+                    file,
+                    epoll::EventData::new_u64(0),
+                    epoll::EventFlags::IN,
+                );
+                new.insert(Watched { sign, wanted: 1 });
             }
-            self.unwatches(picture, *plane);
-            if let Some(known) = self.pictures.get_mut(picture) {
-                known.planes.retain(|other| other != plane);
-                if known.planes.is_empty() {
-                    self.pictures.remove(picture);
-                }
+        }
+        Some(raw)
+    }
+
+    pub fn unasked(&mut self) -> impl Iterator<Item = (&OwnedFd, &Point, &mut bool)> {
+        self.signs
+            .values_mut()
+            .filter_map(|known| match &mut known.sign {
+                Sign::Point { told, of, asked } if !*asked => Some((&*told, &*of, asked)),
+                _ => None,
+            })
+    }
+
+    pub fn finished(&mut self) -> Vec<A> {
+        let (raws, files): (Vec<RawFd>, Vec<BorrowedFd<'_>>) = self
+            .signs
+            .iter()
+            .filter_map(|(raw, known)| Some((*raw, known.sign.file()?)))
+            .unzip();
+        let done = finished(&files, PollFlags::IN);
+        for (raw, done) in raws.into_iter().zip(done) {
+            if done {
+                self.unwatches(raw);
             }
         }
         let mut apps = Vec::new();
         for commit in &mut self.commits {
             commit
-                .pictures
-                .retain(|(_, picture)| self.pictures.contains_key(picture));
-            if commit.pictures.is_empty()
+                .signs
+                .retain(|(_, sign)| self.signs.contains_key(sign));
+            if commit.signs.is_empty()
                 && !commit.finished.swap(true, Ordering::Release)
                 && !apps.contains(&commit.app)
             {
@@ -198,41 +224,40 @@ impl<A: Clone + PartialEq, S: PartialEq> Unfinished<A, S> {
         for commit in &mut self.commits {
             given_up.extend(
                 commit
-                    .pictures
+                    .signs
                     .extract_if(.., |(of, _)| of == surface)
-                    .map(|(_, picture)| picture),
+                    .map(|(_, sign)| sign),
             );
         }
-        self.wanted_no_more(&given_up);
+        self.wanted_no_more(given_up);
     }
 
     pub fn tidy(&mut self) {
-        let gone: Vec<Dmabuf> = self
+        let gone: Vec<RawFd> = self
             .commits
             .extract_if(.., |commit| Arc::strong_count(&commit.finished) == 1)
-            .flat_map(|commit| commit.pictures)
-            .map(|(_, picture)| picture)
+            .flat_map(|commit| commit.signs)
+            .map(|(_, sign)| sign)
             .collect();
-        self.wanted_no_more(&gone);
+        self.wanted_no_more(gone);
     }
 
-    fn wanted_no_more(&mut self, pictures: &[Dmabuf]) {
-        for picture in pictures {
-            let Some(known) = self.pictures.get_mut(picture) else {
+    fn wanted_no_more(&mut self, signs: Vec<RawFd>) {
+        for sign in signs {
+            let Some(known) = self.signs.get_mut(&sign) else {
                 continue;
             };
             known.wanted = known.wanted.saturating_sub(1);
-            if known.wanted > 0 {
-                continue;
-            }
-            for plane in self.pictures.remove(picture).unwrap_or_default().planes {
-                self.unwatches(picture, plane);
+            if known.wanted == 0 {
+                self.unwatches(sign);
             }
         }
     }
 
-    fn unwatches(&self, picture: &Dmabuf, plane: usize) {
-        if let Some(file) = file(picture, plane) {
+    fn unwatches(&mut self, sign: RawFd) {
+        if let Some(known) = self.signs.remove(&sign)
+            && let Some(file) = known.sign.file()
+        {
             let _ = epoll::delete(&self.watched, file);
         }
     }
@@ -266,6 +291,14 @@ mod tests {
         (picture.build().unwrap(), ends)
     }
 
+    fn planes(picture: &Dmabuf) -> Vec<usize> {
+        let plane = |sign: &Sign| match sign {
+            Sign::Plane(_, plane) => Some(*plane),
+            Sign::Point { .. } => None,
+        };
+        unfinished(picture).iter().filter_map(plane).collect()
+    }
+
     fn waiting() -> (Unfinished<u8, &'static str>, UnixStream, UnixStream) {
         let (ours, theirs) = UnixStream::pair().unwrap();
         (Unfinished::beside(ours.as_fd()).unwrap(), ours, theirs)
@@ -282,8 +315,7 @@ mod tests {
     fn by(surface: &'static str, picture: &Dmabuf) -> Asked<&'static str> {
         Asked {
             surface,
-            picture: picture.clone(),
-            planes: unfinished(picture),
+            signs: unfinished(picture),
         }
     }
 
@@ -308,7 +340,7 @@ mod tests {
         drop(until);
         all.tidy();
         assert!(all.is_empty());
-        assert_eq!(all.pictures(), 0);
+        assert_eq!(all.signs(), 0);
     }
 
     #[test]
@@ -316,7 +348,7 @@ mod tests {
         let (mut all, _ours, _theirs) = waiting();
         let (one, mut of_one) = picture(2);
         let (two, mut of_two) = picture(1);
-        assert_eq!(unfinished(&one), [0, 1]);
+        assert_eq!(planes(&one), [0, 1]);
         let until = all.awaits(1, vec![asked(&one), asked(&two)]);
         for end in [&mut of_one[1].1, &mut of_two[0].1] {
             end.write_all(&[1]).unwrap();
@@ -324,7 +356,7 @@ mod tests {
             assert!(!wakes(&all));
             assert_eq!(until.state(), BlockerState::Pending);
         }
-        assert_eq!(unfinished(&one), [0]);
+        assert_eq!(planes(&one), [0]);
         of_one[0].1.write_all(&[1]).unwrap();
         assert_eq!(all.finished(), [1]);
         assert_eq!(until.state(), BlockerState::Released);
@@ -364,7 +396,7 @@ mod tests {
         let second = all.awaits(2, vec![asked(&one)]);
         drop(first);
         all.tidy();
-        assert_eq!((all.apps(), all.pictures()), (vec![2], 1));
+        assert_eq!((all.apps(), all.signs()), (vec![2], 1));
         assert!(all.has(&2) && !all.has(&1));
         ends[0].1.write_all(&[1]).unwrap();
         assert!(wakes(&all));
@@ -387,14 +419,14 @@ mod tests {
         assert_eq!(first.state(), BlockerState::Pending);
         assert_eq!(second.state(), BlockerState::Released);
         assert_eq!(third.state(), BlockerState::Pending);
-        assert_eq!(all.pictures(), 2);
+        assert_eq!(all.signs(), 2);
         of_one[0].1.write_all(&[1]).unwrap();
         assert_eq!(all.finished(), [1]);
         assert_eq!(first.state(), BlockerState::Released);
         all.surface_gone(&"other");
         assert_eq!(all.finished(), [2]);
         assert_eq!(third.state(), BlockerState::Released);
-        assert_eq!(all.pictures(), 0);
+        assert_eq!(all.signs(), 0);
     }
 
     #[test]
@@ -403,7 +435,7 @@ mod tests {
         let (one, mut ends) = picture(1);
         drop(all.awaits(1, vec![asked(&one)]));
         all.tidy();
-        assert_eq!(all.pictures(), 0);
+        assert_eq!(all.signs(), 0);
         ends[0].1.write_all(&[1]).unwrap();
         assert!(!wakes(&all));
         assert_eq!(Arc::strong_count(&ends[0].0), 2);
@@ -423,7 +455,7 @@ mod tests {
         let late = all.awaits(1, vec![asked(&one)]);
         drop(early);
         all.tidy();
-        assert_eq!(all.pictures(), 1);
+        assert_eq!(all.signs(), 1);
         of_one[0].1.write_all(&[1]).unwrap();
         assert!(wakes(&all));
         assert_eq!(all.finished(), [1]);
@@ -433,7 +465,7 @@ mod tests {
     #[test]
     fn a_picture_whose_other_end_is_gone_is_finished() {
         let (one, ends) = picture(1);
-        assert_eq!(unfinished(&one), [0]);
+        assert_eq!(planes(&one), [0]);
         drop(ends);
         assert!(unfinished(&one).is_empty());
     }

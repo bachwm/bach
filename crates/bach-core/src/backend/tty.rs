@@ -73,6 +73,7 @@ use crate::backend::remode::{self, Lit, Outcome};
 use crate::backend::rights::{self, MemoryFiles};
 use crate::backend::scan;
 use crate::backend::switching::{Back, Switching};
+use crate::backend::timelines::Timelines;
 use crate::backend::trial;
 use crate::backend::{Ground, Placed, Shown, composed, paint};
 use crate::blackbox::{self, Journal};
@@ -99,6 +100,8 @@ const LOGIN_STATE: &str = "/var/lib/bach-login";
 const RETRY_INTERVAL: Duration = Duration::from_millis(16);
 const GPU_DRAWING_GONE: &str = "its GPU drawing is gone";
 const CARD_PICTURES: &str = "apps can hand over pictures that the graphics card drew";
+const POINTS: &str = "and say when each is finished";
+const NO_POINTS: &str = "but cannot say when each is finished";
 const NO_CARD_PICTURES: &str = "apps that start now hand over their pictures in shared memory";
 const DARK_AFTER_CHANGE: &str = "switched off for its new mode and not set up again";
 const NOT_IN_PLACE: &str = "a screen the GPU draws does not change its mode in place";
@@ -2701,10 +2704,10 @@ impl State {
             .iter()
             .any(|screen| matches!(screen.surface, Buffers::Rows(_)));
         let gpu = self.card.gpu.as_mut().filter(|_| !by_the_cpu);
-        let mut drawing = gpu.and_then(|gpu| Some((gpu.device_id, gpu.gl.as_mut()?)));
-        let shaping = drawing.as_mut().map(|(_, gl)| gl.drawing.renderer());
+        let mut drawing = gpu.and_then(|gpu| Some((gpu.device_id, &gpu.fd, gpu.gl.as_mut()?)));
+        let shaping = drawing.as_mut().map(|(_, _, gl)| gl.drawing.renderer());
         server.can_blur(shaping.is_some_and(|renderer| wayland::Rounds::smears(renderer)));
-        let Some((card, gl)) = drawing else {
+        let Some((card, fd, gl)) = drawing else {
             server.captures_by_the_card(None);
             if std::mem::take(&mut self.card_pictures) {
                 server.no_new_card_pictures();
@@ -2724,10 +2727,16 @@ impl State {
         match server.takes_card_pictures(wayland::Offer { device, formats }) {
             Ok(()) => {
                 server.captures_by_the_card(Some(captures));
+                let points = Timelines::of(fd)
+                    .filter(|_| gpu::tells_when_read(gl.drawing.renderer()))
+                    .map(|card| Box::new(card) as Box<dyn wayland::Timelines>);
+                let told = if points.is_some() { POINTS } else { NO_POINTS };
+                server.takes_points(points);
                 gl.offered.made();
                 self.card_pictures = true;
-                self.card
-                    .remark(&format!("{CARD_PICTURES} ({count} formats and layouts)"));
+                self.card.remark(&format!(
+                    "{CARD_PICTURES} ({count} formats and layouts), {told}"
+                ));
             }
             Err(why) => {
                 self.card_pictures = false;
@@ -2744,8 +2753,19 @@ impl State {
         let Some(server) = self.server.as_mut() else {
             return;
         };
-        let gl = self.card.gpu.as_mut().and_then(|gpu| gpu.gl.as_mut());
-        server.tries_card_pictures(gl.map(|gl| (gl.drawing.renderer(), &mut gl.textures)));
+        let mut gl = self.card.gpu.as_mut().and_then(|gpu| gpu.gl.as_mut());
+        server.tries_card_pictures(
+            gl.as_mut()
+                .map(|gl| (gl.drawing.renderer(), &mut gl.textures)),
+        );
+        if !server.owes_points() {
+            return;
+        }
+        match gl.map_or(gpu::Drawn::Done, |gl| gpu::read(gl.drawing.renderer())) {
+            gpu::Drawn::Done => server.reaches_points(None),
+            gpu::Drawn::Fenced(read) => server.reaches_points(Some(read.as_fd())),
+            gpu::Drawn::Later => server.misses_points(),
+        }
     }
 
     fn after_dispatch(&mut self) {
@@ -3356,6 +3376,11 @@ impl State {
             Ok(gpu) => {
                 self.card
                     .remark(&format!("driving the graphics card at {}", path.display()));
+                if let Some(server) = self.server.as_mut() {
+                    let card = Timelines::of(&gpu.fd);
+                    server
+                        .meets_card(card.map(|card| Box::new(card) as Box<dyn wayland::Timelines>));
+                }
                 self.card.gpu = Some(gpu);
                 self.card.choose_drawing();
                 self.card_replaced();

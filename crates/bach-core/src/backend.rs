@@ -22,6 +22,7 @@ pub mod stage;
 mod switching;
 #[cfg(test)]
 pub(crate) mod test_bus;
+mod timelines;
 mod touchpad;
 mod trial;
 pub mod tty;

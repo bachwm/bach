@@ -7,6 +7,7 @@ use rustix::fs::{MemfdFlags, ftruncate, memfd_create};
 use rustix::process::{Resource as Limited, Rlimit, getrlimit, setrlimit};
 
 use super::held::{Kind, Tally};
+use super::pointed::StandIn;
 use super::wire::{
     Desk, Wire, answered, bind, desk, error, heard_from, hears_all, live_surfaces, senders, words,
 };
@@ -203,6 +204,11 @@ fn one_too_many(kind: Kind, most: usize, app: &mut Desk, file: &OwnedFd, server:
         server.takes_card_pictures(super::dmas::offer()).unwrap();
         cards = app.door(server, "zwp_linux_dmabuf_v1", 5);
     }
+    let mut timelines = 0;
+    if matches!(kind, Kind::Timeline) {
+        server.takes_points(Some(Box::new(StandIn::default())));
+        timelines = app.door(server, "wp_linux_drm_syncobj_manager_v1", 1);
+    }
     for made in 0..=most {
         let id = app.wire.id();
         match kind {
@@ -239,6 +245,9 @@ fn one_too_many(kind: Kind, most: usize, app: &mut Desk, file: &OwnedFd, server:
                 app.wire.send(id, 3, &words(&[picture, 1, 1, argb, 0]));
                 app.wire.send(id, 0, &[]);
             }
+            Kind::Timeline => app
+                .wire
+                .send_file(timelines, 2, &words(&[id]), file.as_fd()),
             Kind::Device => unreachable!("one keyboard too many is tested in hands.rs"),
         }
         if made % 50 == 49 && made < most {
@@ -262,6 +271,7 @@ fn the_app_that_holds_one_too_many_is_told_why_and_let_go_alone() {
         (Kind::View, "viewports"),
         (Kind::Card, "pictures drawn by the graphics card"),
         (Kind::Plan, "pictures of the graphics card at once"),
+        (Kind::Timeline, "timelines"),
     ] {
         let mut server = server();
         let limits = *server.held.limits();
@@ -277,6 +287,7 @@ fn the_app_that_holds_one_too_many_is_told_why_and_let_go_alone() {
             Kind::View => limits.views,
             Kind::Card => limits.cards,
             Kind::Plan => limits.plans,
+            Kind::Timeline => limits.timelines,
         };
         let mut neighbour = drawing(&mut server, &file);
         let kept = Tally {
@@ -291,6 +302,7 @@ fn the_app_that_holds_one_too_many_is_told_why_and_let_go_alone() {
             views: 0,
             cards: 0,
             plans: 0,
+            timelines: 0,
         };
         let mut greedy = desk(&mut server);
         one_too_many(kind, most - 1, &mut greedy, &file, &mut server);

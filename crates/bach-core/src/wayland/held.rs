@@ -10,9 +10,10 @@ pub const POOLS: usize = 64;
 pub const BUFFERS: usize = 1024;
 pub const SHELLS: usize = 1024;
 pub const DEVICES: usize = 32;
-pub const VIEWS: usize = 3 * SURFACES;
+pub const VIEWS: usize = 4 * SURFACES;
 pub const CARDS: usize = 512;
 pub const PLANS: usize = 128;
+pub const TIMELINES: usize = 2 * CARDS;
 pub const FILES_OF_A_CARD: usize = 4;
 pub const ALL_SURFACES: usize = 4096;
 pub const ALL_FILES: usize = 16384;
@@ -36,12 +37,13 @@ pub enum Kind {
     View,
     Card,
     Plan,
+    Timeline,
 }
 
 impl Kind {
     pub fn files(self) -> usize {
         match self {
-            Kind::Pool | Kind::Buffer => 1,
+            Kind::Pool | Kind::Buffer | Kind::Timeline => 1,
             Kind::Card | Kind::Plan => FILES_OF_A_CARD,
             Kind::Door
             | Kind::Surface
@@ -67,6 +69,7 @@ pub struct Limits {
     pub views: usize,
     pub cards: usize,
     pub plans: usize,
+    pub timelines: usize,
     pub all_surfaces: usize,
     pub all_files: usize,
     pub commits: usize,
@@ -90,6 +93,7 @@ impl Limits {
             views: VIEWS,
             cards: CARDS.min((share(all_files) / FILES_OF_A_CARD).max(1)),
             plans: PLANS.min((share(all_files) / FILES_OF_A_CARD).max(1)),
+            timelines: TIMELINES.min(share(all_files)),
             all_surfaces,
             all_files,
             commits: COMMITS.min(share(all_files)),
@@ -124,6 +128,7 @@ impl Limits {
             Kind::View => self.views,
             Kind::Card => self.cards,
             Kind::Plan => self.plans,
+            Kind::Timeline => self.timelines,
         }
     }
 }
@@ -141,6 +146,7 @@ pub struct Tally {
     pub views: usize,
     pub cards: usize,
     pub plans: usize,
+    pub timelines: usize,
 }
 
 impl Tally {
@@ -157,11 +163,12 @@ impl Tally {
             Kind::View => &mut self.views,
             Kind::Card => &mut self.cards,
             Kind::Plan => &mut self.plans,
+            Kind::Timeline => &mut self.timelines,
         }
     }
 
     fn files(&self) -> usize {
-        self.pools + self.buffers + FILES_OF_A_CARD * (self.cards + self.plans)
+        self.pools + self.buffers + self.timelines + FILES_OF_A_CARD * (self.cards + self.plans)
     }
 }
 
@@ -174,6 +181,8 @@ pub enum Over {
     Feedbacks(usize),
     Commits(usize),
     Unfinished(usize),
+    Untold,
+    Kept,
     AllWindows(usize),
     AllPanels(usize),
     Kinds(u32),
@@ -205,7 +214,7 @@ impl fmt::Display for Over {
             ),
             Over::Each(Kind::View, most) => write!(
                 f,
-                "it holds more than {most} viewports, scales, title bar choices and picture formats for its surfaces"
+                "it holds more than {most} viewports, scales, title bar choices, picture formats and synchronizations for its surfaces"
             ),
             Over::Each(Kind::Card, most) => write!(
                 f,
@@ -214,6 +223,10 @@ impl fmt::Display for Over {
             Over::Each(Kind::Plan, most) => write!(
                 f,
                 "it describes more than {most} pictures of the graphics card at once"
+            ),
+            Over::Each(Kind::Timeline, most) => write!(
+                f,
+                "it holds more than {most} timelines of the graphics card"
             ),
             Over::AllWindows(most) => {
                 write!(f, "all apps together already hold {most} windows")
@@ -243,6 +256,14 @@ impl fmt::Display for Over {
             Over::Unfinished(most) => write!(
                 f,
                 "more than {most} of its commits wait for pictures its graphics card has not finished"
+            ),
+            Over::Untold => write!(
+                f,
+                "the kernel cannot tell Bach when its picture is finished"
+            ),
+            Over::Kept => write!(
+                f,
+                "the graphics card cannot tell it that Bach has read its picture"
             ),
             Over::Kinds(most) => write!(f, "it offered more than {most} kinds of data in one copy"),
             Over::KindName(most) => write!(f, "it named a kind of data in more than {most} bytes"),
@@ -336,6 +357,10 @@ impl<C: Clone + Eq + Hash> Held<C> {
         self.files = self.files.saturating_sub(files);
     }
 
+    pub fn has(&self, app: &C) -> bool {
+        self.apps.contains_key(app)
+    }
+
     #[cfg(test)]
     pub fn of(&self, app: &C) -> Tally {
         self.apps.get(app).copied().unwrap_or_default()
@@ -351,7 +376,7 @@ impl<C: Clone + Eq + Hash> Held<C> {
 mod tests {
     use super::*;
 
-    const KINDS: [Kind; 11] = [
+    const KINDS: [Kind; 12] = [
         Kind::Door,
         Kind::Surface,
         Kind::Region,
@@ -363,6 +388,7 @@ mod tests {
         Kind::View,
         Kind::Card,
         Kind::Plan,
+        Kind::Timeline,
     ];
 
     fn small() -> Limits {
@@ -378,6 +404,7 @@ mod tests {
             views: 2,
             cards: 1,
             plans: 1,
+            timelines: 2,
             all_surfaces: 5,
             all_files: 7,
             commits: 3,
@@ -410,7 +437,8 @@ mod tests {
                 devices: 1,
                 views: 1,
                 cards: 1,
-                plans: 1
+                plans: 1,
+                timelines: 1,
             }
         );
         assert!(!held.is_empty());

@@ -132,6 +132,11 @@ impl Dma {
         }
     }
 
+    pub(super) fn retires(&mut self, handle: &DisplayHandle, global: GlobalId) {
+        handle.disable_global::<Server>(global.clone());
+        self.retired.push_back((global, Instant::now()));
+    }
+
     #[cfg(test)]
     pub(super) fn listeners(&self) -> usize {
         self.listeners.len()
@@ -458,9 +463,9 @@ impl Server {
 
     pub fn no_new_card_pictures(&mut self) {
         if let Some(global) = self.dma.global.take() {
-            self.handle.disable_global::<Server>(global.clone());
-            self.dma.retired.push_back((global, Instant::now()));
+            self.dma.retires(&self.handle, global);
         }
+        self.takes_points(None);
         self.dma.tidy(&self.handle, Instant::now());
     }
 
@@ -522,6 +527,9 @@ impl Server {
             !gone
         });
         self.dma.went |= self.dma.leaving.len() < before;
+        for app in self.points.gone() {
+            held.gone(&app, Kind::Timeline);
+        }
     }
 
     fn listens(
