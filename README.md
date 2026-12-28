@@ -80,7 +80,7 @@ This also updates the rest of your system, because Arch does not support install
 
 With a bar and a launcher of your own, `bach` alone is enough. Log out and choose "Bach" at your login screen. `Super+F1` shows the most important keys. Later updates come with `sudo pacman -Syu`.
 
-You keep the login screen you have. If you would like Bach's own instead, run `sudo bachctl login setup gui`. It says what it will change and asks first. [More about it](docs/install.md#bach-as-the-login-screen).
+You keep the login screen you have. If you would like Bach's own instead, run `sudo bachctl login setup gui`. It says what it will change and asks first. With `bach` alone, install `bach-login` first. [More about it](docs/install.md#bach-as-the-login-screen).
 
 ### Ubuntu 26.04
 
