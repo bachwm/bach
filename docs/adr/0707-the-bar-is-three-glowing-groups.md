@@ -20,16 +20,16 @@ The bar of `bach-desktop` was one dark strip along the whole edge. It looked lik
 3. **`bach-theme` writes these colours into `bar.css`** as `bach_start`, `bach_middle` and `bach_end`. The clock is written in one of them, so each moves towards the theme's text until its contrast to the ground is at least 4.5. In a light theme that makes them darker.
 4. **The workspace in focus is filled** with a pale `bach_start` (ADR 0705). The app in focus has a pale box and its icon in that colour, mixed with 40 % of `bach_strong` so that it can be read on the two fills. The box still tells it where the accent is as white as the other icons.
 5. **The title of the window is gone.** The clock takes its place.
-6. **The icons of programs, the tray, are behind an arrow** and come out when the mouse is on it. They are seldom looked at, and each brings colours of its own.
+6. **The icons of programs, the tray, are behind an arrow.** A click on it brings them out, and another one puts them away. They are seldom looked at, and each brings colours of its own. Coming out under the mouse was tried and rejected: Waybar puts them away as soon as the mouse leaves the group, so an icon was gone at the moment when its menu opened.
 
 ## Consequences
 
 - The bar takes 52 units instead of 38, because the glow needs room above and below the groups.
 - With a theme of one accent all three groups have the same colour.
-- A program that shows something new only by its icon in the tray is not noticed until the mouse is on the arrow.
+- A program that shows something new only by its icon in the tray is not noticed until the arrow is clicked.
 - Somebody whose `wm.kdl` names the shipped files gets the new look with the update. A copy of the files stays as it is.
-- Tried with Waybar on a headless screen: all nine themes in dark and in light, switched while the bar ran, a scrolling row, and the arrow with two icons behind it.
+- Tried with Waybar on a headless screen: all nine themes in dark and in light, switched while the bar ran, a scrolling row, and the arrow with an icon behind it, whose menu opened and was used while the icon stayed.
 
 ## In plain words
 
-Bach's bar is now three dark groups that glow in the colours of your theme, green, blue and violet at the start, with the wallpaper between them. The clock is in the middle. The small arrow on the right hides the icons of programs until you point at it. A bar you made yourself stays as it is.
+Bach's bar is now three dark groups that glow in the colours of your theme, green, blue and violet at the start, with the wallpaper between them. The clock is in the middle. The small arrow on the right hides the icons of programs until you click it. A bar you made yourself stays as it is.
