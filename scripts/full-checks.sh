@@ -9,7 +9,7 @@ try() {
   local name="$1" started=$SECONDS end=passed
   shift
   echo "$name: running, $to/$name.log"
-  if ! "$@" > "$to/$name.log" 2>&1; then
+  if ! "$@" 2>&1 | cat > "$to/$name.log"; then
     end=FAILED
     failed=1
   fi
