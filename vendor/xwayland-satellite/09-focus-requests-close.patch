@@ -1,17 +1,17 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: Claude <noreply@anthropic.com>
 Date: Tue, 29 Dec 2026 14:41:45 +0000
-Subject: [PATCH] Keep only the newest request for the focus open
+Subject: [PATCH] Close answered requests for the focus, keep eight at most
 
 ---
- src/server/clientside.rs | 51 +++++++++++++---------------------------
- src/server/mod.rs        | 38 +++++++++++++++++-------------
- src/server/tests.rs      | 20 ++++++++++++++++
- testwl/src/lib.rs        | 12 +++++++++-
- 4 files changed, 69 insertions(+), 52 deletions(-)
+ src/server/clientside.rs | 52 +++++++++++++---------------------------
+ src/server/mod.rs        | 40 ++++++++++++++++++-------------
+ src/server/tests.rs      | 25 +++++++++++++++++++
+ testwl/src/lib.rs        | 16 ++++++++++++-
+ 4 files changed, 81 insertions(+), 52 deletions(-)
 
 diff --git a/src/server/clientside.rs b/src/server/clientside.rs
-index ec10ed8..e49da63 100644
+index ec10ed8..08baa14 100644
 --- a/src/server/clientside.rs
 +++ b/src/server/clientside.rs
 @@ -3,14 +3,13 @@ use super::decoration::DecorationMarker;
@@ -41,7 +41,7 @@ index ec10ed8..e49da63 100644
          decoration::zv1::client::{
              zxdg_decoration_manager_v1::ZxdgDecorationManagerV1,
              zxdg_toplevel_decoration_v1::ZxdgToplevelDecorationV1,
-@@ -653,38 +654,18 @@ impl DataOfferHandler for MyWorld {
+@@ -653,38 +654,19 @@ impl DataOfferHandler for MyWorld {
      }
  }
  
@@ -80,20 +80,21 @@ index ec10ed8..e49da63 100644
 +impl Dispatch<XdgActivationTokenV1, x::Window> for MyWorld {
 +    fn event(
 +        state: &mut Self,
-+        _: &XdgActivationTokenV1,
++        request: &XdgActivationTokenV1,
 +        event: <XdgActivationTokenV1 as Proxy>::Event,
 +        window: &x::Window,
 +        _: &Connection,
 +        _: &QueueHandle<Self>,
 +    ) {
 +        if let Event::<XdgActivationTokenV1>::Done { token } = event {
++            request.destroy();
 +            state.pending_activations.push((*window, token));
 +        }
      }
  }
  
 diff --git a/src/server/mod.rs b/src/server/mod.rs
-index 8f9f4fd..18a649d 100644
+index 8f9f4fd..542954f 100644
 --- a/src/server/mod.rs
 +++ b/src/server/mod.rs
 @@ -18,7 +18,6 @@ use decoration::{DecorationsData, DecorationsDataSatellite};
@@ -114,17 +115,25 @@ index 8f9f4fd..18a649d 100644
          shell::client::{
              xdg_popup::XdgPopup,
              xdg_positioner::{Anchor, Gravity, XdgPositioner},
-@@ -825,7 +827,8 @@ pub struct InnerServerState<S: X11Selection> {
+@@ -278,6 +280,7 @@ struct Buffer(client::wl_buffer::WlBuffer, Option<(i32, i32)>);
+ struct PointerPicture(Option<(i32, i32)>);
+ 
+ const NO_SIZE: (i32, i32) = (-1, -1);
++const MOST_FOCUS_REQUESTS: usize = 8;
+ 
+ struct ShownPointer {
+     serial: u32,
+@@ -825,7 +828,8 @@ pub struct InnerServerState<S: X11Selection> {
      _ends_apps: Option<BachX11V1>,
      selection_states: selection::SelectionStates<S>,
      last_kb_serial: Option<(client::wl_seat::WlSeat, u32)>,
 -    activation_state: Option<ActivationState>,
 +    activation_state: Option<XdgActivationV1>,
-+    focus_request: Option<XdgActivationTokenV1>,
++    focus_requests: Vec<XdgActivationTokenV1>,
      global_output_offset: GlobalOutputOffset,
      global_offset_updated: bool,
      scales_changed: bool,
-@@ -887,7 +890,8 @@ impl<S: X11Selection> ServerState<NoConnection<S>> {
+@@ -887,7 +891,8 @@ impl<S: X11Selection> ServerState<NoConnection<S>> {
              })
              .ok();
  
@@ -134,15 +143,15 @@ index 8f9f4fd..18a649d 100644
              .inspect_err(|e| {
                  warn!("Could not bind xdg activation ({e:?}). Windows might not receive focus depending on compositor focus stealing policy.")
              })
-@@ -933,6 +937,7 @@ impl<S: X11Selection> ServerState<NoConnection<S>> {
+@@ -933,6 +938,7 @@ impl<S: X11Selection> ServerState<NoConnection<S>> {
              selection_states,
              last_kb_serial: None,
              activation_state,
-+            focus_request: None,
++            focus_requests: Vec::new(),
              global_output_offset: GlobalOutputOffset {
                  x: GlobalOutputOffsetDimension {
                      owner: None,
-@@ -1587,17 +1592,18 @@ impl<S: X11Selection + 'static> InnerServerState<S> {
+@@ -1587,17 +1593,19 @@ impl<S: X11Selection + 'static> InnerServerState<S> {
              warn!("Last focused toplevel has no surface, cannot focus window {window:?}");
              return;
          };
@@ -157,6 +166,9 @@ index 8f9f4fd..18a649d 100644
 -                },
 -            ),
 -        );
++        if self.focus_requests.len() == MOST_FOCUS_REQUESTS {
++            self.focus_requests.remove(0).destroy();
++        }
 +        let request = activation_state.get_activation_token(&self.qh, window);
 +        if let Some(class) = data.get::<&WindowData>().unwrap().attrs.class.clone() {
 +            request.set_app_id(class);
@@ -166,13 +178,11 @@ index 8f9f4fd..18a649d 100644
 +        }
 +        request.set_surface(&surface);
 +        request.commit();
-+        if let Some(older) = self.focus_request.replace(request) {
-+            older.destroy();
-+        }
++        self.focus_requests.push(request);
      }
  
      pub fn move_window(&mut self, window: x::Window) {
-@@ -1875,7 +1881,7 @@ impl<S: X11Selection + 'static> InnerServerState<S> {
+@@ -1875,7 +1883,7 @@ impl<S: X11Selection + 'static> InnerServerState<S> {
                      .get::<&client::wl_surface::WlSurface>(id)
                      .ok()
              }) {
@@ -181,7 +191,7 @@ index 8f9f4fd..18a649d 100644
                  return false;
              }
              true
-@@ -2049,7 +2055,7 @@ impl<S: X11Selection + 'static> InnerServerState<S> {
+@@ -2049,7 +2057,7 @@ impl<S: X11Selection + 'static> InnerServerState<S> {
              self.activation_state.as_ref(),
              window.activation_token.clone(),
          ) {
@@ -191,30 +201,35 @@ index 8f9f4fd..18a649d 100644
  
          if let Some(parent) = window.attrs.transient_for {
 diff --git a/src/server/tests.rs b/src/server/tests.rs
-index 3fabb35..d04e378 100644
+index 3fabb35..88bae36 100644
 --- a/src/server/tests.rs
 +++ b/src/server/tests.rs
-@@ -1263,6 +1263,26 @@ fn last_activated_toplevel_is_focused() {
+@@ -1263,6 +1263,31 @@ fn last_activated_toplevel_is_focused() {
      );
  }
  
 +#[test]
-+fn only_the_newest_request_for_the_focus_stays_open() {
++fn answered_requests_for_the_focus_are_closed_and_at_most_eight_are_open() {
 +    let (mut f, comp) = TestFixture::new_with_compositor();
 +    let windows = [1, 2].map(|id| {
 +        let window = Window::new(id);
 +        (window, f.create_toplevel(&comp, window).1)
 +    });
 +
-+    for at_once in [1, 2, 3, 40] {
-+        for (window, _) in windows.iter().cycle().take(at_once) {
++    assert_eq!(f.testwl.take_activated(), [windows[1].1]);
++
++    for (asked, open) in [(1, 1), (2, 2), (8, 8), (40, 8)] {
++        let requests: Vec<_> = windows.iter().cycle().take(asked).collect();
++        for (window, _) in &requests {
 +            f.satellite.activate_window(*window);
 +        }
 +        f.run();
++        assert_eq!(f.testwl.open_activation_tokens(), open);
++
 +        f.run();
-+        let (_, newest) = windows[(at_once - 1) % 2];
-+        assert_eq!(f.testwl.get_focused(), Some(newest));
-+        assert_eq!(f.testwl.most_open_activation_tokens(), 2);
++        assert_eq!(f.testwl.open_activation_tokens(), 0);
++        let newest: Vec<_> = requests[asked - open..].iter().map(|(_, id)| *id).collect();
++        assert_eq!(f.testwl.take_activated(), newest);
 +    }
 +}
 +
@@ -222,15 +237,15 @@ index 3fabb35..d04e378 100644
      fn picture(&self, width: i32) -> TestObject<WlBuffer> {
          let fd = std::fs::File::open("/dev/null").unwrap();
 diff --git a/testwl/src/lib.rs b/testwl/src/lib.rs
-index e3bd653..d30e5c3 100644
+index e3bd653..03b1708 100644
 --- a/testwl/src/lib.rs
 +++ b/testwl/src/lib.rs
 @@ -325,6 +325,8 @@ struct State {
      xdg_activation: Option<XdgActivationV1>,
      valid_tokens: HashSet<String>,
      token_counter: u32,
-+    open_tokens: u32,
-+    most_open_tokens: u32,
++    open_tokens: usize,
++    activated: Vec<SurfaceId>,
  }
  
  impl Default for State {
@@ -239,31 +254,40 @@ index e3bd653..d30e5c3 100644
              valid_tokens: HashSet::new(),
              token_counter: 0,
 +            open_tokens: 0,
-+            most_open_tokens: 0,
++            activated: Vec::new(),
          }
      }
  }
-@@ -687,6 +691,10 @@ impl Server {
+@@ -687,6 +691,14 @@ impl Server {
          self.state.get_focused()
      }
  
-+    pub fn most_open_activation_tokens(&self) -> u32 {
-+        self.state.most_open_tokens
++    pub fn open_activation_tokens(&self) -> usize {
++        self.state.open_tokens
++    }
++
++    pub fn take_activated(&mut self) -> Vec<SurfaceId> {
++        std::mem::take(&mut self.state.activated)
 +    }
 +
      #[track_caller]
      pub fn configure_popup(&mut self, surface_id: SurfaceId) {
          self.state.configure_popup(surface_id);
-@@ -2468,6 +2476,8 @@ impl Dispatch<XdgActivationV1, ()> for State {
+@@ -2468,11 +2480,13 @@ impl Dispatch<XdgActivationV1, ()> for State {
              xdg_activation_v1::Request::Destroy => {}
              xdg_activation_v1::Request::GetActivationToken { id } => {
                  data_init.init(id, Mutex::new(ActivationTokenData::default()));
 +                state.open_tokens += 1;
-+                state.most_open_tokens = state.most_open_tokens.max(state.open_tokens);
              }
              xdg_activation_v1::Request::Activate { token, surface } => {
                  if state.valid_tokens.remove(&token) {
-@@ -2558,7 +2568,7 @@ impl Dispatch<XdgActivationTokenV1, Mutex<ActivationTokenData>> for State {
+                     let surface_id = SurfaceId(surface.id().protocol_id());
+                     state.focus_toplevel(surface_id);
++                    state.activated.push(surface_id);
+                 }
+             }
+             _ => unreachable!(),
+@@ -2558,7 +2572,7 @@ impl Dispatch<XdgActivationTokenV1, Mutex<ActivationTokenData>> for State {
                  }
                  token.done(activation_token);
              }
