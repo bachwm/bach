@@ -1,6 +1,6 @@
 # 0134: Apps see one output for each lit screen
 
-Status: Accepted
+Status: Accepted. Since 0710 the outputs of rule 4 do not count as doors but have an allowance of their own, which begins anew when a monitor goes, and a surface is told that it left an output before the output goes (rule 6).
 
 ## Context
 

@@ -7,6 +7,7 @@ use rustix::fs::{MemfdFlags, ftruncate, memfd_create};
 use rustix::process::{Resource as Limited, Rlimit, getrlimit, setrlimit};
 
 use super::held::{Kind, Tally};
+use super::outputs::tests::lit;
 use super::pointed::StandIn;
 use super::wire::{
     Desk, Wire, answered, bind, desk, error, heard_from, hears_all, live_surfaces, senders, words,
@@ -204,6 +205,12 @@ fn one_too_many(kind: Kind, most: usize, app: &mut Desk, file: &OwnedFd, server:
         server.takes_card_pictures(super::dmas::offer()).unwrap();
         cards = app.door(server, "zwp_linux_dmabuf_v1", 5);
     }
+    let (mut outputs, mut output) = (0, 0);
+    if matches!(kind, Kind::Output) {
+        server.outputs(&[lit(1, "DP-1")]);
+        outputs = app.door(server, "zxdg_output_manager_v1", 3);
+        output = app.door(server, "wl_output", 2);
+    }
     let mut timelines = 0;
     if matches!(kind, Kind::Timeline) {
         server.takes_points(Some(Box::new(StandIn::default())));
@@ -216,6 +223,7 @@ fn one_too_many(kind: Kind, most: usize, app: &mut Desk, file: &OwnedFd, server:
                 let door = bind(app.names.0, "wl_compositor", 4, id);
                 app.wire.send(app.registry, 0, &door);
             }
+            Kind::Output => app.wire.send(outputs, 1, &words(&[id, output])),
             Kind::Surface => app.wire.send(app.compositor, 0, &words(&[id])),
             Kind::Region => app.wire.send(app.compositor, 1, &words(&[id])),
             Kind::Subsurface => {
@@ -262,6 +270,7 @@ fn the_app_that_holds_one_too_many_is_told_why_and_let_go_alone() {
     let file = memory(&name);
     for (kind, word_for_it) in [
         (Kind::Door, "doors"),
+        (Kind::Output, "monitors"),
         (Kind::Surface, "surfaces"),
         (Kind::Region, "regions"),
         (Kind::Subsurface, "subsurfaces"),
@@ -277,6 +286,7 @@ fn the_app_that_holds_one_too_many_is_told_why_and_let_go_alone() {
         let limits = *server.held.limits();
         let most = match kind {
             Kind::Door => limits.doors - 2,
+            Kind::Output => limits.outputs - 1,
             Kind::Surface => limits.surfaces,
             Kind::Region => limits.regions,
             Kind::Subsurface => limits.subsurfaces,
@@ -292,6 +302,7 @@ fn the_app_that_holds_one_too_many_is_told_why_and_let_go_alone() {
         let mut neighbour = drawing(&mut server, &file);
         let kept = Tally {
             doors: 2,
+            outputs: 0,
             surfaces: 1,
             regions: 1,
             subsurfaces: 0,

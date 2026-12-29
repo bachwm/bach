@@ -3,6 +3,7 @@ use std::fmt;
 use std::hash::Hash;
 
 pub const DOORS: usize = 64;
+pub const OUTPUTS: usize = 64;
 pub const SURFACES: usize = 256;
 pub const REGIONS: usize = 256;
 pub const SUBSURFACES: usize = 256;
@@ -27,6 +28,7 @@ pub const PICTURES_OF_A_LABEL: usize = 2;
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Kind {
     Door,
+    Output,
     Surface,
     Region,
     Subsurface,
@@ -46,6 +48,7 @@ impl Kind {
             Kind::Pool | Kind::Buffer | Kind::Timeline => 1,
             Kind::Card | Kind::Plan => FILES_OF_A_CARD,
             Kind::Door
+            | Kind::Output
             | Kind::Surface
             | Kind::Region
             | Kind::Subsurface
@@ -59,6 +62,7 @@ impl Kind {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Limits {
     pub doors: usize,
+    pub outputs: usize,
     pub surfaces: usize,
     pub regions: usize,
     pub subsurfaces: usize,
@@ -83,6 +87,7 @@ impl Limits {
         let share = |all: usize| (all / SHARE).max(1);
         Limits {
             doors: DOORS,
+            outputs: OUTPUTS,
             surfaces: SURFACES.min(share(all_surfaces)),
             regions: REGIONS,
             subsurfaces: SUBSURFACES,
@@ -118,6 +123,7 @@ impl Limits {
     fn of(&self, kind: Kind) -> usize {
         match kind {
             Kind::Door => self.doors,
+            Kind::Output => self.outputs,
             Kind::Surface => self.surfaces,
             Kind::Region => self.regions,
             Kind::Subsurface => self.subsurfaces,
@@ -136,6 +142,7 @@ impl Limits {
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Tally {
     pub doors: usize,
+    pub outputs: usize,
     pub surfaces: usize,
     pub regions: usize,
     pub subsurfaces: usize,
@@ -153,6 +160,7 @@ impl Tally {
     fn of(&mut self, kind: Kind) -> &mut usize {
         match kind {
             Kind::Door => &mut self.doors,
+            Kind::Output => &mut self.outputs,
             Kind::Surface => &mut self.surfaces,
             Kind::Region => &mut self.regions,
             Kind::Subsurface => &mut self.subsurfaces,
@@ -194,6 +202,9 @@ impl fmt::Display for Over {
         match self {
             Over::Each(Kind::Door, most) => {
                 write!(f, "it opened more than {most} doors to Bach's services")
+            }
+            Over::Each(Kind::Output, most) => {
+                write!(f, "it opened the monitors more than {most} times")
             }
             Over::Each(Kind::Surface, most) => write!(f, "it holds more than {most} surfaces"),
             Over::Each(Kind::Region, most) => write!(f, "it holds more than {most} regions"),
@@ -342,6 +353,13 @@ impl<C: Clone + Eq + Hash> Held<C> {
         }
     }
 
+    pub fn forgets_outputs(&mut self) {
+        self.apps.retain(|_, tally| {
+            tally.outputs = 0;
+            *tally != Tally::default()
+        });
+    }
+
     pub fn keep(&mut self, mut stays: impl FnMut(&C) -> bool) {
         let mut surfaces = 0;
         let mut files = 0;
@@ -376,8 +394,9 @@ impl<C: Clone + Eq + Hash> Held<C> {
 mod tests {
     use super::*;
 
-    const KINDS: [Kind; 12] = [
+    const KINDS: [Kind; 13] = [
         Kind::Door,
+        Kind::Output,
         Kind::Surface,
         Kind::Region,
         Kind::Subsurface,
@@ -394,6 +413,7 @@ mod tests {
     fn small() -> Limits {
         Limits {
             doors: 2,
+            outputs: 2,
             surfaces: 3,
             regions: 3,
             subsurfaces: 3,
@@ -428,6 +448,7 @@ mod tests {
             held.of(&1),
             Tally {
                 doors: 1,
+                outputs: 1,
                 surfaces: 1,
                 regions: 1,
                 subsurfaces: 1,
@@ -461,6 +482,37 @@ mod tests {
             assert_eq!(held.made(&1, kind), Err(Over::Each(kind, most)), "{kind:?}");
             assert_eq!(held.made(&2, kind), Ok(()), "{kind:?}");
         }
+    }
+
+    #[test]
+    fn forgotten_outputs_leave_room_for_as_many_again_and_nothing_else_changes() {
+        let mut held = Held::new(small());
+        assert_eq!(held.made(&1, Kind::Door), Ok(()));
+        for _ in 0..3 {
+            for app in [1, 2] {
+                for _ in 0..2 {
+                    assert_eq!(held.made(&app, Kind::Output), Ok(()));
+                }
+            }
+            held.forgets_outputs();
+        }
+        let door = Tally {
+            doors: 1,
+            ..Tally::default()
+        };
+        assert_eq!(held.of(&1), door);
+        held.gone(&1, Kind::Output);
+        assert_eq!(held.of(&1), door);
+        for _ in 0..2 {
+            assert_eq!(held.made(&1, Kind::Output), Ok(()));
+        }
+        held.gone(&1, Kind::Output);
+        assert_eq!(held.made(&1, Kind::Output), Ok(()));
+        let over = Over::Each(Kind::Output, 2);
+        assert_eq!(held.made(&1, Kind::Output), Err(over));
+        held.forgets_outputs();
+        held.gone(&1, Kind::Door);
+        assert!(held.is_empty());
     }
 
     #[test]

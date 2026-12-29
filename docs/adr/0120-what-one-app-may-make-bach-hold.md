@@ -1,6 +1,6 @@
 # 0120: What one app may make Bach hold
 
-Status: Accepted. The library's three weaknesses (rule 8) are closed by 0121. The one file set aside for each surface (rules 2 and 3) is two since 0122. Since 0123 subsurface objects are counted too, three files are set aside for each surface, and the files are split anew. Since 0244 pictures of the graphics card, descriptions of such pictures and listeners for their formats are counted too, and a commit that waits takes the room of one file.
+Status: Accepted. The library's three weaknesses (rule 8) are closed by 0121. The one file set aside for each surface (rules 2 and 3) is two since 0122. Since 0123 subsurface objects are counted too, three files are set aside for each surface, and the files are split anew. Since 0244 pictures of the graphics card, descriptions of such pictures and listeners for their formats are counted too, and a commit that waits takes the room of one file. Since 0710 outputs have an allowance of their own beside the doors.
 
 ## Context
 
