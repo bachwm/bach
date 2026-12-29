@@ -5,6 +5,7 @@ Newest version first. New settings are named, because an older Bach does not kno
 ## Not released yet
 
 - The lock screen, the login screen and Bach's other programs no longer end at once when a keyboard layout of your own has no name.
+- Waybar, kitty, file dialogs and X11 apps no longer disappear after the monitors slept and woke, or you switched between two users, a number of times. Bach counted every monitor that a program had opened since its start, and threw the program out at 64.
 
 ## 0.2.0
 

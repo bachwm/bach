@@ -7,7 +7,7 @@ use smithay::reexports::wayland_protocols::xdg::xdg_output::zv1::server::zxdg_ou
     self, ZxdgOutputManagerV1,
 };
 use smithay::reexports::wayland_protocols::xdg::xdg_output::zv1::server::zxdg_output_v1::ZxdgOutputV1;
-use smithay::reexports::wayland_server::backend::{GlobalId, ObjectId};
+use smithay::reexports::wayland_server::backend::{ClientId, GlobalId, ObjectId};
 use smithay::reexports::wayland_server::protocol::wl_output::WlOutput;
 use smithay::reexports::wayland_server::protocol::wl_surface::WlSurface;
 use smithay::reexports::wayland_server::{
@@ -25,7 +25,7 @@ use smithay::wayland::{Dispatch2, GlobalData, GlobalDispatch2};
 
 use super::Server;
 use super::drawn::{Onto, screen_transform, undoing};
-use super::held::Kind;
+use super::held::{Held, Kind};
 use crate::counter;
 
 pub const LINGER: Duration = Duration::from_secs(10);
@@ -109,10 +109,19 @@ impl Outputs {
         }
     }
 
-    fn show(&mut self, handle: &DisplayHandle, lit: &[Lit], now: Instant) {
+    fn show(
+        &mut self,
+        handle: &DisplayHandle,
+        held: &mut Held<ClientId>,
+        lit: &[Lit],
+        now: Instant,
+    ) {
         let (kept, gone): (Vec<Shown>, Vec<Shown>) = std::mem::take(&mut self.shown)
             .into_iter()
             .partition(|shown| lit.iter().any(|new| new.same_monitor(&shown.lit)));
+        if !gone.is_empty() {
+            held.forgets_outputs();
+        }
         for shown in gone {
             handle.disable_global::<Server>(shown.global.clone());
             self.leaving.push_back((shown.global, now));
@@ -388,7 +397,8 @@ impl Server {
 
     pub fn screens_and_outputs(&mut self, spots: Option<&[Spot]>, lit: Option<&[Lit]>) {
         if let Some(lit) = lit {
-            self.outputs.show(&self.handle, lit, Instant::now());
+            self.outputs
+                .show(&self.handle, &mut self.held, lit, Instant::now());
             self.bars_follow();
         }
         match spots {
@@ -400,7 +410,7 @@ impl Server {
     }
 
     pub(super) fn show_outputs(&mut self, lit: &[Lit], now: Instant) {
-        self.outputs.show(&self.handle, lit, now);
+        self.outputs.show(&self.handle, &mut self.held, lit, now);
         self.panels_lose_their_screens();
         self.bars_follow();
         self.captures_follow();
@@ -478,7 +488,7 @@ impl GlobalDispatch<WlOutput, WlOutputData> for Server {
         GlobalDispatch2::<WlOutput, Server>::bind(
             data, state, dhandle, client, resource, data_init,
         );
-        state.made(client, Kind::Door);
+        state.made(client, Kind::Output);
     }
 
     fn can_view(client: Client, data: &WlOutputData) -> bool {
@@ -529,7 +539,7 @@ impl Dispatch<WlOutput, OutputUserData> for Server {
     ) {
         Dispatch2::<WlOutput, Server>::destroyed(data, state, client.clone(), resource);
         state.outputs.bound.remove(&resource.id());
-        state.held.gone(&client, Kind::Door);
+        state.held.gone(&client, Kind::Output);
     }
 }
 
@@ -551,7 +561,7 @@ impl Dispatch<ZxdgOutputManagerV1, GlobalData> for Server {
             data, state, client, resource, request, dhandle, data_init,
         );
         if made {
-            state.made(client, Kind::Door);
+            state.made(client, Kind::Output);
         }
     }
 
@@ -588,7 +598,7 @@ impl Dispatch<ZxdgOutputV1, XdgOutputUserData> for Server {
         data: &XdgOutputUserData,
     ) {
         Dispatch2::<ZxdgOutputV1, Server>::destroyed(data, state, client.clone(), resource);
-        state.held.gone(&client, Kind::Door);
+        state.held.gone(&client, Kind::Output);
     }
 }
 
@@ -650,6 +660,21 @@ pub(super) mod tests {
             self.wire
                 .send(self.registry, 0, &bind(name, "wl_output", version, output));
             output
+        }
+
+        fn tells_sizes(&mut self, server: &mut Server) -> u32 {
+            let events = self.wire.read(server);
+            let name = names(&events, self.registry, "zxdg_output_manager_v1")[0];
+            let door = self.wire.id();
+            let asked = bind(name, "zxdg_output_manager_v1", 3, door);
+            self.wire.send(self.registry, 0, &asked);
+            door
+        }
+
+        fn sized(&mut self, door: u32, output: u32) -> u32 {
+            let size = self.wire.id();
+            self.wire.send(door, 1, &words(&[size, output]));
+            size
         }
     }
 
@@ -1092,14 +1117,57 @@ pub(super) mod tests {
     }
 
     #[test]
-    fn an_app_binding_outputs_again_and_again_is_let_go_at_its_allowance() {
+    fn an_app_that_never_hands_back_an_output_stays_however_often_the_monitors_go() {
         let mut server = server();
         let mut client = Client::new(&mut server);
+        let door = client.tells_sizes(&mut server);
+        let monitors = [1, 2, 3].map(|place| lit(place, &format!("DP-{place}")));
+        for time in 1..=100 {
+            server.outputs(&monitors);
+            let found = client.outputs(&mut server);
+            assert_eq!(found.len(), monitors.len(), "time {time}");
+            for name in found {
+                let output = client.bound(name, 2);
+                client.sized(door, output);
+            }
+            assert!(answered(&mut client.wire, &mut server), "time {time}");
+            server.outputs(&[]);
+        }
+    }
+
+    #[test]
+    fn an_app_that_hands_its_outputs_back_opens_them_as_often_as_it_likes() {
+        let mut server = server();
+        let mut client = Client::new(&mut server);
+        let door = client.tells_sizes(&mut server);
         server.outputs(&[lit(1, "DP-1")]);
         let found = client.outputs(&mut server);
-        for _ in 0..=held::DOORS {
+        for _ in 0..held::OUTPUTS {
+            let output = client.bound(found[0], 4);
+            let size = client.sized(door, output);
+            client.wire.send(size, 0, &[]);
+            client.wire.send(output, 0, &[]);
+        }
+        assert!(answered(&mut client.wire, &mut server));
+    }
+
+    #[test]
+    fn an_app_that_opens_an_output_again_and_again_is_let_go_unless_a_monitor_went() {
+        let mut server = server();
+        let mut client = Client::new(&mut server);
+        server.outputs(&[lit(1, "DP-1"), lit(2, "DP-2")]);
+        let found = client.outputs(&mut server);
+        for _ in 0..held::OUTPUTS {
             client.bound(found[0], 4);
         }
+        assert!(answered(&mut client.wire, &mut server));
+        server.outputs(&[lit(1, "DP-1")]);
+        for _ in 0..held::OUTPUTS {
+            client.bound(found[0], 4);
+        }
+        assert!(answered(&mut client.wire, &mut server));
+        server.outputs(&[lit(1, "DP-1"), lit(2, "DP-2")]);
+        client.bound(found[0], 4);
         let events = client.wire.read(&mut server);
         assert!(error(&events).is_some());
     }
