@@ -6,7 +6,7 @@ use crate::power::{self, Power};
 use crate::theme::{self, Choice, PARTS, SHADES, Shade};
 use crate::{
     FLIPS, Keyboard, LID_CLOSED_PANELS, Manager, Mode, Mouse, NO_MANAGER, Name, Output, Profile,
-    SCALES, SCROLLS, SWITCHES, Settings, TURNS, Touchpad, X11_APPS, read,
+    SCALES, SCROLLS, SWITCHES, Settings, TURNS, Touchpad, UNDER_LOADS, X11_APPS, read,
 };
 
 const CONFIG: &str = include_str!("../../../share/bach/templates/config.kdl");
@@ -231,6 +231,7 @@ fn the_template_of_config_kdl_shows_every_setting() {
 fn the_template_of_config_kdl_says_every_word_a_setting_can_have() {
     says(CONFIG, X11_APPS.map(|(word, _)| word));
     says(CONFIG, LID_CLOSED_PANELS.map(|(word, _)| word));
+    says(CONFIG, UNDER_LOADS.map(|(word, _)| word));
     says(CONFIG, SCROLLS.map(|(word, _)| word));
     says(CONFIG, SCALES.map(|(word, _)| word));
     says(CONFIG, TURNS.map(|(word, _)| word));

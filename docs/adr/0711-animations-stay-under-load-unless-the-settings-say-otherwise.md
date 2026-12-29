@@ -27,6 +27,7 @@ It is in `config.kdl` and not in `wm.kdl`, because the compositor decides it, wh
 
 - On a computer that is really too slow, animations now show fewer frames where they were left out before. `drop-effects` brings the old behaviour back.
 - An animation draws the whole screen in each frame (ADR 0411), so it can delay the return of the other effects for as long as something moves.
+- A window that is closing just when the effects go takes its shadow and the blur of the wallpaper along until it is gone, two seconds at most. Leaving them out would need code for a moment that hardly anybody sees.
 - The time of a frame also contains what Bach waits for the processor. Bach cannot tell that from a late graphics card, and this decision does not change it.
 
 ## In plain words
