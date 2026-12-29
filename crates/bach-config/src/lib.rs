@@ -101,6 +101,11 @@ const LID_CLOSED_PANELS: [(&str, LidClosedPanel); 2] = [
     ("off", LidClosedPanel::Off),
     ("lit-when-alone", LidClosedPanel::LitWhenAlone),
 ];
+const UNDER_LOADS: [(&str, UnderLoad); 3] = [
+    ("keep-animations", UnderLoad::KeepAnimations),
+    ("drop-effects", UnderLoad::DropEffects),
+    ("keep-all", UnderLoad::KeepAll),
+];
 const XKB_CHARACTERS: &str = "letters, digits, `_` and `-`";
 const XKB_OPTION_CHARACTERS: &str = "letters, digits, `_`, `-` and `:`";
 const CLASHES: [(&str, &str, &str); 2] = [
@@ -190,6 +195,14 @@ pub enum LidClosedPanel {
 }
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum UnderLoad {
+    #[default]
+    KeepAnimations,
+    DropEffects,
+    KeepAll,
+}
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct Touchpad {
     pub tap: Option<bool>,
     pub natural_scroll: Option<bool>,
@@ -275,6 +288,7 @@ pub struct Settings {
     pub mouse: Option<Mouse>,
     pub x11_apps: Option<X11Apps>,
     pub lid_closed_panel: Option<LidClosedPanel>,
+    pub under_load: Option<UnderLoad>,
     pub window_manager: Manager,
     pub emergency_terminal: Option<Command>,
     pub lock: Locking,
@@ -1173,6 +1187,16 @@ fn lid_closed_panel(value: &Value) -> Option<LidClosedPanel> {
     }
 }
 
+fn under_load(value: &Value) -> Option<UnderLoad> {
+    match value {
+        Value::Word(word) => UNDER_LOADS
+            .iter()
+            .find(|(written, _)| written == word)
+            .map(|(_, kept)| *kept),
+        _ => None,
+    }
+}
+
 fn block<'a>(
     node: &'a Node,
     expects: &str,
@@ -1344,6 +1368,10 @@ fn settings(nodes: &[Node], errors: &mut Errors<'_>) -> Settings {
             "lid-closed-panel" => {
                 let expects = "`lid-closed-panel` takes one of the words `off` and `lit-when-alone`, without quotes";
                 settings.lid_closed_panel = leaf(node, expects, errors, lid_closed_panel);
+            }
+            "under-load" => {
+                let expects = "`under-load` takes one of the words `keep-animations`, `drop-effects` and `keep-all`, without quotes";
+                settings.under_load = leaf(node, expects, errors, under_load);
             }
             "main-screen" => {
                 settings.main_screen = main_screen(node, errors)

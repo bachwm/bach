@@ -1353,6 +1353,7 @@ fn the_black_box_is_told_which_settings_were_used_where_they_came_from_and_why()
         mouse: None,
         x11_apps: None,
         lid_closed_panel: None,
+        under_load: Some(bach_config::UnderLoad::KeepAll),
         screens_off_after_minutes: None,
         window_manager: Manager::Named(bach_config::Command {
             program: "/home/private-user/wm".to_string(),
@@ -1384,7 +1385,7 @@ fn the_black_box_is_told_which_settings_were_used_where_they_came_from_and_why()
         [
             (
                 "settings",
-                "Settings { grace_period_ms: Some(500), outputs without their names: [{ scale_120: Some(180), turned: None, picture: Own, mode: None, position: None, screen: None }, { scale_120: None, turned: Some(Right), picture: Mirrored, mode: None, position: None, screen: None }, { scale_120: None, turned: None, picture: Mirrored, mode: None, position: None, screen: None }, { scale_120: None, turned: None, picture: Own, mode: Some(Mode { width: 2560, height: 1440, refresh_mhz: Some(143912) }), position: Some(Position { x: 2560, y: -360 }), screen: Some(Off) }], profiles without their names: [[{ scale_120: Some(240), turned: None, picture: Own, mode: None, position: None, screen: None }]], names given: 1, monitors in main-screen: 1, lock without its program: { after_minutes: None, held_off_by: Some(Nothing), restarts: Some(3), console_keys: Some(false), show_on_login: true } } from Kept; 0 remembered sets of screens; 1 notes while loading, printed only"
+                "Settings { grace_period_ms: Some(500), outputs without their names: [{ scale_120: Some(180), turned: None, picture: Own, mode: None, position: None, screen: None }, { scale_120: None, turned: Some(Right), picture: Mirrored, mode: None, position: None, screen: None }, { scale_120: None, turned: None, picture: Mirrored, mode: None, position: None, screen: None }, { scale_120: None, turned: None, picture: Own, mode: Some(Mode { width: 2560, height: 1440, refresh_mhz: Some(143912) }), position: Some(Position { x: 2560, y: -360 }), screen: Some(Off) }], profiles without their names: [[{ scale_120: Some(240), turned: None, picture: Own, mode: None, position: None, screen: None }]], names given: 1, monitors in main-screen: 1, lock without its program: { after_minutes: None, held_off_by: Some(Nothing), restarts: Some(3), console_keys: Some(false), show_on_login: true }, under_load: KeepAll } from Kept; 0 remembered sets of screens; 1 notes while loading, printed only"
                     .to_string()
             ),
         ]
@@ -1724,6 +1725,7 @@ fn the_template_says_example_wherever_no_test_holds_it_to_what_bach_does() {
             "grace-period-ms",
             "lid-closed-panel",
             "screens-off-after-minutes",
+            "under-load",
             "lock",
         ]
     );

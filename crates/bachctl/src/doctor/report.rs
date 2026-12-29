@@ -112,7 +112,7 @@ fn without_names(status: &Status) -> Status {
         version: status.version,
         card: status.card,
         drawing: status.drawing,
-        strained: status.strained,
+        left_out: status.left_out,
         session: status.session,
         power: status.power,
         lid: status.lid,

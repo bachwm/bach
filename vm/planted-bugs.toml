@@ -1261,8 +1261,8 @@ name = "a screen is drawn at every refresh although nothing on it changed"
 file = "crates/bach-core/src/backend/tty.rs"
 says = "while nothing on it changed"
 first = "--managed"
-find = "        let strained = !card.strain.effects();"
-replace = "        let strained = card.strain.effects();"
+find = "        let strained = !card.strain.looks();"
+replace = "        let strained = card.strain.looks();"
 
 [[bug]]
 name = "a resting screen is not drawn for an app that asks when it was seen"
