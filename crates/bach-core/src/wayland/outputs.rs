@@ -123,6 +123,7 @@ impl Outputs {
             held.forgets_outputs();
         }
         for shown in gone {
+            shown.output.leave_all();
             handle.disable_global::<Server>(shown.global.clone());
             self.leaving.push_back((shown.global, now));
         }
@@ -1048,6 +1049,31 @@ pub(super) mod tests {
         server.outputs(&[]);
         let events = app.easel.desk.wire.read(&mut server);
         assert_eq!(surface_told(&events, win.surface), [(1, other)]);
+    }
+
+    #[test]
+    fn a_window_leaves_an_output_before_the_output_goes() {
+        let mut server = server();
+        let mut app = App::new(&mut server, &name("outputs-left"));
+        let only = [lit(1, "DP-1")];
+        server.screens(&spots(&only));
+        server.outputs(&only);
+        let desk = &mut app.easel.desk;
+        let registry = desk.registry;
+        let found = names(&desk.wire.read(&mut server), registry, "wl_output")[0];
+        let output = desk.wire.id();
+        desk.wire
+            .send(registry, 0, &bind(found, "wl_output", 4, output));
+        let win = app.shows(&mut server, 100, 100);
+        app.easel.desk.wire.read(&mut server);
+        server.screens_and_outputs(Some(&[]), Some(&[]));
+        server.flush().unwrap();
+        let told: Vec<_> = messages(&app.easel.desk.wire.take())
+            .into_iter()
+            .filter(|(from, opcode, _)| [win.surface, registry].contains(from) && *opcode == 1)
+            .map(|(from, _, args)| (from, word(&args, 0)))
+            .collect();
+        assert_eq!(told, [(win.surface, output), (registry, found)]);
     }
 
     #[test]
