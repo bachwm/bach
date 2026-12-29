@@ -8,6 +8,7 @@ Newest version first. New settings are named, because an older Bach does not kno
 - Waybar, kitty, file dialogs and X11 apps no longer disappear after the monitors slept and woke, or you switched between two users, a number of times. Bach counted the monitors that a program had opened before and never closed, and threw the program out when too many had come together.
 - Programs made with the library GLFW, such as some games, no longer crash when the monitors go to sleep, are unplugged or are left for another user.
 - X11 apps no longer all close at once after a while. The program that runs them left a small request open at Bach each time a window opened beside another one or asked to come to the front, and Bach threw it out at about the thirtieth.
+- Windows still glide when the computer is very busy. Before, Bach left out animations together with blurs, shadows and glows. The new setting `under-load` in `config.kdl` chooses: `keep-animations`, `drop-effects` for what Bach did before, or `keep-all`.
 
 ## 0.2.0
 

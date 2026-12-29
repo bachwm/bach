@@ -1,6 +1,7 @@
 use std::time::{Duration, Instant};
 
-use bach_status::EFFECTS;
+use bach_config::UnderLoad;
+use bach_status::LeftOut;
 
 const WINDOW: Duration = Duration::from_secs(1);
 const FEWEST: u32 = 3;
@@ -8,23 +9,30 @@ const HALF_THE_FIRST_REST: u32 = 5;
 const LONGEST_REST: u32 = 320;
 const TRUSTED_WINDOWS: u32 = 60;
 
-pub fn said(effects: bool) -> String {
-    if effects {
-        "the graphics card keeps up again; every effect is drawn".to_string()
-    } else {
-        format!("the graphics card is late with its frames; {EFFECTS} are left out")
+pub fn said(left_out: Option<LeftOut>) -> String {
+    match left_out {
+        None => "the graphics card keeps up again; every effect is drawn".to_string(),
+        Some(left_out) => format!(
+            "the graphics card is late with its frames; {} are left out",
+            left_out.said()
+        ),
     }
 }
 
 #[derive(Clone, Copy, Debug)]
 pub struct Begun {
     at: Instant,
-    pub effects: bool,
+    pub looks: bool,
+    pub animations: bool,
 }
 
 impl Begun {
     pub fn at(at: Instant) -> Begun {
-        Begun { at, effects: false }
+        Begun {
+            at,
+            looks: false,
+            animations: false,
+        }
     }
 }
 
@@ -49,6 +57,7 @@ impl Counted {
 
 #[derive(Debug)]
 pub struct Strain {
+    under_load: UnderLoad,
     effects: bool,
     counted: Option<Counted>,
     heavy: bool,
@@ -56,9 +65,10 @@ pub struct Strain {
     rest: u32,
 }
 
-impl Default for Strain {
-    fn default() -> Strain {
+impl Strain {
+    pub fn new(under_load: UnderLoad) -> Strain {
         Strain {
+            under_load,
             effects: true,
             counted: None,
             heavy: false,
@@ -66,11 +76,40 @@ impl Default for Strain {
             rest: HALF_THE_FIRST_REST,
         }
     }
-}
 
-impl Strain {
-    pub fn effects(&self) -> bool {
-        self.effects
+    pub fn starts_over(&mut self) {
+        *self = Strain::new(self.under_load);
+    }
+
+    pub fn keeps(&mut self, under_load: UnderLoad) {
+        if under_load != self.under_load {
+            *self = Strain::new(under_load);
+        }
+    }
+
+    pub fn left_out(&self) -> Option<LeftOut> {
+        match self.under_load {
+            _ if self.effects => None,
+            UnderLoad::KeepAll => None,
+            UnderLoad::KeepAnimations => Some(LeftOut::Looks),
+            UnderLoad::DropEffects => Some(LeftOut::LooksAndAnimations),
+        }
+    }
+
+    pub fn looks(&self) -> bool {
+        self.left_out().is_none()
+    }
+
+    pub fn animations(&self) -> bool {
+        self.left_out() != Some(LeftOut::LooksAndAnimations)
+    }
+
+    fn could_leave_out(&self, begun: Begun) -> bool {
+        match self.under_load {
+            UnderLoad::KeepAll => false,
+            UnderLoad::KeepAnimations => begun.looks,
+            UnderLoad::DropEffects => begun.looks || begun.animations,
+        }
     }
 
     pub fn completed(&mut self, begun: Begun, refresh_mhz: i32, now: Instant) -> Option<bool> {
@@ -89,7 +128,7 @@ impl Strain {
         }
         counted.frames = counted.frames.saturating_add(1);
         counted.late = counted.late.saturating_add(u32::from(took > in_time));
-        counted.effects |= begun.effects;
+        counted.effects |= self.could_leave_out(begun);
         self.counted = Some(counted);
         changed
     }
@@ -149,7 +188,7 @@ mod tests {
 
     fn screen() -> Screen {
         Screen {
-            strain: Strain::default(),
+            strain: Strain::new(UnderLoad::DropEffects),
             now: Instant::now(),
             turned: Vec::new(),
         }
@@ -159,7 +198,8 @@ mod tests {
         fn took(&mut self, took: Duration, effects: bool) {
             let begun = Begun {
                 at: self.now - took,
-                effects,
+                looks: effects,
+                animations: false,
             };
             let turned = self.strain.completed(begun, RATE, self.now);
             self.turned.extend(turned);
@@ -174,12 +214,12 @@ mod tests {
 
         fn drops(&mut self) {
             self.seconds(3, true, true);
-            assert!(!self.strain.effects());
+            assert!(!self.strain.looks());
         }
 
         fn calm_until_back(&mut self) -> u32 {
             let mut calm = 0;
-            while !self.strain.effects() {
+            while !self.strain.looks() {
                 self.seconds(1, false, false);
                 calm += 1;
             }
@@ -194,6 +234,51 @@ mod tests {
         assert_eq!(screen.turned, [false]);
         screen.seconds(100, false, false);
         assert_eq!(screen.turned, [false, true]);
+    }
+
+    #[test]
+    fn what_a_late_card_leaves_out_is_as_the_settings_say() {
+        let looks = Some(LeftOut::Looks);
+        let all = Some(LeftOut::LooksAndAnimations);
+        for (under_load, (dressed, moving)) in [
+            (UnderLoad::KeepAnimations, (looks, None)),
+            (UnderLoad::DropEffects, (all, all)),
+            (UnderLoad::KeepAll, (None, None)),
+        ] {
+            for (looks, animations, wanted) in [(true, false, dressed), (false, true, moving)] {
+                let mut screen = screen();
+                screen.strain.keeps(under_load);
+                for _ in 0..30 {
+                    let begun = Begun {
+                        at: screen.now - PERIOD * 2,
+                        looks,
+                        animations,
+                    };
+                    screen.strain.completed(begun, RATE, screen.now);
+                    screen.now += Duration::from_millis(100);
+                }
+                let strain = &screen.strain;
+                assert_eq!(strain.left_out(), wanted, "{under_load:?}");
+                assert_eq!(strain.looks(), wanted.is_none());
+                assert_eq!(strain.animations(), wanted != all);
+            }
+        }
+    }
+
+    #[test]
+    fn another_setting_brings_everything_back_and_the_same_one_does_not() {
+        let mut screen = screen();
+        screen.drops();
+        screen.strain.keeps(UnderLoad::DropEffects);
+        assert!(!screen.strain.looks());
+        screen.strain.keeps(UnderLoad::KeepAnimations);
+        assert!(screen.strain.looks());
+        screen.drops();
+        assert!(screen.strain.animations());
+        screen.strain.starts_over();
+        assert!(screen.strain.looks());
+        screen.drops();
+        assert_eq!(screen.strain.left_out(), Some(LeftOut::Looks));
     }
 
     #[test]
@@ -219,7 +304,7 @@ mod tests {
                 screen.took(PERIOD * if late { 2 } else { 1 }, true);
                 screen.now += Duration::from_millis(25);
             }
-            assert_eq!(screen.strain.effects(), wanted, "{every}");
+            assert_eq!(screen.strain.looks(), wanted, "{every}");
         }
     }
 
@@ -277,19 +362,20 @@ mod tests {
                 screen.took(took, true);
                 screen.now += Duration::from_millis(100);
             }
-            assert_eq!(screen.strain.effects(), wanted, "{took:?}");
+            assert_eq!(screen.strain.looks(), wanted, "{took:?}");
         }
     }
 
     #[test]
     fn a_screen_without_a_rate_counts_nothing() {
         for rate in [0, -1, i32::MIN] {
-            let mut strain = Strain::default();
+            let mut strain = Strain::new(UnderLoad::default());
             let start = Instant::now();
             for at in (0..300).map(|frame| Duration::from_millis(frame * 50)) {
                 let begun = Begun {
                     at: start,
-                    effects: true,
+                    looks: true,
+                    animations: true,
                 };
                 assert_eq!(strain.completed(begun, rate, start + at), None);
             }

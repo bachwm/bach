@@ -282,6 +282,16 @@ version 1
 
 /-screens-off-after-minutes 10
 
+// What Bach leaves out when its pictures keep coming late, because the
+// computer is very busy. After a calm while of ten seconds or more, all of it
+// comes back.
+//
+//   keep-animations   blurs, shadows and glows go, windows still glide
+//   drop-effects      animations go as well, so windows jump
+//   keep-all          nothing goes, and everything may stutter
+
+/-under-load keep-animations
+
 
 // ===========================================================================
 //  LOCK

@@ -28,7 +28,6 @@ pub use smooth::{Doing, Frames, Loaded, Refreshes, SLOW, Slow, Smoothness};
 
 pub const END: &str = "end of status\n";
 pub const NO_LOCK_LINE: &str = "no line";
-pub const EFFECTS: &str = "animations, blurs, shadows and glows";
 
 const MONITORS_TOLD: usize = 32;
 const ASKED_OFF: &str =
@@ -44,12 +43,27 @@ pub enum Power {
     Off,
 }
 
+#[derive(Serialize, Deserialize, Debug, Clone, Copy, PartialEq, Eq)]
+pub enum LeftOut {
+    Looks,
+    LooksAndAnimations,
+}
+
+impl LeftOut {
+    pub fn said(self) -> &'static str {
+        match self {
+            LeftOut::Looks => "blurs, shadows and glows",
+            LeftOut::LooksAndAnimations => "animations, blurs, shadows and glows",
+        }
+    }
+}
+
 #[derive(Serialize, Deserialize, Debug, Default, Clone, PartialEq, Eq)]
 pub struct Status {
     pub version: String,
     pub card: Option<String>,
     pub drawing: Option<Drawing>,
-    pub strained: bool,
+    pub left_out: Option<LeftOut>,
     pub session: String,
     pub power: Power,
     pub lid: Option<Vec<u64>>,
@@ -120,8 +134,11 @@ impl Status {
                 .said(self.screens.len())
                 .line(About::Drawing, "drawing: ")
         }));
-        if self.strained {
-            let says = format!("{EFFECTS} are left out until the graphics card keeps up again");
+        if let Some(left_out) = self.left_out {
+            let says = format!(
+                "{} are left out until the graphics card keeps up again",
+                left_out.said()
+            );
             lines.push(Said::degraded("", says).line(About::Effects, "effects: "));
         }
         lines.push(rest("session: ", &self.session));

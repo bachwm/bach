@@ -4,7 +4,7 @@ use crate::{
     Command, Error, LOCK_KEY, LidClosedPanel, MAX_BYTES, MAX_COMMAND_BYTES, MAX_COMMAND_WORD_BYTES,
     MAX_COMMAND_WORDS, MAX_ERRORS, MAX_MAIN_SCREENS, MAX_OUTPUT_NAME_BYTES, MAX_OUTPUTS,
     MAX_PROFILE_NAME_CHARACTERS, MAX_PROFILE_OUTPUTS, MAX_PROFILES, Mode, Output, Position,
-    Profile, SCALE_ONE, SCALES, SHOWN_MOST, Settings, Switch, TURNS, Turned, X11Apps,
+    Profile, SCALE_ONE, SCALES, SHOWN_MOST, Settings, Switch, TURNS, Turned, UnderLoad, X11Apps,
     profile_name_fits, read,
 };
 
@@ -2038,6 +2038,35 @@ fn x11_apps_are_sharp_or_of_the_right_size() {
         refused("version 1\nx11-apps sharp\nx11-apps sharp\n"),
         ["3:1: `x11-apps` is set twice; the first time is on line 2"]
     );
+}
+
+#[test]
+fn under_load_says_which_effects_stay() {
+    let kept = |text: &str| {
+        let text = format!("version 1\n{text}\n");
+        read(text.as_bytes()).unwrap().under_load
+    };
+    assert_eq!(kept(""), None);
+    for (word, wanted) in [
+        ("keep-animations", UnderLoad::KeepAnimations),
+        ("drop-effects", UnderLoad::DropEffects),
+        ("keep-all", UnderLoad::KeepAll),
+    ] {
+        assert_eq!(kept(&format!("under-load {word}")), Some(wanted));
+    }
+    let expects = "`under-load` takes one of the words `keep-animations`, `drop-effects` and `keep-all`, without quotes";
+    for (text, column) in [
+        ("under-load", 1),
+        ("under-load \"keep-all\"", 12),
+        ("under-load off", 12),
+        ("under-load 1", 12),
+    ] {
+        assert_eq!(
+            refused(&format!("version 1\n{text}\n")),
+            [format!("2:{column}: {expects}")],
+            "{text}"
+        );
+    }
 }
 
 fn lock(text: &str) -> Option<crate::Lock> {

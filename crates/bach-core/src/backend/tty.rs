@@ -861,7 +861,7 @@ pub fn run(
             captured_windows: capture::Told::default(),
             uncaptured: false,
             unshown: false,
-            strain: Strain::default(),
+            strain: Strain::new(settings.under_load.unwrap_or_default()),
             loaded: Loaded::default(),
             lately: smooth::Lately::since(Instant::now()),
             arrived: Vec::new(),
@@ -1355,7 +1355,7 @@ impl Card {
             gpu.gl = None;
             gpu.chosen = gpu::Chosen::CpuInstead(why.to_string());
         }
-        self.strain = Strain::default();
+        self.strain.starts_over();
         self.note(&format!("drawing with the CPU from now on: {why}"));
     }
 
@@ -1383,7 +1383,7 @@ impl Card {
         };
         let said = chosen.said();
         gpu.chosen = chosen;
-        self.strain = Strain::default();
+        self.strain.starts_over();
         self.remark(&format!("drawing with {said}"));
         self.says_windows_are_plain();
     }
@@ -1851,8 +1851,8 @@ impl Card {
             return;
         };
         let changed = self.strain.completed(begun, screen.refresh, now);
-        if let (Some(effects), Some(journal)) = (changed, &self.journal) {
-            journal.record("remark", &strain::said(effects));
+        if let (Some(_), Some(journal)) = (changed, &self.journal) {
+            journal.record("remark", &strain::said(self.strain.left_out()));
         }
     }
 
@@ -2670,6 +2670,9 @@ impl State {
         self.driver.give_profiles(settings::profiles(settings));
         self.driver.names_main(settings.main_screen.clone());
         self.inputs.settings(settings);
+        self.card
+            .strain
+            .keeps(settings.under_load.unwrap_or_default());
         self.in_use
             .screens_wait(idle::after(settings.screens_off_after_minutes), now);
         self.driver
@@ -3425,7 +3428,7 @@ impl State {
     }
 
     fn card_replaced(&mut self) {
-        self.card.strain = Strain::default();
+        self.card.strain.starts_over();
         self.card.screens.clear();
         self.card.leaving.clear();
         self.card.dark_after_change.clear();
@@ -3816,7 +3819,7 @@ impl State {
                 (wayland::Gist::of(pictures, onto), *onto)
             }),
         });
-        let strained = !card.strain.effects();
+        let strained = !card.strain.looks();
         let asking = windows.as_ref().filter(|_| own.is_some());
         let waiting = asking
             .zip(self.server.as_mut())
@@ -4145,10 +4148,10 @@ impl State {
             )?,
             None => server.onto(*spot, (screen.width, screen.height), turn, flipped)?,
         };
-        let effects = self.card.strain.effects();
-        server.draws_effects(effects);
+        let strain = &self.card.strain;
+        server.draws_effects(strain.looks());
         let by_the_card = |screen: &Screen| matches!(screen.surface, Buffers::Gbm(_));
-        server.moves(effects && self.card.screens.iter().all(by_the_card));
+        server.moves(strain.animations() && self.card.screens.iter().all(by_the_card));
         if let Some(gl) = self.card.gpu.as_mut().and_then(|gpu| gpu.gl.as_mut()) {
             server.keeps_the_closed(gl.drawing.renderer(), &mut gl.textures);
             server.keeps_the_resized(gl.drawing.renderer(), &mut gl.textures);
@@ -4956,7 +4959,7 @@ impl State {
                     by_the_cpu,
                 }
             }),
-            strained: !self.card.strain.effects(),
+            left_out: self.card.strain.left_out(),
             session: self.driver.session().to_string(),
             power: self.driver.power(),
             lid: self.driver.lid_told(),
@@ -5334,7 +5337,8 @@ impl ToDraw<'_> {
         let read_an_app = textures.read_an_app() || drawn.read_an_app;
         *kept.pictures = drawn.pictures;
         if let Some(begun) = kept.begun {
-            begun.effects = drawn.motion || drawn.blurs || drawn.halos;
+            begun.looks = drawn.blurs || drawn.halos;
+            begun.animations = drawn.motion;
         }
         *kept.lent = lent
             .as_mut()
@@ -5742,6 +5746,12 @@ mod tests {
             lit_when_alone(&shown),
             lit_when_alone(&bach_config::Settings::default())
         );
+    }
+
+    #[test]
+    fn the_template_of_the_settings_file_says_what_stays_under_load() {
+        let shown = crate::settings::template();
+        assert_eq!(shown.under_load, Some(bach_config::UnderLoad::default()));
     }
 
     #[test]

@@ -74,6 +74,7 @@ fn the_template_of_config_kdl_shows_every_setting() {
         mouse,
         x11_apps,
         lid_closed_panel,
+        under_load,
         window_manager,
         emergency_terminal,
         lock,
@@ -90,6 +91,7 @@ fn the_template_of_config_kdl_shows_every_setting() {
         ("profile", !profiles.is_empty()),
         ("x11-apps", x11_apps.is_some()),
         ("lid-closed-panel", lid_closed_panel.is_some()),
+        ("under-load", under_load.is_some()),
         ("window-manager", window_manager != Manager::Usual),
         ("emergency-terminal", emergency_terminal.is_some()),
     ]);

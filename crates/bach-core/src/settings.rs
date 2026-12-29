@@ -208,8 +208,12 @@ fn without_names(settings: &Settings) -> String {
         .lid_closed_panel
         .map(|panel| format!(", lid_closed_panel: {panel:?}"))
         .unwrap_or_default();
+    let under_load = settings
+        .under_load
+        .map(|kept| format!(", under_load: {kept:?}"))
+        .unwrap_or_default();
     format!(
-        "Settings {{ grace_period_ms: {:?}, outputs without their names: [{}]{profiles}{names}{main}{lock}{lid} }}",
+        "Settings {{ grace_period_ms: {:?}, outputs without their names: [{}]{profiles}{names}{main}{lock}{lid}{under_load} }}",
         settings.grace_period_ms,
         blocks(&settings.outputs)
     )

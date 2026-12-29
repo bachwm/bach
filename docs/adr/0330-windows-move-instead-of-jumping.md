@@ -1,6 +1,6 @@
 # 0330: Windows move instead of jumping
 
-Status: Accepted; a spring keeps its speed (rule 4) only while it goes on at the same pace, and the limit of rule 7 holds in each frame (0331); partly superseded by 0337 (a resized window's picture is not stretched any more); animations go and come back with the other effects (0658)
+Status: Accepted; a spring keeps its speed (rule 4) only while it goes on at the same pace, and the limit of rule 7 holds in each frame (0331); partly superseded by 0337 (a resized window's picture is not stretched any more); animations go and come back with the other effects (0658) only when the settings say so (0711)
 
 ## Context
 

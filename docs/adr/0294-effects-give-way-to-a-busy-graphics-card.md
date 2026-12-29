@@ -1,6 +1,6 @@
 # 0294: Effects give way when the graphics card is late
 
-Status: Accepted, partly superseded by 0658 (rules 3 and 4: all effects go and come back together, animations and blurs too)
+Status: Accepted, partly superseded by 0658 (rules 3 and 4: all effects go and come back together, animations and blurs too) and by 0711 (what goes is a setting)
 
 ## Context
 

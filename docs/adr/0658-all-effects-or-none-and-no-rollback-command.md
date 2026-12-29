@@ -1,6 +1,6 @@
 # 0658: All effects or none, and no rollback command
 
-Status: Accepted. Supersedes in part 0149, 0294, 0297 and 0330.
+Status: Accepted, partly superseded by 0711 (rules 1 and 2: animations stay unless the settings say otherwise). Supersedes in part 0149, 0294, 0297 and 0330.
 
 ## Context
 

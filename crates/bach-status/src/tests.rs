@@ -16,7 +16,7 @@ fn status() -> Status {
             chosen: Chosen::Gpu("Mesa Intel".to_string()),
             by_the_cpu: 0,
         }),
-        strained: false,
+        left_out: None,
         session: "active".to_string(),
         power: Power::On,
         lid: None,
@@ -1043,17 +1043,23 @@ fn the_status_says_what_is_running_and_what_is_degraded() {
         "{stood}"
     );
     assert!(!stood.contains("effects:"));
-    let busy = Status {
-        strained: true,
-        ..status()
-    }
-    .text();
-    assert!(
-        busy.contains(
-            "\neffects: degraded: animations, blurs, shadows and glows are left out until the graphics card keeps up again\nsession: active\n"
+    for (left_out, says) in [
+        (LeftOut::Looks, "blurs, shadows and glows"),
+        (
+            LeftOut::LooksAndAnimations,
+            "animations, blurs, shadows and glows",
         ),
-        "{busy}"
-    );
+    ] {
+        let busy = Status {
+            left_out: Some(left_out),
+            ..status()
+        }
+        .text();
+        let line = format!(
+            "\neffects: degraded: {says} are left out until the graphics card keeps up again\nsession: active\n"
+        );
+        assert!(busy.contains(&line), "{busy}");
+    }
     let unwatched = Status {
         main_loop: None,
         ..status()
