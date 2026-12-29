@@ -1,0 +1,155 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Tue, 29 Dec 2026 14:10:54 +0000
+Subject: [PATCH] Close a request for the focus once it is answered
+
+---
+ src/server/clientside.rs | 30 +++++++++++++++++++++++++-----
+ src/server/tests.rs      | 17 +++++++++++++++++
+ testwl/src/lib.rs        |  9 ++++++++-
+ 3 files changed, 50 insertions(+), 6 deletions(-)
+
+diff --git a/src/server/clientside.rs b/src/server/clientside.rs
+index ec10ed8..cbb92bb 100644
+--- a/src/server/clientside.rs
++++ b/src/server/clientside.rs
+@@ -3,14 +3,15 @@ use super::decoration::DecorationMarker;
+ use super::{GlobalName, ObjectEvent, frame_time};
+ use hecs::{Entity, World};
+ use smithay_client_toolkit::{
+-    activation::{ActivationHandler, RequestData, RequestDataExt},
++    activation::{ActivationHandler, ActivationState, RequestData, RequestDataExt},
+     data_device_manager::{
+         WritePipe,
+         data_device::{DataDeviceData, DataDeviceHandler},
+         data_offer::{DataOfferHandler, DragOffer, SelectionOffer},
+         data_source::DataSourceHandler,
+     },
+-    delegate_activation, delegate_data_device, delegate_primary_selection,
++    delegate_data_device, delegate_primary_selection,
++    globals::GlobalData,
+     primary_selection::{
+         device::{PrimarySelectionDeviceData, PrimarySelectionDeviceHandler},
+         offer::PrimarySelectionOffer,
+@@ -27,7 +28,8 @@ use wayland_client::protocol::{
+     wl_subsurface::WlSubsurface, wl_surface::WlSurface, wl_touch::WlTouch,
+ };
+ use wayland_client::{
+-    Connection, Dispatch, Proxy, QueueHandle, delegate_noop, event_created_child,
++    Connection, Dispatch, Proxy, QueueHandle, delegate_dispatch, delegate_noop,
++    event_created_child,
+     globals::{Global, GlobalList, GlobalListContents},
+ };
+ use wayland_protocols::{
+@@ -76,7 +78,9 @@ use wayland_protocols::{
+         viewporter::client::{wp_viewport::WpViewport, wp_viewporter::WpViewporter},
+     },
+     xdg::{
+-        activation::v1::client::xdg_activation_v1::XdgActivationV1,
++        activation::v1::client::{
++            xdg_activation_token_v1::XdgActivationTokenV1, xdg_activation_v1::XdgActivationV1,
++        },
+         decoration::zv1::client::{
+             zxdg_decoration_manager_v1::ZxdgDecorationManagerV1,
+             zxdg_toplevel_decoration_v1::ZxdgToplevelDecorationV1,
+@@ -653,7 +657,23 @@ impl DataOfferHandler for MyWorld {
+     }
+ }
+ 
+-delegate_activation!(MyWorld, ActivationData);
++delegate_dispatch!(MyWorld: [XdgActivationV1: GlobalData] => ActivationState);
++
++impl Dispatch<XdgActivationTokenV1, ActivationData> for MyWorld {
++    fn event(
++        state: &mut Self,
++        request: &XdgActivationTokenV1,
++        event: <XdgActivationTokenV1 as Proxy>::Event,
++        data: &ActivationData,
++        _: &Connection,
++        _: &QueueHandle<Self>,
++    ) {
++        if let Event::<XdgActivationTokenV1>::Done { token } = event {
++            state.new_token(token, data);
++            request.destroy();
++        }
++    }
++}
+ 
+ pub struct ActivationData {
+     window: x::Window,
+diff --git a/src/server/tests.rs b/src/server/tests.rs
+index 3fabb35..892aa41 100644
+--- a/src/server/tests.rs
++++ b/src/server/tests.rs
+@@ -1263,6 +1263,23 @@ fn last_activated_toplevel_is_focused() {
+     );
+ }
+ 
++#[test]
++fn a_request_for_the_focus_is_closed_once_it_is_answered() {
++    let (mut f, comp) = TestFixture::new_with_compositor();
++    let windows = [1, 2].map(|id| {
++        let window = Window::new(id);
++        (window, f.create_toplevel(&comp, window).1)
++    });
++
++    for (window, surface) in windows.iter().cycle().take(5) {
++        f.satellite.activate_window(*window);
++        f.run();
++        f.run();
++        assert_eq!(f.testwl.get_focused(), Some(*surface));
++        assert_eq!(f.testwl.open_activation_tokens(), 0);
++    }
++}
++
+ impl Compositor {
+     fn picture(&self, width: i32) -> TestObject<WlBuffer> {
+         let fd = std::fs::File::open("/dev/null").unwrap();
+diff --git a/testwl/src/lib.rs b/testwl/src/lib.rs
+index e3bd653..393ec41 100644
+--- a/testwl/src/lib.rs
++++ b/testwl/src/lib.rs
+@@ -325,6 +325,7 @@ struct State {
+     xdg_activation: Option<XdgActivationV1>,
+     valid_tokens: HashSet<String>,
+     token_counter: u32,
++    open_tokens: u32,
+ }
+ 
+ impl Default for State {
+@@ -365,6 +366,7 @@ impl Default for State {
+             xdg_activation: None,
+             valid_tokens: HashSet::new(),
+             token_counter: 0,
++            open_tokens: 0,
+         }
+     }
+ }
+@@ -687,6 +689,10 @@ impl Server {
+         self.state.get_focused()
+     }
+ 
++    pub fn open_activation_tokens(&self) -> u32 {
++        self.state.open_tokens
++    }
++
+     #[track_caller]
+     pub fn configure_popup(&mut self, surface_id: SurfaceId) {
+         self.state.configure_popup(surface_id);
+@@ -2468,6 +2474,7 @@ impl Dispatch<XdgActivationV1, ()> for State {
+             xdg_activation_v1::Request::Destroy => {}
+             xdg_activation_v1::Request::GetActivationToken { id } => {
+                 data_init.init(id, Mutex::new(ActivationTokenData::default()));
++                state.open_tokens += 1;
+             }
+             xdg_activation_v1::Request::Activate { token, surface } => {
+                 if state.valid_tokens.remove(&token) {
+@@ -2558,7 +2565,7 @@ impl Dispatch<XdgActivationTokenV1, Mutex<ActivationTokenData>> for State {
+                 }
+                 token.done(activation_token);
+             }
+-            xdg_activation_token_v1::Request::Destroy => {}
++            xdg_activation_token_v1::Request::Destroy => state.open_tokens -= 1,
+             _ => unreachable!(),
+         }
+     }
