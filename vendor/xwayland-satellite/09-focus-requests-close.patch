@@ -201,7 +201,7 @@ index 8f9f4fd..542954f 100644
  
          if let Some(parent) = window.attrs.transient_for {
 diff --git a/src/server/tests.rs b/src/server/tests.rs
-index 3fabb35..88bae36 100644
+index 3fabb35..b26bd32 100644
 --- a/src/server/tests.rs
 +++ b/src/server/tests.rs
 @@ -1263,6 +1263,31 @@ fn last_activated_toplevel_is_focused() {
@@ -218,7 +218,7 @@ index 3fabb35..88bae36 100644
 +
 +    assert_eq!(f.testwl.take_activated(), [windows[1].1]);
 +
-+    for (asked, open) in [(1, 1), (2, 2), (8, 8), (40, 8)] {
++    for (asked, open) in [(1, 1), (2, 2), (8, 8), (41, 8)] {
 +        let requests: Vec<_> = windows.iter().cycle().take(asked).collect();
 +        for (window, _) in &requests {
 +            f.satellite.activate_window(*window);
