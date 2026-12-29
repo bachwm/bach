@@ -1052,28 +1052,52 @@ pub(super) mod tests {
     }
 
     #[test]
-    fn a_window_leaves_an_output_before_the_output_goes() {
+    fn a_window_leaves_an_output_before_the_output_goes_and_enters_the_next_after_it() {
         let mut server = server();
         let mut app = App::new(&mut server, &name("outputs-left"));
-        let only = [lit(1, "DP-1")];
-        server.screens(&spots(&only));
-        server.outputs(&only);
+        let mut second = lit(2, "DP-2");
+        second.at = Point { x: 1024, y: 0 };
+        let both = [lit(1, "DP-1"), second];
+        server.screens(&spots(&both));
+        server.outputs(&both);
         let desk = &mut app.easel.desk;
         let registry = desk.registry;
-        let found = names(&desk.wire.read(&mut server), registry, "wl_output")[0];
-        let output = desk.wire.id();
-        desk.wire
-            .send(registry, 0, &bind(found, "wl_output", 4, output));
+        let found = names(&desk.wire.read(&mut server), registry, "wl_output");
+        let bound = [found[0], found[1]].map(|name| {
+            let output = desk.wire.id();
+            desk.wire
+                .send(registry, 0, &bind(name, "wl_output", 4, output));
+            output
+        });
         let win = app.shows(&mut server, 100, 100);
-        app.easel.desk.wire.read(&mut server);
+        let events = app.easel.desk.wire.read(&mut server);
+        let on = surface_told(&events, win.surface)[0].1;
+        let here = bound.iter().position(|output| *output == on).unwrap();
+        let there = 1 - here;
+        let told = |app: &mut App| -> Vec<(u32, u32, u32)> {
+            messages(&app.easel.desk.wire.take())
+                .into_iter()
+                .filter(|(from, _, _)| [win.surface, registry].contains(from))
+                .map(|(from, opcode, args)| (from, opcode, word(&args, 0)))
+                .collect()
+        };
+        let kept = &both[there..=there];
+        server.screens_and_outputs(Some(&spots(kept)), Some(kept));
+        server.flush().unwrap();
+        assert_eq!(
+            told(&mut app),
+            [
+                (win.surface, 1, bound[here]),
+                (registry, 1, found[here]),
+                (win.surface, 0, bound[there]),
+            ]
+        );
         server.screens_and_outputs(Some(&[]), Some(&[]));
         server.flush().unwrap();
-        let told: Vec<_> = messages(&app.easel.desk.wire.take())
-            .into_iter()
-            .filter(|(from, opcode, _)| [win.surface, registry].contains(from) && *opcode == 1)
-            .map(|(from, _, args)| (from, word(&args, 0)))
-            .collect();
-        assert_eq!(told, [(win.surface, output), (registry, found)]);
+        assert_eq!(
+            told(&mut app),
+            [(win.surface, 1, bound[there]), (registry, 1, found[there]),]
+        );
     }
 
     #[test]

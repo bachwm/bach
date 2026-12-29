@@ -506,6 +506,8 @@ mod tests {
         for _ in 0..2 {
             assert_eq!(held.made(&1, Kind::Output), Ok(()));
         }
+        held.gone(&1, Kind::Output);
+        assert_eq!(held.made(&1, Kind::Output), Ok(()));
         let over = Over::Each(Kind::Output, 2);
         assert_eq!(held.made(&1, Kind::Output), Err(over));
         held.forgets_outputs();
