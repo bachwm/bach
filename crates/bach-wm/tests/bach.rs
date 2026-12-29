@@ -2539,6 +2539,7 @@ mod bach {
     fn a_toast_for_the_layout_leaves_the_keyboard_to_the_app_and_goes() {
         let bach = Bach::with(toasts_for(2000));
         let mut app = bach.app();
+        assert!(app.told((1896, 1056)));
         app.draw();
         assert!(bach.is_heard_by(&mut app));
         let [one, two] = bach.pictures();
