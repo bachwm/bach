@@ -7,7 +7,7 @@ Newest version first. New settings are named, because an older Bach does not kno
 - The lock screen, the login screen and Bach's other programs no longer end at once when a keyboard layout of your own has no name.
 - Waybar, kitty, file dialogs and X11 apps no longer disappear after the monitors slept and woke, or you switched between two users, a number of times. Bach counted the monitors that a program had opened before and never closed, and threw the program out when too many had come together.
 - Programs made with the library GLFW, such as some games, no longer crash when the monitors go to sleep, are unplugged or are left for another user.
-- X11 apps no longer all close at once after a while. The program that runs them left a small request open at Bach for each window that opened or asked to come to the front, and Bach threw it out at about the thirtieth.
+- X11 apps no longer all close at once after a while. The program that runs them left a small request open at Bach each time a window opened beside another one or asked to come to the front, and Bach threw it out at about the thirtieth.
 
 ## 0.2.0
 

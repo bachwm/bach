@@ -30,4 +30,4 @@ Each has only the fixes named here. Change nothing else in it, and drop it when 
 6. All X11 windows have one common scale, the largest of the monitors, or none (ADR 0260).
 7. Each movement of the mouse that an X11 app hears is as large as its window is drawn (ADR 0262).
 8. The app of one window ends when Bach asks (ADR 0541).
-9. A request to bring a window to the front is closed once Bach has answered it. The program makes one for each window that opens, too, and once about thirty stood open, Bach let it go, and every X11 app with it (ADR 0120).
+9. Only the newest request to bring a window to the front stays open. The program makes one when an app asks, and one for each window, menus aside, that opens beside another X11 window. Once about thirty stood open, Bach let it go, and every X11 app with it (ADR 0120).
