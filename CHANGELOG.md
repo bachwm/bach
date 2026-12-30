@@ -5,6 +5,7 @@ Newest version first. New settings are named, because an older Bach does not kno
 ## Not released yet
 
 - Closing the lid can also put a laptop to sleep while another monitor is plugged in. The new setting `lid-closed-with-monitors` in `config.kdl` says so, and the page "Power" of the settings window has it too. By itself the laptop stays awake there, as before.
+- Bach can make your laptop's screen darker when you pull out the charger, for example to 70 %, and as bright as before when you plug it in again. The settings window has a row for it, and the new setting in `power.kdl` is `dim-on-battery-to`. Without it the brightness stays as it is.
 
 ## 0.3.0
 

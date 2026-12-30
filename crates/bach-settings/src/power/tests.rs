@@ -3,8 +3,8 @@ use std::sync::atomic::{AtomicU32, Ordering};
 
 use super::*;
 
-pub const LAPTOP: &str = "sleep yes\nbattery 64\ncharger no\nwatts 9\nprofile balanced\nprofiles power-saver balanced\nlid bach\nbutton bach\nruns yes";
-pub const DESKTOP: &str = "sleep yes\nbattery none\ncharger yes\nwatts none\nprofile none\nprofiles none\nlid none\nbutton system\nruns yes";
+pub const LAPTOP: &str = "sleep yes\nbattery 64\ncharger no\nwatts 9\nprofile balanced\nprofiles power-saver balanced\nbacklight yes\nlid bach\nbutton bach\nruns yes";
+pub const DESKTOP: &str = "sleep yes\nbattery none\ncharger yes\nwatts none\nprofile none\nprofiles none\nbacklight none\nlid none\nbutton system\nruns yes";
 pub const PROGRAMS: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/bin");
 const IN_WM: &str = "version 1\nautostart \"waybar\"\n";
 
@@ -101,6 +101,9 @@ fn what_is_shown_without_a_setting_is_what_the_template_says_and_every_offer_can
 fn a_computer_shows_only_what_it_has_and_what_bach_does() {
     let mut laptop = power(LAPTOP);
     assert_eq!(names(&laptop).len(), all().count());
+    let undimmed = power(&LAPTOP.replace("backlight yes", "backlight none"));
+    let dims = |power: &Power| names(power).contains(&"dim-on-battery-to");
+    assert!(dims(&laptop) && !dims(&undimmed));
     laptop.set.insert("manage", "no".to_owned());
     let by_bach_itself = [
         "lid-closed-on-battery",

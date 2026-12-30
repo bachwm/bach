@@ -300,6 +300,7 @@ fn a_zero_switches_each_thing_off() {
         manage: true,
         profile_on_battery: None,
         profile_on_the_charger: None,
+        dims_to: 0,
         on_battery_after_minutes: 0,
         on_the_charger_after_minutes: 0,
         low: 0,
@@ -369,6 +370,40 @@ fn a_profile_is_set_once_and_again_when_the_charger_or_its_own_setting_changes()
     assert_eq!(bench.does(true), None);
     bench.rules.follow(Power::default());
     assert_eq!(bench.does(true), None);
+}
+
+#[test]
+fn the_screen_is_dimmed_on_battery_alone_and_only_while_the_file_says_so() {
+    let dims = |dims_to| Power {
+        dims_to,
+        ..Power::default()
+    };
+    let light = |percent| Some(Due::Light(percent));
+    let mut bench = Bench::new(dims(70));
+    assert_eq!(bench.at(charging(80)), None);
+    assert_eq!(bench.at(battery(80)), light(70));
+    assert_eq!(bench.at(battery(79)), None);
+    bench.rules.follow(dims(50));
+    assert_eq!(bench.does(false), light(50));
+    bench.passes(59);
+    assert_eq!(bench.does(true), None);
+    bench.passes(1);
+    assert_eq!(bench.does(true), light(50));
+    assert_eq!(bench.at(charging(80)), light(FULL));
+    assert_eq!(bench.at(charging(80)), None);
+    assert_eq!(bench.at(battery(80)), light(50));
+    for settings in [
+        dims(0),
+        Power {
+            manage: false,
+            ..dims(50)
+        },
+    ] {
+        bench.rules.follow(settings);
+        assert_eq!(bench.does(true), light(FULL));
+        bench.rules.follow(dims(50));
+        assert_eq!(bench.does(true), light(50));
+    }
 }
 
 #[test]

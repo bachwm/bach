@@ -146,6 +146,7 @@ sleep-after-minutes = Сон
 battery-low = Первое предупреждение
 battery-very-low = Последнее предупреждение
 sleep-at-battery = Сон на исходе заряда
+dim-to = Темнее от батареи
 screens-off-after-minutes = Экран гаснет
 power-button = Кнопка питания
 lid-closed = Крышка
@@ -154,6 +155,7 @@ when-unused = Когда компьютером не пользуются
 goes-away = Исчезает само
 stays-there = Остаётся, пока вы не закроете
 also-in-use = Даже если вы за работой
+until-the-charger = Пока не вернётся зарядка
 held-a-second = Иногда надо держать секунду
 no-other-screen = Когда другой экран не подключён
 beside-another-screen = Когда подключён другой экран
@@ -165,6 +167,7 @@ after-minutes = { $count ->
    *[other] Через { $count } минут
 }
 at-percent = При { $percent }
+to-percent = До { $percent }
 system-decides = Решает система
 does-power-saver = Экономный
 does-balanced = Обычный

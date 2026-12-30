@@ -194,6 +194,22 @@ impl Buses {
         .map_err(because("the power profile stays as it is"))
     }
 
+    pub fn sets_light(&self, name: &str, to: u32) -> Result<(), String> {
+        zbus::block_on(async {
+            let bus = connected(self.system.as_deref(), Builder::system()).await?;
+            bus.call_method(
+                Some(LOGIND),
+                OWN_SESSION,
+                Some(SESSION),
+                "SetBrightness",
+                &("backlight", name, to),
+            )
+            .await
+        })
+        .map(drop)
+        .map_err(because("the screen keeps its brightness"))
+    }
+
     pub fn may_sleep(&self, why: Why) -> Result<Cleared, String> {
         zbus::block_on(async {
             let bus = connected(self.system.as_deref(), Builder::system())

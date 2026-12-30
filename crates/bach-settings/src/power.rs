@@ -52,6 +52,7 @@ impl Setting {
             "battery-very-low" => "stays-there",
             "sleep-at-battery" => "also-in-use",
             "power-button" => "held-a-second",
+            "dim-on-battery-to" => "until-the-charger",
             "lid-closed-with-monitors" => "beside-another-screen",
             _ if self.offers == PROFILES => "how-fast",
             _ if self.offers == LID => "no-other-screen",
@@ -88,6 +89,12 @@ pub static ON_THE_CHARGER: Setting =
 static LOW: Setting = one("battery-low", POWER, "15", &["10", "15", "20", "30", "0"]);
 static VERY_LOW: Setting = one("battery-very-low", POWER, "5", &["3", "5", "8", "10", "0"]);
 static NEARLY_EMPTY: Setting = one("sleep-at-battery", POWER, "3", &["2", "3", "5", "8", "0"]);
+static DIMS_TO: Setting = one(
+    "dim-on-battery-to",
+    POWER,
+    "0",
+    &["80", "70", "50", "30", "0"],
+);
 static SCREENS_OFF: Setting = one(
     "screens-off-after-minutes",
     BACH,
@@ -109,10 +116,11 @@ pub static PAIRS: [[&Setting; 2]; 3] = [
     [&ON_BATTERY, &ON_THE_CHARGER],
     [&LID_ON_BATTERY, &LID_ON_THE_CHARGER],
 ];
-pub static ONES: [&Setting; 6] = [
+pub static ONES: [&Setting; 7] = [
     &LOW,
     &VERY_LOW,
     &NEARLY_EMPTY,
+    &DIMS_TO,
     &SCREENS_OFF,
     &LID_WITH_MONITORS,
     &BUTTON,
@@ -171,6 +179,7 @@ impl Power {
     fn is_there(&self, setting: &Setting) -> bool {
         match setting.file {
             _ if setting.offers == LID => self.has("lid"),
+            _ if *setting == DIMS_TO && !self.has("backlight") => false,
             POWER => self.is_on() && (self.has_a_battery() || setting.name.contains(ON_CHARGER)),
             _ => true,
         }

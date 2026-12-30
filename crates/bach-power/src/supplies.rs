@@ -1,7 +1,7 @@
 use std::path::{Path, PathBuf};
 
 pub const FOLDER: &str = "/sys/class/power_supply";
-const MOST: usize = 64;
+pub(crate) const MOST: usize = 64;
 const MOST_BYTES: usize = 256;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -41,7 +41,7 @@ pub(crate) fn word(supply: &Path, name: &str) -> Option<String> {
     Some(String::from_utf8(bytes).ok()?.trim().to_string())
 }
 
-fn number(supply: &Path, name: &str) -> Option<u64> {
+pub(crate) fn number(supply: &Path, name: &str) -> Option<u64> {
     word(supply, name)?.parse().ok()
 }
 
