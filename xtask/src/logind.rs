@@ -197,10 +197,10 @@ impl StandIn {
         self.asked.recv_timeout(within).ok()
     }
 
-    pub fn told(&self, wanted: &[Told], within: Duration, when: &str) -> Result<(), String> {
+    pub fn heard(&self, count: usize, within: Duration) -> Vec<Told> {
         let until = Instant::now() + within;
         let mut told = Vec::new();
-        while told.len() < wanted.len() {
+        while told.len() < count {
             let left = until.saturating_duration_since(Instant::now());
             match self.told.recv_timeout(left) {
                 Ok(word) => told.push(word),
@@ -208,6 +208,11 @@ impl StandIn {
             }
         }
         told.extend(self.told.try_iter());
+        told
+    }
+
+    pub fn told(&self, wanted: &[Told], within: Duration, when: &str) -> Result<(), String> {
+        let told = self.heard(wanted.len(), within);
         if told == wanted {
             return Ok(());
         }

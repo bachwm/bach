@@ -2835,7 +2835,7 @@ impl State {
 
     fn lid_follows(&mut self) {
         let now = Instant::now();
-        if let Some(closed) = self.lid.said() {
+        if let Some(closed) = self.lid.said(now) {
             self.driver.lid(&mut self.card, closed, now);
         }
         let docked = self.driver.docked();
@@ -3511,7 +3511,7 @@ impl State {
                 self.hears_of_a_wake_up(Driver::woke, now);
                 if self.sleeping {
                     let _ = self.driver.found_a_sleep();
-                    self.wakes();
+                    self.wakes(Life::woke);
                 }
                 self.sleep_follows();
             }
@@ -3532,7 +3532,7 @@ impl State {
         self.card.remark(why);
         self.hears_of_a_wake_up(Driver::deaf, Instant::now());
         if self.sleeping {
-            self.wakes();
+            self.wakes(Life::woke);
         }
     }
 
@@ -3587,13 +3587,10 @@ impl State {
         let overtaken = self.sleep_overtakes(dark);
         if self.sleeping {
             if found || (self.falls.is_none() && !self.driver.is_asleep()) {
-                self.wakes();
+                self.wakes(Life::woke);
             }
         } else if found {
-            self.lid_and_button_rest();
-            self.life_with(Life::slept);
-            self.greeting_with(Greeting::woke);
-            self.heard = true;
+            self.wakes(Life::slept);
         }
         if bared || overtaken {
             self.life_with(|life, _, now| life.sleep_bared(now));
@@ -3639,11 +3636,12 @@ impl State {
         unshown && self.card.active()
     }
 
-    fn wakes(&mut self) {
-        self.sleeping = false;
+    fn wakes(&mut self, hears: fn(&mut Life<Starter>, &mut Server, Instant)) {
+        if std::mem::take(&mut self.sleeping) {
+            self.fell();
+        }
         self.lid_and_button_rest();
-        self.fell();
-        self.life_with(Life::woke);
+        self.life_with(hears);
         self.greeting_with(Greeting::woke);
         self.heard = true;
     }

@@ -303,7 +303,7 @@ version 1
 // stays awake, and only the laptop's own screen goes dark, as
 // `lid-closed-panel` above says.
 //
-//   sleep        the computer goes to sleep
+//   sleep        the computer goes to sleep a few seconds later
 //   stay-awake   it goes on, for music or a download
 //
 // With one of the two lines, the other one is `sleep` until you write it too.

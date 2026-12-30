@@ -22,6 +22,7 @@ const IGNORED: &str = "ignore";
 const KEPT: &str =
     "logind leaves a closed lid alone while a monitor beside the laptop's own is plugged in";
 const RESTS: Duration = Duration::from_secs(30);
+const A_MONITOR_IS_FOUND_WITHIN: Duration = Duration::from_secs(5);
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Wish {
@@ -98,6 +99,7 @@ impl Lid {
             settings.lid_closed_on_battery,
             settings.lid_closed_on_charger,
         );
+        std::mem::take(&mut self.closed_alone).store(false, Ordering::Relaxed);
         let sleeps = LidClosed::Sleep;
         self.does = (battery.is_some() || charger.is_some())
             .then(|| (battery.unwrap_or(sleeps), charger.unwrap_or(sleeps)));
@@ -113,7 +115,10 @@ impl Lid {
         self.said = Some(closed);
     }
 
-    pub fn said(&mut self) -> Option<bool> {
+    pub fn said(&mut self, now: Instant) -> Option<bool> {
+        if self.said == Some(true) {
+            self.waits_until(now + A_MONITOR_IS_FOUND_WITHIN);
+        }
         self.said.take()
     }
 
@@ -132,7 +137,11 @@ impl Lid {
     }
 
     pub fn rests(&mut self, now: Instant) {
-        self.rests_until = Some(now + RESTS);
+        self.waits_until(now + RESTS);
+    }
+
+    fn waits_until(&mut self, until: Instant) {
+        self.rests_until = self.rests_until.max(Some(until));
     }
 
     pub fn still_closed_alone(&self) -> impl Fn() -> bool + Send + 'static {
@@ -244,7 +253,7 @@ fn serve(
     mut rest: impl FnMut(Duration),
 ) {
     let mut wait = FIRST_RETRY;
-    let mut reported = false;
+    let mut reported = None;
     loop {
         let mut answered = false;
         let Err(why) = zbus::block_on(follow(address, wishes, tell, &mut answered)) else {
@@ -253,13 +262,15 @@ fn serve(
         wishes.are_granted(false);
         if answered {
             wait = FIRST_RETRY;
-            reported = false;
+            reported = None;
         }
-        if !reported && let Some(wish) = wishes.now() {
-            if !tell(Notice::Failed(wish, why)) {
+        if let Some(wish) = wishes.now()
+            && reported.as_ref() != Some(&why)
+        {
+            if !tell(Notice::Failed(wish, why.clone())) {
                 return;
             }
-            reported = true;
+            reported = Some(why);
         }
         rest(wait);
         wait = wait.saturating_mul(2).min(LONGEST_RETRY);
@@ -681,6 +692,30 @@ mod tests {
         assert!(still());
         assert_eq!(lid.wants_sleep(false, Instant::now()), None);
         assert!(!still());
+    }
+
+    #[test]
+    fn a_setting_that_changes_calls_off_the_sleep_that_the_one_before_wanted() {
+        let mut lid = lid(Some(LidClosed::Sleep), None);
+        assert!(lid.wants_sleep(true, Instant::now()).is_some());
+        let still = lid.still_closed_alone();
+        lid.takes(&bach_config::Settings::default());
+        assert_eq!(lid.wants_sleep(true, Instant::now()), None);
+        assert!(!still());
+    }
+
+    #[test]
+    fn a_lid_that_was_just_closed_waits_for_a_monitor_that_was_just_plugged_in() {
+        let mut lid = lid(Some(LidClosed::Sleep), None);
+        let begun = Instant::now();
+        lid.is(true);
+        assert_eq!(lid.said(begun), Some(true));
+        let asks = |second: &u64| {
+            let now = begun + Duration::from_secs(*second);
+            lid.wants_sleep(true, now).is_some()
+        };
+        let asked: Vec<u64> = (0..10).filter(asks).collect();
+        assert_eq!(asked, [5]);
     }
 
     #[test]

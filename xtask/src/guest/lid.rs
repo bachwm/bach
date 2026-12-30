@@ -194,9 +194,16 @@ fn sleeps_by_the_settings(
     save_settings(&settings)?;
     let _button = leaves(logind, THE_BUTTON, SETTLE, STEADY, when)?;
     let mut keyboard = Keyboard::plugged()?;
+    let mut told = Vec::new();
     keyboard.press_until(&[POWER_BUTTON], PRESSED_AGAIN_AFTER, || {
-        Ok(logind.told(&[Told::Suspend], POLL, when).is_ok())
+        told.extend(logind.heard(1, POLL));
+        Ok(!told.is_empty())
     })?;
+    sleep(PRESSED_AGAIN_AFTER);
+    told.extend(logind.heard(0, POLL));
+    if told != [Told::Suspend] {
+        return Err(format!("{when}: bach told logind {told:?} after one press"));
+    }
     say(
         "vm-guest: Bach asked logind for a sleep when no monitor was left beside the closed lid and when the power button was pressed",
     );
