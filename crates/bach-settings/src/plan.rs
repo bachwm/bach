@@ -7,10 +7,11 @@ use bach_theme::{Colours, Shade};
 use crate::desk::{Stand, Way};
 use crate::dialog::{About, Dialog};
 use crate::page::{Line, List, PROFILES_SHOWN, Page, ROWS_SHOWN, Row, Spot, Tab, scrolling};
+use crate::power::Setting;
 use crate::told::{Monitor, State, Turn};
 use crate::words::{self, Speech};
 
-pub const WIDE: (f32, f32) = (1100.0, 792.0);
+pub const WIDE: (f32, f32) = (1316.0, 792.0);
 pub const NARROW: (f32, f32) = (620.0, 1026.0);
 const EDGE: f32 = 28.0;
 const PICTURE_TOP: f32 = 71.0;
@@ -35,14 +36,26 @@ const DIALOG_REST: f32 = 206.0;
 const TITLE_LINE: f32 = 32.0;
 const TITLE_MIDDLE: f32 = 41.5;
 const COUNTER: f32 = 80.0;
-const TABS: [(&str, Tab); 2] = [("displays", Tab::Displays), ("colours", Tab::Colours)];
+const TABS: [(&str, Tab); 3] = [
+    ("displays", Tab::Displays),
+    ("colours", Tab::Colours),
+    ("power", Tab::Power),
+];
 const TAB: f32 = 48.0;
+const PAGES: f32 = 216.0;
+const PAGES_TOP: f32 = 80.0;
 const DESKS_TOP: f32 = 88.0;
+const HEADING: f32 = 38.0;
+const COLUMN_WIDE: f32 = LIST_WIDE + 12.0;
+const COLUMN_NARROW: f32 = 212.0;
+const COLUMN_GAP: f32 = 8.0;
+const COLUMN_HEAD: f32 = 44.0;
+const COLUMN_STEP: f32 = FIELD + ROW_GAP;
 const DESK_NAME: f32 = 34.0;
 const DESK_GAP: f32 = 14.0;
 const NOTE: f32 = 46.0;
 const PROFILE_WIDE: f32 = 300.0;
-const PROFILE_NARROW: f32 = 268.0;
+const PROFILE_NARROW: f32 = 200.0;
 const PROFILE_FIELD: f32 = 48.0;
 const CLOSE: f32 = PROFILE_FIELD;
 const CLOSE_GAP: f32 = 10.0;
@@ -246,6 +259,8 @@ struct Planner<'a> {
     speech: &'a Speech,
     face: &'a Face,
     board: (f32, f32),
+    wide: bool,
+    shift: f32,
     now: Instant,
     mirrored: bool,
     plan: Plan,
@@ -257,12 +272,18 @@ pub fn plan(page: &Page, faces: &Faces, board: (f32, f32), now: Instant) -> Plan
         speech: &page.speech,
         face: &faces.medium,
         board,
+        wide: board == WIDE,
+        shift: 0.0,
         now,
         mirrored: page.speech.texts.run_leftwards(),
         plan: Plan::default(),
     };
+    if planner.wide {
+        planner.pages();
+    }
     match (page.tab, &page.state, &page.line) {
         (Tab::Colours, ..) => planner.colours(),
+        (Tab::Power, ..) => planner.power(),
         (_, _, Line::Lost(why)) => {
             planner.says(why);
             planner.head();
@@ -277,31 +298,32 @@ pub fn plan(page: &Page, faces: &Faces, board: (f32, f32), now: Instant) -> Plan
 impl Planner<'_> {
     fn draw(&mut self, mut shape: Shape) {
         match &mut shape {
-            _ if !self.mirrored => {}
             Shape::Plate { area, .. } | Shape::Screen { area, .. } | Shape::Desk { area, .. } => {
                 *area = self.placed(*area)
             }
             Shape::Chevron { middle, .. } | Shape::Cross { middle } => {
-                middle.0 = self.board.0 - middle.0;
+                middle.0 = self.across(middle.0);
             }
             Shape::Text { at, side, .. } => {
-                at.0 = self.board.0 - at.0;
-                *side = match side {
-                    Side::Left => Side::Right,
-                    Side::Middle => Side::Middle,
-                    Side::Right => Side::Left,
+                at.0 = self.across(at.0);
+                *side = match *side {
+                    Side::Left if self.mirrored => Side::Right,
+                    Side::Right if self.mirrored => Side::Left,
+                    side => side,
                 };
             }
         }
         self.plan.shapes.push(shape);
     }
 
+    fn across(&self, x: f32) -> f32 {
+        self.shift + if self.mirrored { self.board.0 - x } else { x }
+    }
+
     fn placed(&self, area: Area) -> Area {
-        if !self.mirrored {
-            return area;
-        }
+        let near = if self.mirrored { area.right() } else { area.x };
         Area {
-            x: self.board.0 - area.right(),
+            x: self.across(near),
             ..area
         }
     }
@@ -432,15 +454,18 @@ impl Planner<'_> {
         let Some(profiles) = &state.profiles else {
             return;
         };
-        let wide = self.board == WIDE;
-        let width = if wide { PROFILE_WIDE } else { PROFILE_NARROW };
+        let width = if self.wide {
+            PROFILE_WIDE
+        } else {
+            PROFILE_NARROW
+        };
         let area = Area::new(
             self.board.0 - EDGE - CLOSE - CLOSE_GAP - width,
             TITLE_MIDDLE - PROFILE_FIELD / 2.0,
             width,
             PROFILE_FIELD,
         );
-        if wide {
+        if self.wide {
             let at = (area.x - 14.0, TITLE_MIDDLE);
             let label = self.speech.text("profile");
             self.text(&label, at, 15.0, Ink::Quiet, Side::Right);
@@ -450,38 +475,72 @@ impl Planner<'_> {
         self.opener(area, List::Profiles, &name);
     }
 
+    fn pages(&mut self) {
+        let title = self.speech.text("settings");
+        let at = (30.0, TITLE_MIDDLE);
+        self.text(&title, at, 20.0, Ink::White, Side::Left);
+        for (at, (name, tab)) in TABS.into_iter().enumerate() {
+            let y = PAGES_TOP + at as f32 * (TAB + 4.0);
+            let area = Area::new(14.0, y, PAGES - 28.0, TAB);
+            let (spot, on) = (Spot::Tab(tab), self.page.tab == tab);
+            let ink = if on {
+                self.plate(area, 13.0, Fill::Chosen, Edge::Glow(1.5));
+                Ink::White
+            } else {
+                if self.page.under == Some(spot) {
+                    self.plate(area, 13.0, Fill::White(0.08), Edge::Nothing);
+                }
+                Ink::Soft
+            };
+            let (left, (_, y)) = (area.x + 16.0, area.middle());
+            let label = self.speech.text(name);
+            self.text(&label, (left, y), 16.0, ink, Side::Left);
+            self.spot(spot, area);
+        }
+        let line = Area::new(PAGES - 1.0, 0.0, 1.0, self.board.1);
+        self.plate(line, 0.0, Fill::White(0.09), Edge::Nothing);
+        self.board.0 -= PAGES;
+        self.shift = if self.mirrored { 0.0 } else { PAGES };
+    }
+
     fn head(&mut self) {
-        let (high, gap) = if self.board == WIDE {
-            (26.0, 28.0)
+        if self.wide {
+            let named = TABS.into_iter().find(|(_, tab)| *tab == self.page.tab);
+            let title = named.map_or_else(String::new, |(name, _)| self.speech.text(name));
+            let at = (30.0, TITLE_MIDDLE);
+            self.text(&title, at, 26.0, Ink::White, Side::Left);
         } else {
-            (22.0, 22.0)
-        };
+            self.tabs();
+        }
+        self.close();
+    }
+
+    fn tabs(&mut self) {
         let mut x = 30.0;
         for (name, tab) in TABS {
             let label = self.speech.text(name);
-            let width = self.face.width(&label, high);
+            let width = self.face.width(&label, 22.0);
             let (spot, on) = (Spot::Tab(tab), self.page.tab == tab);
             let ink = if on || self.page.under == Some(spot) {
                 Ink::White
             } else {
                 Ink::Quiet
             };
-            self.text(&label, (x, TITLE_MIDDLE), high, ink, Side::Left);
+            self.text(&label, (x, TITLE_MIDDLE), 22.0, ink, Side::Left);
             if on {
                 let line = Area::new(x, TITLE_MIDDLE + 19.0, width, 3.0);
                 self.plate(line, 1.5, Fill::Glow, Edge::Nothing);
             }
             let top = TITLE_MIDDLE - TAB / 2.0;
             self.spot(spot, Area::new(x - 10.0, top, width + 20.0, TAB));
-            x += width + gap;
+            x += width + 22.0;
         }
-        self.close();
     }
 
     fn colours(&mut self) {
         let page = self.page;
         self.head();
-        let (columns, gap, high) = if self.board == WIDE {
+        let (columns, gap, high) = if self.wide {
             (3, 20.0, 146.0)
         } else {
             (2, 16.0, 102.0)
@@ -546,12 +605,17 @@ impl Planner<'_> {
         let area = self.about("mode", "mode-does", first, top);
         self.segments(area.right() - 8.0, area.y + 8.0, &modes);
         self.about("lock-and-login", "always-dark", second, top);
-        let (note, ink) = match &page.saved {
-            None => return,
-            Some(Ok(())) => (self.speech.text("saved"), Ink::Quiet),
+        self.is_saved();
+    }
+
+    fn is_saved(&mut self) -> bool {
+        let (note, ink) = match &self.page.saved {
+            None => return false,
+            Some(Ok(file)) => (self.speech.about("saved", "file", file), Ink::Quiet),
             Some(Err(why)) => (self.speech.about("not-saved", "why", why), Ink::Troubled),
         };
         self.note(&note, ink);
+        true
     }
 
     fn about(&mut self, name: &str, does: &str, area: Area, top: f32) -> Area {
@@ -560,12 +624,178 @@ impl Planner<'_> {
             ..area
         };
         self.plate(area, 18.0, Fill::White(0.045), Edge::Nothing);
+        self.says_of(area, name, (&self.speech.text(does), Ink::Quiet));
+        area
+    }
+
+    fn says_of(&mut self, area: Area, name: &str, (below, ink): (&str, Ink)) {
         let (left, (_, y)) = (area.x + 20.0, area.middle());
         let label = self.speech.text(name);
         self.text(&label, (left, y - 10.0), 16.0, Ink::Soft, Side::Left);
-        let does = self.speech.text(does);
-        self.text(&does, (left, y + 12.0), 13.0, Ink::Quiet, Side::Left);
-        area
+        self.text(below, (left, y + 12.0), 13.0, ink, Side::Left);
+    }
+
+    fn power(&mut self) {
+        let page = self.page;
+        self.head();
+        let mut top = self.switch();
+        if !page.power.is_on() {
+            top = self.is_off(top);
+        }
+        let mut opened = None;
+        let pairs = page.power.pairs();
+        if !pairs.is_empty() {
+            opened = self.pairs(&pairs, top);
+            top += COLUMN_HEAD + pairs.len() as f32 * COLUMN_STEP + ROW_GAP;
+            if page.power.is_on() {
+                let name = self.speech.text("battery-screen-and-button");
+                let at = (EDGE + 4.0, top + 14.0);
+                self.text(&name, at, 17.0, Ink::White, Side::Left);
+                top += HEADING;
+            }
+        }
+        for (at, setting) in page.power.ones().into_iter().enumerate() {
+            let cell = self.cell(at);
+            let y = top + cell.y - ROWS_TOP;
+            let area = Area { y, ..cell };
+            self.plate(area, 18.0, Fill::White(0.045), Edge::Nothing);
+            let (below, ink) = self.below(setting);
+            self.says_of(area, &setting.called(), (&below, ink));
+            opened = opened.or(self.choice(setting, field(area)));
+        }
+        if !self.is_saved() {
+            let quiet = page
+                .power
+                .lacks()
+                .then(|| self.speech.text("see-the-doctor"));
+            match (&page.power.trouble, quiet) {
+                (Some(trouble), _) => self.note(trouble, Ink::Troubled),
+                (None, Some(quiet)) => self.note(&quiet, Ink::Quiet),
+                (None, None) => {}
+            }
+        }
+        if let (Some(list), Some(field)) = (page.open, opened) {
+            let rows = page.rows(list);
+            let y = field.y.min(self.board.1 - EDGE - high(rows.len()));
+            self.offers(&rows, field.right(), y);
+        }
+    }
+
+    fn pairs(&mut self, pairs: &[&[&'static Setting; 2]], top: f32) -> Option<Area> {
+        let wide = if self.wide {
+            COLUMN_WIDE
+        } else {
+            COLUMN_NARROW
+        };
+        let left = self.board.0 - EDGE - 2.0 * wide - COLUMN_GAP;
+        let lefts = [left, left + wide + COLUMN_GAP];
+        let height = COLUMN_HEAD + pairs.len() as f32 * COLUMN_STEP - 4.0;
+        let charger = self.page.power.is_on_the_charger();
+        for (x, name, now) in [
+            (lefts[0], "column-battery", !charger),
+            (lefts[1], "column-charger", charger),
+        ] {
+            let area = Area::new(x, top, wide, height);
+            let at = (x + 24.0, top + 23.0);
+            if now {
+                self.plate(area, 20.0, Fill::Chosen, Edge::Glow(1.5));
+                let name = self.speech.text(&format!("{name}-now"));
+                self.text(&name, at, 16.0, Ink::Mint, Side::Left);
+            } else {
+                self.plate(area, 20.0, Fill::White(0.045), Edge::Nothing);
+                self.text(&self.speech.text(name), at, 16.0, Ink::White, Side::Left);
+            }
+        }
+        let mut opened = None;
+        for (at, pair) in pairs.iter().enumerate() {
+            let y = top + COLUMN_HEAD + at as f32 * COLUMN_STEP;
+            let field = Area::new(0.0, y, wide - 12.0, FIELD);
+            self.label(pair[0], field.middle().1, left - EDGE - 12.0);
+            for (x, setting) in lefts.into_iter().zip(**pair) {
+                let field = Area {
+                    x: x + 6.0,
+                    ..field
+                };
+                opened = opened.or(self.choice(setting, field));
+            }
+        }
+        opened
+    }
+
+    fn label(&mut self, setting: &'static Setting, middle: f32, room: f32) {
+        let (below, ink) = self.below(setting);
+        let lacks = self.page.power.lacks_for(setting);
+        let most = if self.wide || lacks { 2 } else { 0 };
+        let mut lines = self.face.broken(&below, 13.0, room, 2);
+        lines.truncate(most);
+        let (x, y) = (EDGE + 4.0, middle - 9.0 * lines.len() as f32);
+        let label = self.speech.text(&setting.called());
+        self.text(&label, (x, y), 16.0, Ink::Soft, Side::Left);
+        self.lines(&lines, (x, y + 21.0), (13.0, 16.0), ink);
+    }
+
+    fn below(&self, setting: &Setting) -> (String, Ink) {
+        let power = &self.page.power;
+        match power.why_not(setting) {
+            Some(why) => (self.speech.text(why), Ink::Quiet),
+            None if power.is_not_left(setting) => (self.speech.text("not-left"), Ink::Troubled),
+            None => (self.speech.text(setting.does()), Ink::Quiet),
+        }
+    }
+
+    fn choice(&mut self, setting: &'static Setting, area: Area) -> Option<Area> {
+        let value = words::value(self.speech, setting, self.page.power.value(setting));
+        let list = List::Power(setting);
+        self.opener(area, list, &value);
+        (self.page.open == Some(list)).then_some(area)
+    }
+
+    fn switch(&mut self) -> f32 {
+        let on = self.page.power.is_on();
+        let parts = [
+            ("on", Spot::Manage(true), on),
+            ("off", Spot::Manage(false), !on),
+        ];
+        let state = self.page.power.state(self.speech);
+        if !self.wide {
+            let area = Area::new(EDGE, DESKS_TOP, self.inside(), ROW);
+            self.plate(area, 18.0, Fill::White(0.045), Edge::Nothing);
+            self.says_of(area, "manage", (&state, Ink::Quiet));
+            self.segments(area.right() - 8.0, area.y + 8.0, &parts);
+            return area.bottom() + ROW_GAP;
+        }
+        let right = self.board.0 - EDGE - CLOSE - CLOSE_GAP;
+        let left = self.segments(right, TITLE_MIDDLE - FIELD / 2.0, &parts) - 14.0;
+        let label = self.speech.text("manage");
+        let at = (left, TITLE_MIDDLE);
+        self.text(&label, at, 15.0, Ink::Soft, Side::Right);
+        let title = self.face.width(&self.speech.text("power"), 26.0);
+        let at = (30.0 + title + 16.0, TITLE_MIDDLE + 3.0);
+        self.text(&state, at, 15.0, Ink::Quiet, Side::Left);
+        DESKS_TOP
+    }
+
+    fn is_off(&mut self, top: f32) -> f32 {
+        let what = if self.page.power.has_a_battery() {
+            "off-on-a-laptop"
+        } else {
+            "off-elsewhere"
+        };
+        let what = self.speech.text(what);
+        let lines = self.face.broken(&what, 15.0, self.inside() - 40.0, 3);
+        let height = 60.0 + DIALOG_LINE * lines.len() as f32;
+        let area = Area::new(EDGE, top, self.inside(), height);
+        self.plate(area, 18.0, Fill::White(0.045), Edge::Nothing);
+        let (left, title) = (area.x + 20.0, self.speech.text("power-is-off"));
+        let at = (left, area.y + 26.0);
+        self.text(&title, at, 17.0, Ink::White, Side::Left);
+        self.lines(
+            &lines,
+            (left, area.y + 54.0),
+            (15.0, DIALOG_LINE),
+            Ink::Quiet,
+        );
+        area.bottom() + 2.0 * ROW_GAP
     }
 
     fn close(&mut self) {
@@ -771,7 +1001,7 @@ impl Planner<'_> {
     }
 
     fn cell(&self, number: usize) -> Area {
-        let columns = if self.board == WIDE { 2 } else { 1 };
+        let columns = if self.wide { 2 } else { 1 };
         let width = (self.inside() - ROW_GAP * (columns - 1) as f32) / columns as f32;
         let (row, column) = (number / columns, number % columns);
         Area::new(
@@ -806,16 +1036,6 @@ impl Planner<'_> {
         area
     }
 
-    fn field(&mut self, row: Area, list: List, value: &str) {
-        let area = Area::new(
-            row.right() - 8.0 - FIELD_WIDE,
-            row.y + 8.0,
-            FIELD_WIDE,
-            FIELD,
-        );
-        self.opener(area, list, value);
-    }
-
     fn opener(&mut self, area: Area, list: List, value: &str) {
         let spot = Spot::Opens(list);
         let can = self.page.can(spot);
@@ -826,7 +1046,7 @@ impl Planner<'_> {
         };
         self.plate(area, 14.0, Fill::White(light), Edge::Nothing);
         let (_, y) = area.middle();
-        let value = self.cut(value, 16.0, area.width - 60.0);
+        let value = self.cut(value, 16.0, area.width - 50.0);
         self.words(
             &value,
             (area.x + 18.0, y),
@@ -850,16 +1070,20 @@ impl Planner<'_> {
         let stands = self.page.stands();
         let row = self.row(0, "resolution", monitor, "mode");
         let size = shows.map(|shows| words::size(shows.mode.size()));
-        self.field(row, List::Sizes, size.as_deref().unwrap_or(NONE));
+        self.opener(field(row), List::Sizes, size.as_deref().unwrap_or(NONE));
         let row = self.row(1, "scale", monitor, "scale");
         let percent = shows
             .filter(|_| stands)
             .map(|shows| format!("{}%", shows.percent));
-        self.field(row, List::Percents, percent.as_deref().unwrap_or(NONE));
+        self.opener(
+            field(row),
+            List::Percents,
+            percent.as_deref().unwrap_or(NONE),
+        );
         let row = self.row(2, "refresh-rate", monitor, "mode");
         let rate = self.page.rows(List::Rates).into_iter().find(|row| row.on);
-        self.field(
-            row,
+        self.opener(
+            field(row),
             List::Rates,
             rate.as_ref().map_or(NONE, |rate| &rate.label),
         );
@@ -875,7 +1099,7 @@ impl Planner<'_> {
             .and_then(|copied| state.monitor(copied))
             .map(|copied| words::title(self.speech, state, copied));
         let copied = copied.unwrap_or_else(|| self.speech.text("nothing"));
-        self.field(row, List::Mirrors, &copied);
+        self.opener(field(row), List::Mirrors, &copied);
         let row = self.row(5, "position", monitor, "position");
         let mut moves = [
             ("move-left", Spot::Move(Way::Left), false),
@@ -924,7 +1148,7 @@ impl Planner<'_> {
         let ink = if this { Ink::Mint } else { Ink::Quiet };
         let label = self.speech.text("main-screen");
         self.text(&label, (left, y - 10.0), 16.0, Ink::Soft, Side::Left);
-        if self.board == WIDE || (settled && from_file) {
+        if self.wide || (settled && from_file) {
             let now = self.cut(&now, 15.0, (right - left) / 2.0);
             self.text(&now, (right, y), 15.0, ink, Side::Right);
             let room = right - self.face.width(&now, 15.0) - left - 20.0;
@@ -977,18 +1201,17 @@ impl Planner<'_> {
             List::Rates => 2,
             List::Mirrors => 4,
             List::Profiles => return self.profiles(scrolled, acts),
+            List::Power(_) => return,
         };
         let below = self.cell(number);
-        let shown = count.min(ROWS_SHOWN);
-        let height = shown as f32 * LIST_STEP - 2.0 + 2.0 * LIST_PAD;
-        let area = Area::new(
-            below.right() - 8.0 - LIST_WIDE,
-            below.bottom() - 8.0 - height,
-            LIST_WIDE,
-            height,
-        );
+        let y = below.bottom() - 8.0 - high(count);
+        self.offers(scrolled, below.right() - 8.0, y);
+    }
+
+    fn offers(&mut self, rows: &[Row], right: f32, y: f32) {
+        let area = Area::new(right - LIST_WIDE, y, LIST_WIDE, high(rows.len()));
         self.sheet(area, 17.0, 1.5, 25.0);
-        self.listed(area, scrolled, ROWS_SHOWN, LIST_STEP);
+        self.listed(area, rows, ROWS_SHOWN, LIST_STEP);
     }
 
     fn profiles(&mut self, rows: &[Row], acts: &[Row]) {
@@ -1267,10 +1490,27 @@ impl Planner<'_> {
         let Some(area) = self.page.focus.and_then(|spot| self.plan.area(spot)) else {
             return;
         };
-        self.as_it_is(|planner| {
-            planner.plate(area.inset(-3.0), 15.0, Fill::Nothing, Edge::Focus);
+        self.plan.shapes.push(Shape::Plate {
+            area: area.inset(-3.0),
+            round: 15.0,
+            fill: Fill::Nothing,
+            edge: Edge::Focus,
+            shines: 0.0,
         });
     }
+}
+
+fn field(row: Area) -> Area {
+    Area::new(
+        row.right() - 8.0 - FIELD_WIDE,
+        row.y + 8.0,
+        FIELD_WIDE,
+        FIELD,
+    )
+}
+
+fn high(rows: usize) -> f32 {
+    rows.min(ROWS_SHOWN) as f32 * LIST_STEP - 2.0 + 2.0 * LIST_PAD
 }
 
 fn landing(desk: &[Stand], landed: &[Stand], id: u64) -> Option<(i64, i64)> {

@@ -6,6 +6,7 @@ use bach_theme::{Shade, Theme};
 use crate::asked::{self, Change, PERCENTS, Wish};
 use crate::desk::{Stand, Way, dropped};
 use crate::dialog::{About, Dialog};
+use crate::power::{MANAGE, Power, Setting};
 use crate::told::{Mode, Monitor, Profile, Refused, State, Turn};
 use crate::words::{self, Speech};
 
@@ -23,6 +24,7 @@ pub enum List {
     Percents,
     Mirrors,
     Profiles,
+    Power(&'static Setting),
 }
 
 impl List {
@@ -39,6 +41,7 @@ pub enum Tab {
     #[default]
     Displays,
     Colours,
+    Power,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -53,6 +56,7 @@ pub enum Spot {
     Tab(Tab),
     Theme(&'static str),
     Mode(Shade),
+    Manage(bool),
     Screen(u64),
     Lit(bool),
     Opens(List),
@@ -104,6 +108,7 @@ pub enum Act {
     Wish(Wish),
     Use(Option<String>),
     Opens(About),
+    Set(&'static Setting, &'static str),
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -145,7 +150,9 @@ pub struct Page {
     pub tab: Tab,
     pub worn: Worn,
     pub picked: Option<(String, Shade)>,
-    pub saved: Option<Result<(), String>>,
+    pub power: Power,
+    pub sets: Option<(&'static Setting, &'static str)>,
+    pub saved: Option<Result<&'static str, String>>,
     pub line: Line,
     pub state: Option<State>,
     pub chosen: Option<u64>,
@@ -170,6 +177,8 @@ impl Default for Page {
             tab: Tab::default(),
             worn: Worn::default(),
             picked: None,
+            power: Power::default(),
+            sets: None,
             saved: None,
             line: Line::Waiting,
             state: None,
@@ -242,13 +251,17 @@ impl Page {
 
     pub fn is_lost(&mut self, why: &str) {
         let speech = Rc::clone(&self.speech);
+        let stays = self.tab != Tab::Displays;
         *self = Self {
             line: Line::Lost(speech.text(why)),
             tab: self.tab,
             worn: std::mem::take(&mut self.worn),
             picked: self.picked.take(),
+            power: std::mem::take(&mut self.power),
+            sets: self.sets.take(),
             saved: self.saved.take(),
-            focus: self.focus.filter(|_| self.tab == Tab::Colours),
+            open: self.open.filter(|_| stays),
+            focus: self.focus.filter(|_| stays),
             ..Self::with(speech)
         };
     }
@@ -354,6 +367,9 @@ impl Page {
     }
 
     fn listed(&self, list: List) -> Option<Vec<Row>> {
+        if let List::Power(setting) = list {
+            return Some(self.power.rows(&self.speech, setting));
+        }
         let state = self.state.as_ref()?;
         if list == List::Profiles {
             return profiles(&self.speech, state);
@@ -419,7 +435,7 @@ impl Page {
                 });
                 [nothing].into_iter().chain(others).collect()
             }
-            List::Profiles => return None,
+            List::Profiles | List::Power(_) => return None,
         })
     }
 
@@ -448,6 +464,7 @@ impl Page {
                 !self.is_off() && !self.rows(list).is_empty()
             }
             Spot::Opens(List::Percents) => self.stands(),
+            Spot::Opens(List::Power(setting)) => self.power.why_not(setting).is_none(),
             Spot::Opens(List::Profiles) => !self.rows(List::Profiles).is_empty(),
             Spot::Yes => self.dialog.as_ref().and_then(Dialog::does).is_some(),
             Spot::Opens(List::Mirrors) => self
@@ -526,6 +543,10 @@ impl Page {
                 self.picked = Some((self.worn.name.clone(), mode));
                 None
             }
+            Spot::Manage(on) => {
+                self.sets = Some((&MANAGE, if on { "yes" } else { "no" }));
+                None
+            }
             Spot::Screen(id) => {
                 self.chosen = Some(id);
                 self.trouble = None;
@@ -551,6 +572,10 @@ impl Page {
                 }
                 self.shuts();
                 match row.act {
+                    Act::Set(setting, value) => {
+                        self.sets = Some((setting, value));
+                        None
+                    }
                     Act::Wish(wish) => self.asks(self.chosen?, wish, now),
                     Act::Use(_) if row.on => None,
                     Act::Use(name) => {

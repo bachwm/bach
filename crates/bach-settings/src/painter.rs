@@ -71,6 +71,8 @@ struct Brush<'a> {
     unit: f32,
     left: f32,
     top: f32,
+    across: f32,
+    down: f32,
 }
 
 impl Painter {
@@ -231,8 +233,10 @@ impl Painter {
             colours: self.colours,
             pixmap: &mut pixmap,
             unit: fitted.zoom * scale,
-            left: (fitted.left * scale).round() - part.x as f32,
-            top: (fitted.top * scale).round() - part.y as f32,
+            left: (fitted.left * scale).round(),
+            top: (fitted.top * scale).round(),
+            across: -(part.x as f32),
+            down: -(part.y as f32),
         };
         for shape in &plan.shapes {
             let reached = on_the_dots(self.reaches(shape), fitted, part, scale);
@@ -353,8 +357,8 @@ impl Painter {
         self.kept.truncate(KEPT - 1);
         self.kept.insert(0, (key, Rc::clone(&stamp)));
         brush.pixmap.draw_pixmap(
-            (area.x - margin) as i32,
-            (area.y - margin) as i32,
+            (area.x - margin + brush.across) as i32,
+            (area.y - margin + brush.down) as i32,
             stamp.as_ref().as_ref(),
             &PixmapPaint::default(),
             Transform::identity(),
@@ -402,6 +406,8 @@ impl Painter {
                 unit,
                 left: 0.0,
                 top: 0.0,
+                across: 0.0,
+                down: 0.0,
             };
             let area = Area::new(margin, margin, area.width, area.height);
             draws(&mut brush, area);
@@ -462,15 +468,14 @@ impl Brush<'_> {
 
     fn fills(&mut self, area: Area, round: f32, paint: &Paint<'_>) {
         if let Some(path) = rounded(area.x, area.y, area.width, area.height, round) {
-            fill(self.pixmap, &path, paint, 0.0, 0.0);
+            fill(self.pixmap, &path, paint, self.across, self.down);
         }
     }
 
     fn strokes(&mut self, path: Option<Path>, paint: &Paint<'_>, stroke: &Stroke) {
         if let Some(path) = path {
-            let as_it_is = Transform::identity();
-            self.pixmap
-                .stroke_path(&path, paint, stroke, as_it_is, None);
+            let moved = Transform::from_translate(self.across, self.down);
+            self.pixmap.stroke_path(&path, paint, stroke, moved, None);
         }
     }
 
@@ -726,7 +731,10 @@ impl Brush<'_> {
             Side::Right => x - line.width,
         };
         let y = self.top + at.1 * self.unit + face.baseline(high, 0.0);
-        fill(self.pixmap, &path, paint, x, y.round());
+        let there = Transform::from_translate(x, y.round());
+        if let Some(path) = path.transform(there) {
+            fill(self.pixmap, &path, paint, self.across, self.down);
+        }
     }
 
     fn chevron(&mut self, middle: (f32, f32), faint: bool) {

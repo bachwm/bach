@@ -31,6 +31,7 @@ use crate::keys::Keys;
 use crate::page::{Does, Page, Spot, Tab, Worn};
 use crate::painter::Painter;
 use crate::plan::{Fitted, Plan, plan};
+use crate::power::Keeper;
 use crate::sheets::{Behind, fall_behind, filled};
 use crate::wheel::Wheel;
 use crate::words::Speech;
@@ -53,7 +54,9 @@ pub fn serves(
 ) -> Result<(), String> {
     let mut theme = Followed::named(&named);
     theme.looks(says);
-    let (mut queue, mut program) = begins(wayland, socket, Speech::named(named), theme)?;
+    let keeper = Keeper::named(&named, Instant::now());
+    let speech = Speech::named(named);
+    let (mut queue, mut program) = begins(wayland, socket, speech, theme, keeper)?;
     let handle = queue.handle();
     loop {
         queue.dispatch_pending(&mut program).map_err(lost)?;
@@ -84,6 +87,7 @@ fn begins(
     socket: Option<PathBuf>,
     speech: Speech,
     theme: Followed,
+    keeper: Keeper,
 ) -> Result<(EventQueue<Program>, Program), String> {
     let (globals, queue) = registry_queue_init(wayland).map_err(lost)?;
     let handle = queue.handle();
@@ -136,6 +140,7 @@ fn begins(
         fitted: Fitted::new(crate::plan::WIDE),
         painter: Painter::new(Rc::new(faces), theme.colours_of(Part::Settings)),
         theme,
+        keeper,
         looks_at: now + LOOKS_EVERY,
         sheets: Sheets::default(),
         now,
@@ -161,6 +166,7 @@ pub struct Program {
     fitted: Fitted,
     painter: Painter,
     theme: Followed,
+    keeper: Keeper,
     looks_at: Instant,
     now: Instant,
 }
@@ -207,8 +213,15 @@ impl Window {
 impl Program {
     fn goes_on(&mut self, now: Instant) {
         self.now = now;
+        let on_power = self.page.tab == Tab::Power;
+        if let Some(works) = self.keeper.hears(on_power, now) {
+            self.page.power.works = works;
+        }
         if now >= self.looks_at {
             self.looks_at = now + LOOKS_EVERY;
+            if on_power {
+                self.keeper.looks(&mut self.page.power);
+            }
             if self.theme.looks(says) || self.page.tab == Tab::Colours {
                 self.painter.wears(self.theme.colours_of(Part::Settings));
                 self.page.worn = worn(&self.theme);
@@ -235,7 +248,8 @@ impl Program {
     fn wakes_at(&self, now: Instant) -> Option<Instant> {
         let bach = self.bach.as_ref().and_then(Bach::wakes_at);
         let page = self.page.wakes_in(now).map(|after| now + after);
-        [bach, page, self.keys.wakes_at(), Some(self.looks_at)]
+        let power = self.keeper.wakes_at(self.page.tab == Tab::Power, now);
+        [bach, page, power, self.keys.wakes_at(), Some(self.looks_at)]
             .into_iter()
             .flatten()
             .min()
@@ -304,18 +318,27 @@ impl Program {
     fn asks(&mut self, does: Option<Does>, now: Instant) {
         if let Some((name, mode)) = self.page.picked.take() {
             let saved = self.theme.picks(&name, mode);
-            if let Err(why) = &saved {
-                says(why);
-            }
-            self.page.saved = Some(saved);
-            self.looks_at = now;
+            self.is_saved("theme.kdl", saved);
         }
+        if let Some((setting, value)) = self.page.sets.take() {
+            let power = &mut self.page.power;
+            let saved = self.keeper.sets(power, setting, value, now);
+            self.is_saved(setting.file, saved);
+        }
+        self.looks_at = now;
         let (Some(does), Some(bach)) = (does, &mut self.bach) else {
             return;
         };
         if let Err(why) = bach.asks(&does, now) {
             self.page.is_answered(Some(why), now);
         }
+    }
+
+    fn is_saved(&mut self, file: &'static str, saved: Result<(), String>) {
+        if let Err(why) = &saved {
+            says(why);
+        }
+        self.page.saved = Some(saved.map(|()| file));
     }
 
     pub(crate) fn is_hit(&mut self, code: u32, now: Instant) {

@@ -7,6 +7,8 @@ publish.workspace = true
 license.workspace = true
 
 [dependencies]
+bach-config.workspace = true
+bach-file.workspace = true
 bach-locale.workspace = true
 bach-look.workspace = true
 bach-theme.workspace = true

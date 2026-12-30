@@ -3,6 +3,7 @@ use std::ffi::OsString;
 use bach_locale::{Numbers, Texts};
 
 use crate::dialog::About;
+use crate::power::Setting;
 use crate::told::{From, Mode, Monitor, Profile, Refused, State, Turn};
 
 pub(crate) const REFUSALS: [&str; 12] = [
@@ -149,6 +150,18 @@ pub fn theme(name: &str) -> String {
     let mut letters = name.chars();
     let first = letters.next().map(|first| first.to_ascii_uppercase());
     first.into_iter().chain(letters).collect()
+}
+
+pub fn value(speech: &Speech, setting: &Setting, value: &str) -> String {
+    match value.parse::<u32>() {
+        Err(_) if value.is_empty() => speech.text("system-decides"),
+        Err(_) => speech.text(&format!("does-{value}")),
+        Ok(0) => speech.text("never"),
+        Ok(count) if setting.name.ends_with("-minutes") => speech
+            .texts
+            .with("after-minutes", [("count", count.into())]),
+        Ok(_) => speech.about("at-percent", "percent", &format!("{value}%")),
+    }
 }
 
 pub fn size((width, height): (impl std::fmt::Display, impl std::fmt::Display)) -> String {

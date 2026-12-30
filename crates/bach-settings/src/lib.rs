@@ -7,6 +7,7 @@ mod keys;
 pub mod page;
 pub mod painter;
 pub mod plan;
+pub mod power;
 mod program;
 mod sheets;
 pub mod told;

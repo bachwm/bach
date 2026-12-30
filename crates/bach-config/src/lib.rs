@@ -22,7 +22,7 @@ pub use lock::{HeldOffBy, LOCK_KEY, Lock, LockContract, Locking, OWN_LOCK, SAFE_
 pub use profile::{
     MAX_PROFILE_NAME_CHARACTERS, MAX_PROFILE_OUTPUTS, MAX_PROFILES, Profile, profile_name_fits,
 };
-use syntax::{Fault, Node, Value};
+use syntax::{Entry, Fault, Node, Value};
 
 pub const MAX_BYTES: usize = 262_144;
 pub const MAX_DEPTH: usize = 8;
@@ -1448,6 +1448,29 @@ fn examine_partly<T>(
 
 pub fn read(bytes: &[u8]) -> Result<Settings, Vec<Error>> {
     examine(bytes).0
+}
+
+pub fn value_in(text: &str, name: &str) -> Option<String> {
+    let nodes = syntax::parse(text).ok()?;
+    let node = nodes.iter().find(|node| node.name == name)?;
+    match &node.entries.first()?.value {
+        Value::Word(value) | Value::Text(value) | Value::Number(value) => Some(value.clone()),
+    }
+}
+
+pub fn with_value(text: &str, name: &str, value: &str) -> String {
+    let nodes = syntax::parse(text).unwrap_or_default();
+    let node = nodes.iter().find(|node| node.name == name);
+    let mut text = text.to_owned();
+    if let Some(Entry { at, .. }) = node.and_then(|node| node.entries.first()) {
+        text.replace_range(*at..syntax::after_the_value(&text, *at), value);
+        return text;
+    }
+    if !text.ends_with('\n') {
+        text.push('\n');
+    }
+    text.push_str(&format!("{name} {value}\n"));
+    text
 }
 
 pub fn error_at(bytes: &[u8], at: usize, message: impl Into<String>) -> Error {

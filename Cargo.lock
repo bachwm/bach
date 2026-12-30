@@ -277,7 +277,9 @@ dependencies = [
 name = "bach-settings"
 version = "0.2.0"
 dependencies = [
+ "bach-config",
  "bach-core",
+ "bach-file",
  "bach-locale",
  "bach-look",
  "bach-model",

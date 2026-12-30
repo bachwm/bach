@@ -5,7 +5,7 @@ use crate::{
     MAX_COMMAND_WORD_BYTES, MAX_COMMAND_WORDS, MAX_ERRORS, MAX_MAIN_SCREENS, MAX_OUTPUT_NAME_BYTES,
     MAX_OUTPUTS, MAX_PROFILE_NAME_CHARACTERS, MAX_PROFILE_OUTPUTS, MAX_PROFILES, Mode, Output,
     Position, PowerButton, Profile, SCALE_ONE, SCALES, SHOWN_MOST, Settings, Switch, TURNS, Turned,
-    UnderLoad, X11Apps, profile_name_fits, read,
+    UnderLoad, X11Apps, profile_name_fits, read, value_in, with_value,
 };
 
 fn refused(text: &str) -> Vec<String> {
@@ -3056,4 +3056,38 @@ fn the_main_screen_of_a_profile_is_one_of_its_monitors() {
         assert_eq!(errors.len(), 1, "{text}: {errors:?}");
         assert!(errors[0].contains(wanted), "{text}: {errors:?}");
     }
+}
+
+#[test]
+fn a_value_is_changed_and_nothing_else_in_the_file() {
+    let changed = |text: &str| {
+        let text = with_value(text, "theme", "\"gilt\"");
+        with_value(&text, "mode", "light")
+    };
+    for (before, after) in [
+        ("version 1", "version 1\ntheme \"gilt\"\nmode light\n"),
+        (
+            "version 1 // first\n\n/-theme \"reef\"\nmode dark // at night\naccent \"#ff8800\"\n// end",
+            "version 1 // first\n\n/-theme \"reef\"\nmode light // at night\naccent \"#ff8800\"\n// end\ntheme \"gilt\"\n",
+        ),
+        (
+            "version 1; mode dark; theme #\"my.one\"#\nalways-dark \"bar\"\n",
+            "version 1; mode light; theme \"gilt\"\nalways-dark \"bar\"\n",
+        ),
+        (
+            "version 1\r\n/* theme \"a\" */\r\ntheme /-\"b\" \"aur\\u{6f}ra\"/* c */\r\nmode light\r\n",
+            "version 1\r\n/* theme \"a\" */\r\ntheme /-\"b\" \"gilt\"/* c */\r\nmode light\r\n",
+        ),
+    ] {
+        assert_eq!(changed(before), after);
+        assert_eq!(changed(after), after);
+        assert_eq!(value_in(after, "theme").as_deref(), Some("gilt"));
+        assert_eq!(value_in(after, "mode").as_deref(), Some("light"));
+        assert_eq!(value_in(after, "accents"), None);
+    }
+    assert_eq!(value_in("mode {", "mode"), None);
+    assert_eq!(
+        value_in("/-battery-low 5\nbattery-low 20 // percent", "battery-low").as_deref(),
+        Some("20")
+    );
 }

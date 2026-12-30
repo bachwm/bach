@@ -6,7 +6,11 @@ use super::*;
 use bach_theme::BUILT_IN;
 
 use crate::page::{Key, Worn};
+use crate::power::all;
+use crate::power::tests::{DESKTOP, LAPTOP, power};
 use crate::told::tests::{big, lap, read, side, told, with_main, with_profiles};
+
+const EACH: [Tab; 3] = [Tab::Displays, Tab::Colours, Tab::Power];
 
 fn faces() -> Faces {
     Faces::built_in().unwrap()
@@ -39,17 +43,17 @@ fn on_trial(lines: usize) -> Value {
 #[test]
 fn a_window_of_any_size_gets_the_board_that_is_shown_larger() {
     let boards = [
-        ((1100.0, 792.0), WIDE, 1.0),
+        (WIDE, WIDE, 1.0),
         ((2000.0, 1400.0), WIDE, 1.0),
-        ((620.0, 1026.0), NARROW, 1.0),
-        ((550.0, 396.0), WIDE, 0.5),
+        (NARROW, NARROW, 1.0),
+        ((658.0, 396.0), WIDE, 0.5),
         ((10.0, 10.0), NARROW, 10.0 / 1026.0),
     ];
     for (window, board, zoom) in boards {
         let fitted = Fitted::new(window);
         assert_eq!((fitted.board, fitted.zoom), (board, zoom), "{window:?}");
     }
-    let fitted = Fitted::new((2200.0, 792.0));
+    let fitted = Fitted::new((WIDE.0 + 1100.0, WIDE.1));
     assert_eq!(fitted.on_the_board((560.0, 20.0)), (10.0, 20.0));
     for window in [(80.0, 200.0), (300.0, 40.0), (1.0, 1.0)] {
         let Fitted {
@@ -89,6 +93,7 @@ fn all_apart(plan: &Plan, board: (f32, f32)) {
             "{spot:?} {area:?}"
         );
         for (other, there) in plan.spots.iter().skip(at + 1) {
+            let (area, there) = (area.inset(0.01), there.inset(0.01));
             let apart = area.right() <= there.x
                 || there.right() <= area.x
                 || area.bottom() <= there.y
@@ -203,8 +208,8 @@ fn without_bach_or_without_a_screen_the_window_says_so() {
     page.hears(read(&told(vec![])), now);
     let plan = plan(&page, &faces(), WIDE, now);
     assert!(says(&plan, "No screen is plugged in"));
-    let tabs = [Tab::Displays, Tab::Colours].map(Spot::Tab);
-    assert_eq!(plan.order(), [tabs[0], tabs[1], Spot::Close]);
+    let [displays, colours, power] = EACH.map(Spot::Tab);
+    assert_eq!(plan.order(), [displays, colours, power, Spot::Close]);
 }
 
 #[test]
@@ -218,10 +223,13 @@ fn the_window_can_be_closed_over_a_question_but_the_keys_answer_that_first() {
         assert!(!plan.order().contains(&Spot::Close));
     }
     let (page, now) = page(&with_profiles(told(vec![big(), side()]), None));
-    let order = plan(&page, &faces(), WIDE, now).order();
-    let [displays, colours] = [Tab::Displays, Tab::Colours].map(Spot::Tab);
-    let first = [Spot::Opens(List::Profiles), displays, colours, Spot::Close];
-    assert_eq!(order[..4], first);
+    let order = |board| plan(&page, &faces(), board, now).order();
+    let [displays, colours, power] = EACH.map(Spot::Tab);
+    let (profiles, close) = (Spot::Opens(List::Profiles), Spot::Close);
+    let wide = [displays, colours, power, profiles, close];
+    assert_eq!(order(WIDE)[..5], wide);
+    let narrow = [profiles, displays, colours, power, close];
+    assert_eq!(order(NARROW)[..5], narrow);
 }
 
 fn on_the_board(plan: &Plan, board: (f32, f32)) {
@@ -363,17 +371,19 @@ fn fits(plan: &Plan, faces: &Faces, board: (f32, f32)) {
             Side::Right => x - width,
         };
         let one = Area::new(x, y - high / 2.0, width, *high);
-        for plate in plates.iter().filter(|plate| plate.holds(one.middle())) {
+        let apart = |other: &Area| {
+            one.right() <= other.x
+                || other.right() <= one.x
+                || one.bottom() <= other.y
+                || other.bottom() <= one.y
+        };
+        for plate in plates.iter().filter(|plate| !apart(plate)) {
             assert!(one.x >= plate.x && one.right() <= plate.right(), "{text}");
             assert!(one.y >= plate.y && one.bottom() <= plate.bottom(), "{text}");
         }
         assert!(around.holds(one.middle()), "{text}");
         for (other, beside) in &texts {
-            let apart = one.right() <= other.x
-                || other.right() <= one.x
-                || one.bottom() <= other.y
-                || other.bottom() <= one.y;
-            assert!(apart, "{text} and {beside}");
+            assert!(apart(other), "{text} and {beside}");
         }
         texts.push((one, text));
     }
@@ -474,7 +484,11 @@ fn in_every_language_the_page_of_the_colours_offers_every_theme_and_fits() {
             name: "gilt".to_owned(),
             mode: Shade::Light,
         };
-        for saved in [None, Some(Ok(())), Some(Err("theme.kdl:2 ".repeat(40)))] {
+        for saved in [
+            None,
+            Some(Ok("theme.kdl")),
+            Some(Err("theme.kdl:2 ".repeat(40))),
+        ] {
             page.saved = saved;
             let plan = plan(&page, &faces, board, now);
             fits(&plan, &faces, board);
@@ -501,6 +515,97 @@ fn in_every_language_the_page_of_the_colours_offers_every_theme_and_fits() {
             assert_eq!(chosen, gilt);
         }
     });
+}
+
+#[test]
+fn in_every_language_the_page_of_the_power_fits_and_offers_what_can_work() {
+    let faces = faces();
+    let cannot_sleep = LAPTOP.replace("sleep yes", "sleep no unsupported");
+    let kept = LAPTOP.replace(" bach", " system");
+    let stopped = LAPTOP.replace("runs yes", "runs no");
+    let on_the_charger = LAPTOP.replace("charger no", "charger yes");
+    let computers = [
+        (LAPTOP, 9),
+        (&on_the_charger, 9),
+        (&kept, 9),
+        (&cannot_sleep, 4),
+        (&stopped, 4),
+        (DESKTOP, 3),
+        ("", 2),
+    ];
+    in_each_language_and_layout(|speech, board| {
+        for (told, offered) in computers {
+            let now = Instant::now();
+            let mut page = Page::with(Rc::clone(speech));
+            page.press(Spot::Tab(Tab::Power), now);
+            page.power = power(told);
+            let mistake = Some("power.kdl:2 ".repeat(40));
+            for (set, trouble) in [(false, None), (true, None), (true, mistake)] {
+                if set {
+                    let lid = ("lid-closed-on-charger", "sleep".to_owned());
+                    let button = ("power-button", "screens-off".to_owned());
+                    page.power.set.extend([lid, button]);
+                }
+                page.power.trouble = trouble;
+                let plan = plan(&page, &faces, board, now);
+                fits(&plan, &faces, board);
+                all_apart(&plan, board);
+                let opens = |spot: &Spot| matches!(spot, Spot::Opens(_));
+                assert_eq!(plan.order().into_iter().filter(opens).count(), offered);
+                for spot in [Spot::Manage(true), Spot::Manage(false), Spot::Close] {
+                    assert!(plan.area(spot).is_some(), "{spot:?}");
+                }
+            }
+        }
+    });
+}
+
+#[test]
+fn in_every_language_the_lists_of_the_power_page_cover_their_field_and_fit() {
+    let faces = faces();
+    in_each_language_and_layout(|speech, board| {
+        let now = Instant::now();
+        let mut page = Page::with(Rc::clone(speech));
+        page.press(Spot::Tab(Tab::Power), now);
+        page.power = power(LAPTOP);
+        for setting in all() {
+            let opens = Spot::Opens(List::Power(setting));
+            let field = plan(&page, &faces, board, now).area(opens).unwrap();
+            page.press(opens, now);
+            let open = plan(&page, &faces, board, now);
+            on_the_board(&open, board);
+            fits(&open, &faces, board);
+            assert!(open.sheet.unwrap().holds(field.middle()));
+            assert_eq!(open.order().len(), setting.offers.len());
+            page.shuts();
+            for offer in setting.offers {
+                page.power.set.insert(setting.name, (*offer).to_owned());
+                let whole = words::value(speech, setting, offer);
+                assert!(says(&plan(&page, &faces, board, now), &whole), "{whole}");
+            }
+        }
+    });
+}
+
+#[test]
+fn the_power_page_names_what_does_not_work_and_who_helps() {
+    let faces = faces();
+    let now = Instant::now();
+    let mut page = Page::default();
+    page.press(Spot::Tab(Tab::Power), now);
+    page.power = power(LAPTOP);
+    let shown = |page: &Page| plan(page, &faces, WIDE, now);
+    let fine = shown(&page);
+    assert!(says(&fine, "On battery now") && says(&fine, "The system decides"));
+    assert!(!says(&fine, "bachctl doctor"));
+    page.power = power(&LAPTOP.replace("sleep yes", "sleep no forbidden"));
+    let lacks = shown(&page);
+    assert!(says(&lacks, "forbids sleep") && says(&lacks, "bachctl doctor"));
+    page.power.trouble = Some("power.kdl:2:8: a mistake".to_owned());
+    assert!(says(&shown(&page), "a mistake"));
+    page.saved = Some(Ok("power.kdl"));
+    let saved = shown(&page);
+    assert!(says(&saved, "Saved in power.kdl.") && !says(&saved, "a mistake"));
 }
 
 #[test]
@@ -533,8 +638,14 @@ fn a_leftwards_window_is_mirrored_and_the_picture_of_the_screens_is_not() {
         let english = plan(&english, &faces, board, now);
         let (page, now) = hebrew(&told);
         let hebrew = plan(&page, &faces, board, now);
+        let shift = if board == WIDE { PAGES } else { 0.0 };
         for screen in [Spot::Screen(3), Spot::Screen(5)] {
-            assert_eq!(hebrew.area(screen), english.area(screen));
+            let there = hebrew.area(screen).unwrap();
+            let there = Area {
+                x: there.x + shift,
+                ..there
+            };
+            assert_eq!(Some(there), english.area(screen));
         }
         for spot in [Spot::Opens(List::Sizes), Spot::Opens(List::Percents)] {
             let (there, here) = (english.area(spot).unwrap(), hebrew.area(spot).unwrap());

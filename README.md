@@ -175,7 +175,7 @@ If something looks wrong, run `bachctl doctor` first.
 
 ## Configuration
 
-`bach-settings` arranges monitors and changes the theme. Everything else is in text files in `~/.config/bach`:
+`bach-settings` arranges monitors, changes the theme and says when the computer sleeps. Everything else is in text files in `~/.config/bach`:
 
 - [`config.kdl`](share/bach/templates/config.kdl): monitors, keyboard, mouse, touchpad, locking and the window manager to run.
 - [`wm.kdl`](share/bach/templates/wm.kdl): keys, layouts, workspaces, window rules and appearance.

@@ -1,6 +1,6 @@
 use std::ffi::OsString;
-use std::fs::File;
-use std::io::{self, ErrorKind, Read as _};
+use std::fs::{self, File};
+use std::io::{self, ErrorKind, Read as _, Write as _};
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
@@ -8,6 +8,7 @@ use bach_config::{Error, MAX_BYTES};
 use rustix::fs::{Mode, OFlags};
 
 pub const LOOKS_EVERY: Duration = Duration::from_millis(500);
+const EMPTY: &[u8] = b"version 1\n";
 
 pub type Read = Result<Option<Vec<u8>>, String>;
 
@@ -75,6 +76,38 @@ pub fn checked<T>(path: Option<&Path>, reader: Reader<T>) -> Result<String, Vec<
         Some(_) => Ok(format!("{}: fine", path.display())),
         None => Err(vec![format!("{}: no such file", path.display())]),
     }
+}
+
+pub fn edits<T>(
+    path: &Path,
+    reader: Reader<T>,
+    edit: impl FnOnce(&str) -> String,
+) -> Result<(), String> {
+    let bytes = read(path)?.unwrap_or_else(|| EMPTY.to_vec());
+    let first = |errors: Vec<Error>| told(path, &errors).into_iter().next().unwrap_or_default();
+    reader(&bytes).map_err(first)?;
+    let text = edit(&String::from_utf8_lossy(&bytes));
+    reader(text.as_bytes()).map_err(first)?;
+    saves(path, &text).map_err(|error| format!("{}: {error}", path.display()))
+}
+
+fn saves(path: &Path, text: &str) -> io::Result<()> {
+    let path = match fs::canonicalize(path) {
+        Ok(path) => path,
+        Err(error) if path.is_symlink() => return Err(error),
+        Err(_) => path.to_owned(),
+    };
+    if let Some(folder) = path.parent() {
+        fs::create_dir_all(folder)?;
+    }
+    let new = path.with_extension(format!("kdl.{}", std::process::id()));
+    let mut file = File::create_new(&new)?;
+    let written = file.write_all(text.as_bytes());
+    let saved = written.and_then(|()| fs::rename(&new, &path));
+    if saved.is_err() {
+        let _ = fs::remove_file(&new);
+    }
+    saved
 }
 
 pub struct Saved {

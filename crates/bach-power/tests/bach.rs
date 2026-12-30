@@ -515,34 +515,50 @@ mod bach {
 
     #[test]
     fn what_works_on_this_computer_is_told_line_by_line() {
-        const ME: u32 = 1000;
+        let me = rustix::process::getuid().as_raw();
         let laptop = Laptop::with("sleep-on-battery-after-minutes 0", 80);
         let folder = &laptop.folder;
-        let at = |name: &str| Buses {
-            system: Some(format!("unix:path={}", folder.0.join(name).display())),
-            session: None,
+        let told = |bus: &str, uid: u32| {
+            let buses = Buses {
+                system: Some(format!("unix:path={}", folder.0.join(bus).display())),
+                session: None,
+            };
+            works::told(&folder.0, &folder.0.join("processes"), &buses, uid)
         };
         assert_eq!(
-            works::told(&folder.0, &at("bus"), ME),
-            "sleep yes\nbattery none\nlid none\nbutton system"
+            told("bus", me),
+            "sleep yes\nbattery none\ncharger yes\nwatts none\nlid none\nbutton system\nruns no"
         );
-        folder.put("power_supply/BAT0/type", "Battery\n");
-        folder.put("power_supply/BAT0/capacity", "83\n");
+        for (name, word) in [
+            ("type", "Battery"),
+            ("status", "Discharging"),
+            ("capacity", "83"),
+            ("power_now", "9400000"),
+        ] {
+            folder.put(&format!("power_supply/BAT0/{name}"), word);
+        }
         folder.put("input/input3/capabilities/sw", "0\n");
         folder.put("input/input4/capabilities/sw", "1 21\n");
+        folder.put("processes/41/cmdline", "/usr/bin/bach-power\0works\0");
         laptop.standing.lock().unwrap().inhibitors = ["handle-lid-switch", "handle-power-key"]
             .map(|what| {
                 let [what, who, why, mode] = [what, "Bach", "", "block"].map(str::to_string);
-                (what, who, why, mode, ME, 42)
+                (what, who, why, mode, me, 42)
             })
             .to_vec();
+        let whole = "battery 83\ncharger no\nwatts 9\nlid bach\nbutton bach\nruns";
+        assert_eq!(told("bus", me), format!("sleep yes\n{whole} no"));
+        folder.put("processes/42/cmdline", "/usr/bin/bach-power\0");
+        assert_eq!(told("bus", me), format!("sleep yes\n{whole} yes"));
+        let decided_by = |who: &str| whole.replace("bach\n", &format!("{who}\n"));
         assert_eq!(
-            works::told(&folder.0, &at("bus"), ME),
-            "sleep yes\nbattery 83\nlid bach\nbutton bach"
+            told("bus", me + 1),
+            format!("sleep yes\n{} no", decided_by("system")),
+            "somebody else"
         );
         assert_eq!(
-            works::told(&folder.0, &at("no-bus"), ME),
-            "sleep no logind\nbattery 83\nlid unknown\nbutton unknown"
+            told("no-bus", me),
+            format!("sleep no logind\n{} yes", decided_by("unknown"))
         );
     }
 

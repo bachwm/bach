@@ -1,6 +1,6 @@
 # 0612: The settings window names the main screen
 
-Status: Accepted
+Status: Accepted, the size of the wide window in rule 6 superseded by 0715
 
 ## Context
 

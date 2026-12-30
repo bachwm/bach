@@ -44,6 +44,7 @@ fn main() -> ExitCode {
             let uid = rustix::process::getuid().as_raw();
             tell(&works::told(
                 Path::new(works::CLASSES),
+                Path::new(works::PROCESSES),
                 &Buses::default(),
                 uid,
             ));
