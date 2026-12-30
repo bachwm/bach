@@ -291,6 +291,8 @@ fn a_report_counts_how_often_effects_were_left_out_only_in_the_log_of_the_runnin
     says(&fake, "2 times in the last hour of the log");
     fake.now().black_box = None;
     says(&fake, "not known");
+    fake.status = Some(Err("no answer".to_string()));
+    says(&fake, "not known");
     let fake = Fake::healthy();
     fake.box_says(&begun);
     fake.take(&format!("/proc/{PID}/environ"));

@@ -24,7 +24,7 @@ Somebody whose Bach is slow, or warms up the laptop, can send the report of ADR 
 
 - The numbers show the moment of the report. The issue's template asks to run it while Bach is slow.
 - What the driver does not tell stays "not known", such as the card's use with NVIDIA's own driver. The same holds when Bach's files in `/proc` cannot be read, and for the effects when the log is not surely the one of the Bach that runs.
-- Two cards with the same driver are counted together.
+- Two cards with the same driver are counted together, and a connection to the card that Bach opens during the 5 seconds is left out.
 - Nothing is played for the measurement, such as moving windows. `scripts/compare.py` does that.
 
 ## In plain words

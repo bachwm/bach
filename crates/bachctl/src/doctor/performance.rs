@@ -2,15 +2,16 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write as _;
 use std::path::{Path, PathBuf};
 
-use bach_status::{CARD_IS_LATE, Status};
+use bach_status::CARD_IS_LATE;
 
 use super::bach::{Entry, newest_run, written};
 use super::machine::Machine;
 
-const OURS: [&str; 6] = [
+const OURS: [&str; 7] = [
     "bach-wm",
     "bach-wm-autoname",
     "bach-power",
+    "bach-theme",
     "bach-xwayland-satellite",
     "xwayland-satellite",
     "Xwayland",
@@ -186,8 +187,8 @@ fn computer(machine: &Machine, before: &Moment, after: &Moment) -> String {
 }
 
 fn times_effects_left(machine: &Machine) -> Option<usize> {
-    let is_kept = |status: &Status| status.black_box.is_some();
-    if machine.hidden().is_some() || !machine.status().is_none_or(is_kept) {
+    let is_kept = machine.status()?.black_box.is_some();
+    if !is_kept || machine.hidden().is_some() {
         return None;
     }
     let text = written(machine);
