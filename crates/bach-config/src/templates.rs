@@ -351,12 +351,14 @@ fn the_template_of_power_kdl_shows_every_setting_as_it_is_without_the_file() {
     let on = all_on(POWER);
     assert_eq!(power::read(on.as_bytes()).unwrap(), Power::default());
     let Power {
+        manage,
         on_battery_after_minutes,
         on_the_charger_after_minutes,
         low,
         very_low,
         sleeps_at,
     } = Power::default();
+    shows(&[("manage", manage && on.contains("\nmanage yes\n"))]);
     for (name, value) in [
         ("sleep-on-battery-after-minutes", on_battery_after_minutes),
         (

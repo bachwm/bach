@@ -35,7 +35,7 @@ impl Battery {
     }
 }
 
-fn word(supply: &Path, name: &str) -> Option<String> {
+pub(crate) fn word(supply: &Path, name: &str) -> Option<String> {
     let bytes = bach_file::whole(&supply.join(name), MOST_BYTES).ok()?;
     Some(String::from_utf8(bytes).ok()?.trim().to_string())
 }

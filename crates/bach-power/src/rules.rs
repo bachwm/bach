@@ -73,7 +73,9 @@ impl Rules {
     }
 
     pub fn wants(&self) -> Option<Duration> {
-        let minutes = if self.reading.charger {
+        let minutes = if !self.settings.manage {
+            0
+        } else if self.reading.charger {
             self.settings.on_the_charger_after_minutes
         } else {
             self.settings.on_battery_after_minutes
@@ -102,8 +104,9 @@ impl Rules {
     }
 
     fn level(&self) -> Option<Level> {
-        let percent = u64::from(self.reading.percent.filter(|_| self.reading.falling)?);
         let settings = &self.settings;
+        let counts = settings.manage && self.reading.falling;
+        let percent = u64::from(self.reading.percent.filter(|_| counts)?);
         [
             (settings.sleeps_at, Level::Last),
             (settings.very_low, Level::VeryLow),

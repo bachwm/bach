@@ -16,6 +16,12 @@
 version 1
 
 
+// Whether bach-power does anything. With `no` it runs, but gives no warning
+// and puts nothing to sleep, for when another program does that. What closing
+// the lid and the power button do is set in config.kdl and counts all the same.
+
+/-manage yes
+
 // The computer goes to sleep after so many minutes in which nobody used it, up
 // to 1440. 0 is never. A film that plays keeps it awake, and so does a program
 // that asks for it, such as an update of the system.

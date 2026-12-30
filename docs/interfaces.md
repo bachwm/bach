@@ -47,6 +47,7 @@ From the beta on, Bach will speak an old version of a stable interface for at le
 | `NAME-dark.jpg` and `NAME-light.jpg` in `~/.config/bach/themes`, else in `/usr/share/bach/desktop/wallpapers`: the wallpaper that `bach-theme wallpaper` shows with swaybg for the theme `NAME`. Without one it is `/usr/share/bach/desktop/wallpaper.jpg` (ADR 0682) | `bach-desktop`, and people who make a theme | changing |
 | `lock.kdl` | `bach-lock` alone. No other lock program has to read it | set by `bach-lock`, not by Bach |
 | `power.kdl` | `bach-power` alone, which puts an unused computer to sleep and warns about the battery (ADR 0501). It uses `ext_idle_notifier_v1` and nothing else of Bach's | set by `bach-power`, not by Bach |
+| `bach-power works`: what of sleep, battery, lid and power button works on this computer, a name and its answer in each line (ADR 0714) | `bachctl doctor` | changing |
 | How Bach starts `xwayland-satellite` | Bach's own build of it, or the installed one | private |
 | Bach's black box, kept changes and remembered layouts in `$XDG_STATE_HOME/bach` | Bach | private |
 

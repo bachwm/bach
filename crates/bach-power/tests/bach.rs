@@ -16,6 +16,7 @@ mod bach {
     use bach_core::Server;
     use bach_power::buses::Buses;
     use bach_power::serve::{Pace, Surroundings, serve};
+    use bach_power::works;
     use wayland_client::Connection as Wayland;
     use zbus::connection::Builder;
     use zbus::export::futures_core::Stream;
@@ -157,6 +158,7 @@ mod bach {
                 let inhibitors = standing.lock().unwrap().inhibitors.clone();
                 connection.reply(&header, &inhibitors).await.unwrap();
             }
+            "CanSuspend" => connection.reply(&header, &"yes").await.unwrap(),
             "Suspend" => {
                 let interactive: bool = call.body().deserialize().unwrap();
                 assert!(!interactive);
@@ -509,6 +511,39 @@ mod bach {
         assert!(laptop.said.try_recv().is_err());
         laptop.standing.lock().unwrap().shows = true;
         assert_eq!(laptop.asked(), warns("Battery at 10%", 0, 1));
+    }
+
+    #[test]
+    fn what_works_on_this_computer_is_told_line_by_line() {
+        const ME: u32 = 1000;
+        let laptop = Laptop::with("sleep-on-battery-after-minutes 0", 80);
+        let folder = &laptop.folder;
+        let at = |name: &str| Buses {
+            system: Some(format!("unix:path={}", folder.0.join(name).display())),
+            session: None,
+        };
+        assert_eq!(
+            works::told(&folder.0, &at("bus"), ME),
+            "sleep yes\nbattery none\nlid none\nbutton system"
+        );
+        folder.put("power_supply/BAT0/type", "Battery\n");
+        folder.put("power_supply/BAT0/capacity", "83\n");
+        folder.put("input/input3/capabilities/sw", "0\n");
+        folder.put("input/input4/capabilities/sw", "1 21\n");
+        laptop.standing.lock().unwrap().inhibitors = ["handle-lid-switch", "handle-power-key"]
+            .map(|what| {
+                let [what, who, why, mode] = [what, "Bach", "", "block"].map(str::to_string);
+                (what, who, why, mode, ME, 42)
+            })
+            .to_vec();
+        assert_eq!(
+            works::told(&folder.0, &at("bus"), ME),
+            "sleep yes\nbattery 83\nlid bach\nbutton bach"
+        );
+        assert_eq!(
+            works::told(&folder.0, &at("no-bus"), ME),
+            "sleep no logind\nbattery 83\nlid unknown\nbutton unknown"
+        );
     }
 
     #[test]
