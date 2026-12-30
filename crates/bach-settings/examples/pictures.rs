@@ -125,6 +125,16 @@ fn power(told: &str, set: &[(&'static str, &str)]) -> Page {
     page
 }
 
+fn tablet(tablets: Value, now: Instant) -> Result<Page, &'static str> {
+    let mut told = three();
+    if let Some(Value::Object(state)) = told.get_mut("state") {
+        state.insert("tablets".to_owned(), tablets);
+    }
+    let mut page = page(&told, now)?;
+    page.press(Spot::Tab(Tab::Tablet), now);
+    Ok(page)
+}
+
 fn written(picture: &tiny_skia::Pixmap, file: &Path) -> Result<(), Box<dyn error::Error>> {
     let to = BufWriter::new(File::create(file)?);
     let mut encoder = png::Encoder::new(to, picture.width(), picture.height());
@@ -269,7 +279,22 @@ fn main() -> Result<(), Box<dyn error::Error>> {
     let desktop = power(desktop, &[]);
     let lacks = "sleep no unsupported\nbattery 64\ncharger yes\nwatts none\nlid system\nbutton system\nruns yes";
     let lacks = power(lacks, &chosen);
+    let small = json!({"name": "Wacom Intuos S Pen", "width_um": 152_000, "height_um": 95_000});
+    let part = json!({"x": 320, "y": 180, "width": 640, "height": 400});
+    let part = json!({"monitor": 1, "name": "DEL-S3221QS-ABC1", "part": part});
+    let mut draws = tablet(json!({"all": [small], "area": part, "kept": true}), now)?;
+    let mut left = tablet(json!({"all": [small], "area": null, "kept": true}), now)?;
+    left.press(Spot::LeftHanded(true), now);
+    left.hand.left_handed = left.turns.take().unwrap_or_default();
+    left.saved = Some(Ok("config.kdl"));
+    let without = tablet(json!({"all": [], "area": null, "kept": true}), now)?;
+    draws.under = Some(Spot::Select);
     let pages = [
+        ("tablet", &draws, WINDOW),
+        ("tablet-narrow", &draws, NARROW),
+        ("tablet-left", &left, WINDOW),
+        ("tablet-none", &without, WINDOW),
+        ("tablet-none-narrow", &without, NARROW),
         ("power", &laptop, WINDOW),
         ("power-narrow", &laptop, NARROW),
         ("power-sleep", &sleep, WINDOW),

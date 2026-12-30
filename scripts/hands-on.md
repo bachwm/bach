@@ -355,6 +355,10 @@ C18. A pen on a drawing tablet (only if you have one)
     Expect: the line goes, and with Shift the app draws as it does with Shift
             on the keyboard. When a button does something else, or something
             without the block, your tablet has a keyboard inside.
+    Do:     open the page Pen tablet of `bach-settings` and click "Select
+            on screen". Then turn the tablet round and switch Left-handed on.
+    Expect: the page names your tablet and shows its shape, and says where the
+            pen draws after each choice. The line goes where your hand goes.
 
 A break
     Do:     `bachctl crab` in a terminal, then space.

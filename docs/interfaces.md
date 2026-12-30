@@ -189,7 +189,7 @@ Another program can answer to `org.freedesktop.ScreenSaver` in Bach's place, as 
 
 A laptop's own screen is dark while its lid is closed, and nothing but the lid or the setting `lid-closed-panel` lights it then (ADR 0500). While another monitor is plugged in, Bach holds logind's lock `handle-lid-switch`, unless logind's setting `HandleLidSwitchDocked` is something other than `ignore`; a program that puts the machine to sleep when the lid closes has to look at the lid itself. With `lid-closed-on-battery` or `lid-closed-on-charger` in `config.kdl` Bach holds that lock also without a monitor and asks logind for the sleep itself. With `power-button` it holds `handle-power-key` (ADR 0713). Another menu than ours gets the button with `power-button nothing` and a line for the key `XF86PowerOff` in `wm.kdl`.
 
-Bach's own settings window is `bach-settings` (ADR 0482). For the monitors it uses `bach-control 1` alone. A theme or a mode picked there is written into `theme.kdl` (ADR 0683), and a choice for power into `power.kdl` or `config.kdl`; what works on the computer it asks `bach-power works` (ADR 0715). So another window can do all that it does.
+Bach's own settings window is `bach-settings` (ADR 0482). For the monitors it uses `bach-control 1` alone. A theme or a mode picked there is written into `theme.kdl` (ADR 0683), and a choice for power into `power.kdl` or `config.kdl`; what works on the computer it asks `bach-power works` (ADR 0715). For a [drawing tablet](#drawing-tablets) it writes `left-handed` into `config.kdl`, and its button starts `bach-tablet` (ADR 0734). So another window can do all that it does.
 
 ## The control socket: `bach-control`
 

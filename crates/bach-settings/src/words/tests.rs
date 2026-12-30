@@ -1,7 +1,7 @@
 use serde_json::{Value, json};
 
 use super::*;
-use crate::told::tests::{big, lap, read, side, told, with_profiles};
+use crate::told::tests::{big, lap, part_of, read, side, told, with_profiles, with_tablets};
 
 fn english() -> Speech {
     Speech::named(|_| None)
@@ -328,4 +328,36 @@ fn the_question_about_the_main_screen_says_what_it_does() {
     let (said, lines) = ask(None, Value::Null, json!([other]));
     assert_eq!(said, "Keep these settings?");
     assert_eq!(lines, ["Dell S3221QS: main auto"]);
+}
+
+#[test]
+fn the_drawing_area_is_named_by_its_monitor_and_says_what_counts_while_that_is_away() {
+    let mut off = side();
+    off["shows"] = Value::Null;
+    let two = told(vec![big(), off]);
+    let whole = json!({"monitor": 3, "name": "DEL-S3221QS-ABC1", "part": null});
+    for (area, wanted) in [
+        (Value::Null, "Active monitor"),
+        (whole, "Dell S3221QS"),
+        (part_of(Some(3), "DEL-S3221QS-ABC1"), "Part of Dell S3221QS"),
+        (
+            part_of(Some(5), "DEL-P2414H-42XY"),
+            "Active monitor, until Dell P2414H is back",
+        ),
+        (
+            part_of(None, "GSM-LG-ULTRAGEAR-0042"),
+            "Active monitor, until LG ULTRAGEAR is back",
+        ),
+    ] {
+        let state = read(&with_tablets(two.clone(), &[], area));
+        assert_eq!(drawing_area(&english(), &state), wanted);
+    }
+    assert_eq!(drawing_area(&english(), &read(&two)), "Active monitor");
+}
+
+#[test]
+fn a_tablet_is_measured_in_centimetres_as_each_language_writes_them() {
+    let size = (177_849, 101_950);
+    assert_eq!(centimetres(&english(), size), "17.8 by 10.2 cm");
+    assert_eq!(centimetres(&russian(), size), "17,8 на 10,2 см");
 }

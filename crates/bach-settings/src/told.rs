@@ -170,6 +170,25 @@ impl Profiles {
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Tablet {
+    pub name: String,
+    pub size: Option<(u32, u32)>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct DrawsOn {
+    pub monitor: Option<u64>,
+    pub name: String,
+    pub part: bool,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Tablets {
+    pub all: Vec<Tablet>,
+    pub area: Option<DrawsOn>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct State {
     pub monitors: Vec<Monitor>,
     pub more_monitors: u64,
@@ -179,6 +198,7 @@ pub struct State {
     pub mistakes: u64,
     pub locked: bool,
     pub profiles: Option<Profiles>,
+    pub tablets: Option<Tablets>,
 }
 
 impl State {
@@ -203,6 +223,10 @@ impl State {
             locked: yes(state.get("session")?, "locked")?,
             profiles: match state.get("profiles") {
                 Some(told) => Some(profiles(told)?),
+                None => None,
+            },
+            tablets: match state.get("tablets") {
+                Some(told) => Some(tablets(told)?),
                 None => None,
             },
         })
@@ -348,6 +372,29 @@ fn profiles(told: &Value) -> Option<Profiles> {
     Some(Profiles {
         in_use: or_null(told, "in_use", as_text)?,
         all: all.iter().map(profile).collect::<Option<_>>()?,
+    })
+}
+
+fn tablet(told: &Value) -> Option<Tablet> {
+    Some(Tablet {
+        name: text(told, "name")?,
+        size: small(told, "width_um").zip(small(told, "height_um")),
+    })
+}
+
+fn draws_on(told: &Value) -> Option<DrawsOn> {
+    Some(DrawsOn {
+        monitor: or_null(told, "monitor", Value::as_u64)?,
+        name: text(told, "name")?,
+        part: !told.get("part")?.is_null(),
+    })
+}
+
+fn tablets(told: &Value) -> Option<Tablets> {
+    let all = told.get("all")?.as_array()?;
+    Some(Tablets {
+        all: all.iter().map(tablet).collect::<Option<_>>()?,
+        area: or_null(told, "area", draws_on)?,
     })
 }
 

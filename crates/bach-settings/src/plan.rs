@@ -8,7 +8,7 @@ use crate::desk::{Stand, Way};
 use crate::dialog::{About, Dialog};
 use crate::page::{Line, List, PROFILES_SHOWN, Page, ROWS_SHOWN, Row, Spot, Tab, scrolling};
 use crate::power::Setting;
-use crate::told::{Monitor, State, Turn};
+use crate::told::{Monitor, State, Tablets, Turn};
 use crate::words::{self, Speech};
 
 pub const WIDE: (f32, f32) = (1316.0, 792.0);
@@ -36,11 +36,15 @@ const DIALOG_REST: f32 = 206.0;
 const TITLE_LINE: f32 = 32.0;
 const TITLE_MIDDLE: f32 = 41.5;
 const COUNTER: f32 = 80.0;
-const TABS: [(&str, Tab); 3] = [
+const TABS: [(&str, Tab); 4] = [
     ("displays", Tab::Displays),
     ("colours", Tab::Colours),
     ("power", Tab::Power),
+    ("tablet", Tab::Tablet),
 ];
+const TABS_NARROW: f32 = 292.0;
+const TAB_TEXT: f32 = 22.0;
+const TAB_GAP: f32 = 18.0;
 const TAB: f32 = 48.0;
 const PAGES: f32 = 216.0;
 const PAGES_TOP: f32 = 80.0;
@@ -64,6 +68,11 @@ const PROFILES_WIDE: f32 = 400.0;
 const PROFILE_STEP: f32 = 60.0;
 const DIVIDER: f32 = 13.0;
 const WHOLE_TRIAL: f32 = 15_000.0;
+const DEVICE: f32 = 166.0;
+const DEVICE_PAD: f32 = 22.0;
+const BODY: (f32, f32) = (196.0, 122.0);
+const BODY_EDGE: f32 = 14.0;
+const USUAL_RATIO: f32 = 1.6;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct Area {
@@ -289,6 +298,7 @@ pub fn plan(page: &Page, faces: &Faces, board: (f32, f32), now: Instant) -> Plan
             planner.head();
         }
         (_, None, Line::Waiting) => planner.head(),
+        (Tab::Tablet, Some(state), _) => planner.tablet(state),
         (_, Some(state), _) => planner.whole(state),
     }
     planner.focus();
@@ -516,24 +526,32 @@ impl Planner<'_> {
     }
 
     fn tabs(&mut self) {
+        let labels = TABS.map(|(name, _)| self.speech.text(name));
+        let whole: f32 = labels
+            .iter()
+            .map(|label| self.face.width(label, TAB_TEXT))
+            .sum();
+        let room = TABS_NARROW - TAB_GAP * (TABS.len() - 1) as f32;
+        let high = (TAB_TEXT * room / whole).min(TAB_TEXT);
         let mut x = 30.0;
-        for (name, tab) in TABS {
-            let label = self.speech.text(name);
-            let width = self.face.width(&label, 22.0);
+        for ((_, tab), label) in TABS.into_iter().zip(labels) {
+            let width = self.face.width(&label, high);
             let (spot, on) = (Spot::Tab(tab), self.page.tab == tab);
             let ink = if on || self.page.under == Some(spot) {
                 Ink::White
             } else {
                 Ink::Quiet
             };
-            self.text(&label, (x, TITLE_MIDDLE), 22.0, ink, Side::Left);
+            self.text(&label, (x, TITLE_MIDDLE), high, ink, Side::Left);
             if on {
                 let line = Area::new(x, TITLE_MIDDLE + 19.0, width, 3.0);
                 self.plate(line, 1.5, Fill::Glow, Edge::Nothing);
             }
             let top = TITLE_MIDDLE - TAB / 2.0;
-            self.spot(spot, Area::new(x - 10.0, top, width + 20.0, TAB));
-            x += width + 22.0;
+            let around = TAB_GAP / 2.0 - 1.0;
+            let area = Area::new(x - around, top, width + 2.0 * around, TAB);
+            self.spot(spot, area);
+            x += width + TAB_GAP;
         }
     }
 
@@ -798,6 +816,79 @@ impl Planner<'_> {
             Ink::Quiet,
         );
         area.bottom() + 2.0 * ROW_GAP
+    }
+
+    fn tablet(&mut self, state: &State) {
+        let page = self.page;
+        self.head();
+        self.device(state.tablets.as_ref());
+        let top = DESKS_TOP + DEVICE + ROW_GAP;
+        let [area, turned, buttons] = [0.0, 1.0, 2.0].map(|at| {
+            let y = top + at * (ROW + ROW_GAP);
+            Area::new(EDGE, y, self.inside(), ROW)
+        });
+        self.plate(area, 18.0, Fill::White(0.045), Edge::Nothing);
+        let left = self.button(area, "select-on-screen", Spot::Select);
+        let draws_on = words::drawing_area(self.speech, state);
+        let draws_on = self.cut(&draws_on, 13.0, left - area.x - 32.0);
+        self.says_of(area, "drawing-area", (&draws_on, Ink::Mint));
+        self.about("left-handed", "turned-by-180", turned, 0.0);
+        let left_handed = page.hand.left_handed;
+        let parts = [
+            ("on", Spot::LeftHanded(true), left_handed),
+            ("off", Spot::LeftHanded(false), !left_handed),
+        ];
+        self.segments(turned.right() - 8.0, turned.y + 8.0, &parts);
+        self.about("tablet-buttons", "assign-shortcuts", buttons, 0.0);
+        let trouble = page.trouble.as_ref().or(page.hand.trouble.as_ref());
+        if let (false, Some(trouble)) = (self.is_saved(), trouble) {
+            self.note(trouble, Ink::Troubled);
+        }
+    }
+
+    fn device(&mut self, tablets: Option<&Tablets>) {
+        let all = tablets.map_or(&[][..], |tablets| &tablets.all);
+        let area = Area::new(EDGE, DESKS_TOP, self.inside(), DEVICE);
+        self.plate(area, DEVICE_PAD, Fill::White(0.045), Edge::Nothing);
+        let (left, top) = (area.x + DEVICE_PAD, area.y + DEVICE_PAD);
+        let body = Area::new(left, top, BODY.0, BODY.1);
+        self.plate(body, BODY_EDGE, Fill::White(0.07), Edge::Nothing);
+        let size = all.first().and_then(|one| one.size);
+        let ratio = size.map_or(USUAL_RATIO, |(width, height)| {
+            (width as f32 / height.max(1) as f32).clamp(0.5, 2.0)
+        });
+        let room = body.inset(BODY_EDGE);
+        let width = room.width.min(room.height * ratio);
+        let (x, y) = body.middle();
+        let feels = Area::new(
+            x - width / 2.0,
+            y - width / ratio / 2.0,
+            width,
+            width / ratio,
+        );
+        let (fill, edge) = if all.is_empty() {
+            (Fill::Nothing, Edge::Dashed)
+        } else {
+            (Fill::Chosen, Edge::Glow(2.0))
+        };
+        self.plate(feels, 6.0, fill, edge);
+        let names: Vec<String> = all.iter().map(|one| one.name.clone()).collect();
+        let text = |name| self.speech.text(name);
+        let (title, below) = match (tablets, all, size) {
+            (None, ..) => (text("bach-updated"), text("log-out-once")),
+            (_, [], _) => (text("no-tablet"), text("unknown-tablet")),
+            (_, [one], Some(size)) => (one.name.clone(), words::centimetres(self.speech, size)),
+            _ => (self.speech.texts.list(&names), String::new()),
+        };
+        let left = body.right() + DEVICE_PAD;
+        let room = area.right() - DEVICE_PAD - left;
+        let title = self.face.broken(&title, 20.0, room, 2);
+        let below = self.face.broken(&below, 15.0, room, 3);
+        let whole = 27.0 * title.len() as f32 + DIALOG_LINE * below.len() as f32;
+        let first = y - whole / 2.0 + 13.5;
+        self.lines(&title, (left, first), (20.0, 27.0), Ink::White);
+        let first = first + 27.0 * title.len() as f32;
+        self.lines(&below, (left, first), (15.0, DIALOG_LINE), Ink::Quiet);
     }
 
     fn close(&mut self) {
@@ -1131,7 +1222,7 @@ impl Planner<'_> {
         let right = if settled {
             row.right() - 22.0
         } else {
-            self.make_main(row) - 18.0
+            self.button(row, "make-main", Spot::Main) - 18.0
         };
         let now = match (this, main.chosen) {
             (true, true) => self.speech.text("this-one"),
@@ -1162,12 +1253,12 @@ impl Planner<'_> {
         }
     }
 
-    fn make_main(&mut self, row: Area) -> f32 {
-        let label = self.speech.text("make-main");
+    fn button(&mut self, row: Area, name: &str, spot: Spot) -> f32 {
+        let label = self.speech.text(name);
         let width = self.face.width(&label, 15.0) + 44.0;
         let area = Area::new(row.right() - 8.0 - width, row.y + 8.0, width, FIELD);
-        let can = self.page.can(Spot::Main);
-        let light = if can && self.page.under == Some(Spot::Main) {
+        let can = self.page.can(spot);
+        let light = if can && self.page.under == Some(spot) {
             0.12
         } else {
             0.08
@@ -1176,7 +1267,7 @@ impl Planner<'_> {
         let middle = area.middle();
         self.words(&label, middle, 15.0, Ink::White, Side::Middle, !can);
         if can {
-            self.spot(Spot::Main, area);
+            self.spot(spot, area);
         }
         area.x
     }
