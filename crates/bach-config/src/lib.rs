@@ -7,6 +7,7 @@ mod profile;
 #[cfg(test)]
 mod referee;
 mod syntax;
+mod tablet;
 #[cfg(test)]
 mod templates;
 #[cfg(test)]
@@ -23,6 +24,7 @@ pub use profile::{
     MAX_PROFILE_NAME_CHARACTERS, MAX_PROFILE_OUTPUTS, MAX_PROFILES, Profile, profile_name_fits,
 };
 use syntax::{Entry, Fault, Node, Value};
+pub use tablet::{Keys, TABLET_BUTTONS, Tablet};
 
 pub const MAX_BYTES: usize = 262_144;
 pub const MAX_DEPTH: usize = 8;
@@ -311,6 +313,7 @@ pub struct Settings {
     pub keyboard: Option<Keyboard>,
     pub touchpad: Option<Touchpad>,
     pub mouse: Option<Mouse>,
+    pub tablet: Option<Tablet>,
     pub x11_apps: Option<X11Apps>,
     pub lid_closed_panel: Option<LidClosedPanel>,
     pub lid_closed_on_battery: Option<LidClosed>,
@@ -1196,6 +1199,15 @@ fn keyboard(node: &Node, errors: &mut Errors<'_>) -> Option<Keyboard> {
     (errors.count == before).then_some(keyboard)
 }
 
+fn numbered(node: &Node) -> String {
+    match node.entries.first().map(|entry| &entry.value) {
+        Some(Value::Number(number)) if node.name == tablet::BUTTON => {
+            format!("{} {number}", node.name)
+        }
+        _ => node.name.clone(),
+    }
+}
+
 fn block<'a>(
     node: &'a Node,
     expects: &str,
@@ -1210,19 +1222,17 @@ fn block<'a>(
     if !node.entries.is_empty() {
         errors.add(node.at, expects);
     }
-    let mut seen: BTreeMap<&str, usize> = BTreeMap::new();
+    let mut seen: BTreeMap<String, usize> = BTreeMap::new();
     for child in children {
-        if let Some(first) = seen.get(child.name.as_str()) {
+        let name = numbered(child);
+        if let Some(first) = seen.get(&name) {
             errors.again(child.at, *first, |earlier| {
-                format!(
-                    "`{}` is set twice in this block; the first time is on line {earlier}",
-                    child.name
-                )
+                format!("`{name}` is set twice in this block; the first time is on line {earlier}")
             });
             continue;
         }
         if take(child, errors) {
-            seen.insert(child.name.as_str(), child.at);
+            seen.insert(name, child.at);
         } else {
             errors.add(
                 child.at,
@@ -1375,6 +1385,7 @@ fn settings(nodes: &[Node], errors: &mut Errors<'_>) -> Settings {
             "emergency-terminal" => settings.emergency_terminal = command(node, errors),
             "touchpad" => settings.touchpad = touchpad(node, errors),
             "mouse" => settings.mouse = mouse(node, errors),
+            "tablet" => settings.tablet = tablet::tablet(node, errors),
             "lock" => settings.lock = lock::locking(node, errors),
             _ => {
                 errors.add(node.at, format!("Bach has no setting `{}`", node.name));

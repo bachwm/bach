@@ -177,7 +177,7 @@ If something looks wrong, run `bachctl doctor` first.
 
 `bach-settings` arranges monitors, changes the theme and says when the computer sleeps. Everything else is in text files in `~/.config/bach`:
 
-- [`config.kdl`](share/bach/templates/config.kdl): monitors, keyboard, mouse, touchpad, locking and the window manager to run.
+- [`config.kdl`](share/bach/templates/config.kdl): monitors, keyboard, mouse, touchpad, drawing tablet, locking and the window manager to run.
 - [`wm.kdl`](share/bach/templates/wm.kdl): keys, layouts, workspaces, window rules and appearance.
 
 `bach-tablet` chooses where on your screens a drawing tablet draws. Give it a key in `wm.kdl`.

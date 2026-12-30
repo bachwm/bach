@@ -1,6 +1,6 @@
 use std::collections::{BTreeMap, BTreeSet, HashMap, VecDeque};
 
-use bach_config::Keyboard;
+use bach_config::{Keyboard, Tablet};
 use bach_model::{DEVICES, DeviceId, Heard, Input, PlaceId, PopupId, Position, Time, UNIT};
 use smithay::backend::input::{
     Axis, AxisRelativeDirection, AxisSource, ButtonState, InputBackend, InputTime, KeyState,
@@ -86,6 +86,8 @@ pub(super) struct Hands {
     lock_buttons: BTreeSet<(DeviceId, u32)>,
     pub(super) grip: Grip,
     pub(super) touching: Option<(DeviceId, Gesture)>,
+    pub(super) tablet: Tablet,
+    pub(super) tablet_buttons: BTreeMap<(DeviceId, u32), Vec<u32>>,
     pub(super) tablets: BTreeMap<DeviceId, Board>,
     pub(super) draws_on: Option<DrawsOn>,
     pub(super) pen: Option<Pen>,
@@ -127,6 +129,8 @@ impl Hands {
             keys: BTreeMap::new(),
             grip: Grip::default(),
             touching: None,
+            tablet: Tablet::default(),
+            tablet_buttons: BTreeMap::new(),
             tablets: BTreeMap::new(),
             draws_on: None,
             pen: None,
@@ -274,6 +278,7 @@ impl Server {
     }
 
     pub fn keys_up(&mut self) {
+        self.hands.tablet_buttons.clear();
         self.forget_held(|held| matches!(held, Held::Key(..)));
         let held = std::mem::take(&mut self.hands.keys);
         let Some(keyboard) = self.hands.keyboard.clone() else {
@@ -740,6 +745,8 @@ impl Server {
 
     pub fn device_gone(&mut self, device: DeviceId) {
         self.hands.grip.gone(device);
+        let buttons = &mut self.hands.tablet_buttons;
+        buttons.retain(|(held, _), _| *held != device);
         self.forget_held(|held| held.device() == Some(device));
         self.hands.pointed.remove(&device);
         self.aim();

@@ -1950,6 +1950,92 @@ fn a_mouse_block_knows_only_its_own_settings_and_words() {
     }
 }
 
+fn tablet(text: &str) -> Option<crate::Tablet> {
+    read(format!("version 1\n{text}").as_bytes())
+        .unwrap()
+        .tablet
+}
+
+#[test]
+fn a_tablet_block_gives_the_hand_and_the_keys_of_each_button() {
+    use crate::wm::{ALT, CTRL, SHIFT, SUPER};
+    assert_eq!(tablet(""), None);
+    assert_eq!(tablet("tablet {\n}\n"), Some(crate::Tablet::default()));
+    let block = tablet(
+        "tablet {\n    button 32 \"Shift\"\n    left-handed yes\n    button 1 \"Ctrl+Shift+z\"\n    button 2 \"space\"\n    button 3 \"Super+Alt\"\n}\n",
+    );
+    let block = block.unwrap();
+    assert_eq!(block.left_handed, Some(true));
+    let buttons = block.buttons.iter();
+    let buttons: Vec<_> = buttons
+        .map(|(button, keys)| (*button, keys.modifiers, keys.keysym))
+        .collect();
+    assert_eq!(
+        buttons,
+        [
+            (1, CTRL | SHIFT, Some(0x7a)),
+            (2, 0, Some(0x20)),
+            (3, SUPER | ALT, None),
+            (32, SHIFT, None),
+        ]
+    );
+}
+
+#[test]
+fn a_tablet_block_knows_only_its_own_settings_and_each_button_once() {
+    let block = crate::tablet::BLOCK;
+    assert_eq!(refused("version 1\ntablet\n"), [format!("2:1: {block}")]);
+    assert_eq!(
+        refused("version 1\ntablet 1 { }\n"),
+        [format!("2:1: {block}")]
+    );
+    assert_eq!(
+        refused("version 1\ntablet { }\ntablet { }\n"),
+        ["3:1: `tablet` is set twice; the first time is on line 2"]
+    );
+    assert_eq!(
+        refused(
+            "version 1\ntablet {\n    button 1 \"a\"\n    button 2 \"a\"\n    speed 1\n    button 1 \"b\"\n    left-handed no\n    left-handed no\n}\n"
+        ),
+        [
+            "5:5: a `tablet` block has no setting `speed`",
+            "6:5: `button 1` is set twice in this block; the first time is on line 3",
+            "8:5: `left-handed` is set twice in this block; the first time is on line 7",
+        ]
+    );
+    let expects = crate::tablet::BUTTON_TAKES;
+    for (text, column) in [
+        ("button", 10),
+        ("button 1", 10),
+        ("button 0 \"a\"", 17),
+        ("button 33 \"a\"", 17),
+        ("button 1.5 \"a\"", 17),
+        ("button \"1\" \"a\"", 17),
+        ("button \"a\"", 17),
+        ("button 1 a", 19),
+        ("button 1 \"\"", 19),
+        ("button 1 \"A\"", 19),
+        ("button 1 \"shift\"", 19),
+        ("button 1 \"Mod\"", 19),
+        ("button 1 \"Mod+a\"", 19),
+        ("button 1 \"Ctrl+\"", 19),
+        ("button 1 \"Ctrl+Ctrl\"", 19),
+        ("button 1 \"a+Ctrl\"", 19),
+        ("button 1 keys=\"a\"", 19),
+        ("button 1 \"a\" \"b\"", 23),
+    ] {
+        assert_eq!(
+            refused(&format!("version 1\ntablet {{ {text} }}\n")),
+            [format!("2:{column}: {expects}")],
+            "{text}"
+        );
+    }
+    assert_eq!(
+        refused("version 1\ntablet { button 1 \"a\" { } }\n"),
+        ["2:10: `button` takes no block"]
+    );
+}
+
 #[test]
 fn a_pointer_speed_is_a_whole_number_from_minus_100_to_100() {
     for (written, speed) in [("-100", -100), ("0", 0), ("100", 100)] {

@@ -349,6 +349,12 @@ C18. A pen on a drawing tablet (only if you have one)
     Expect: a yellow dot shows where the pen points, on the screen and on the
             small tablet in the bar. After Escape the pen draws where it did
             before, after Enter only in the area, also after the next login.
+    Do:     if the tablet has buttons, write a `tablet` block into config.kdl
+            with "Ctrl+z" for one and "Shift" for another. Draw a line and
+            press the first. Hold the second while you draw.
+    Expect: the line goes, and with Shift the app draws as it does with Shift
+            on the keyboard. When a button does something else, or something
+            without the block, your tablet has a keyboard inside.
 
 A break
     Do:     `bachctl crab` in a terminal, then space.

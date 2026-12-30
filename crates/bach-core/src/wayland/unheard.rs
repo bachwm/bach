@@ -1,5 +1,6 @@
 use std::collections::BTreeSet;
 
+use bach_config::{Keys, Tablet};
 use bach_model::DeviceId;
 use smithay::backend::input::{Axis, AxisSource, InputTime};
 use smithay::input::pointer::AxisFrame;
@@ -23,7 +24,7 @@ const FOR_NO_APP: [&str; 3] = ["DeviceAdded", "DeviceRemoved", "SwitchToggle"];
 
 type Does = fn(&mut Server);
 
-const KINDS: [(&str, Does); 17] = [
+const KINDS: [(&str, Does); 18] = [
     ("Keyboard", |server| {
         server.key(A, true);
         server.key(A, false);
@@ -80,6 +81,19 @@ const KINDS: [(&str, Does); 17] = [
         server.pen_pressed(TABLET, stroke(NEAR, 0.0), LOWER, false);
         server.pen_left(TABLET);
     }),
+    ("TabletPadButton", |server| {
+        let keys = Keys {
+            modifiers: 0,
+            keysym: Some(u32::from('a')),
+        };
+        let tablet = Tablet {
+            buttons: [(1, keys)].into(),
+            ..Tablet::default()
+        };
+        server.tablet(Some(&tablet));
+        server.tablet_button(TABLET, 0, true);
+        server.tablet_button(TABLET, 0, false);
+    }),
 ];
 
 #[derive(Clone, Copy)]
@@ -133,7 +147,7 @@ impl Ears {
     fn wanted(&self, kind: &str) -> Vec<(u32, u32)> {
         let (moves, clicks) = ((self.pointer, MOTION), (self.pointer, BUTTON));
         match kind {
-            "Keyboard" => vec![(self.keyboard, KEY)],
+            "Keyboard" | "TabletPadButton" => vec![(self.keyboard, KEY)],
             "PointerMotion" => vec![(self.relative, 0), moves],
             "PointerMotionAbsolute" => vec![moves],
             "PointerButton" => vec![clicks],

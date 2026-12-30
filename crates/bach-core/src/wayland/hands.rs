@@ -541,7 +541,7 @@ fn a_pressed_subsurface_that_goes_ends_the_press_and_its_parent_hears_no_stray_r
     );
 }
 
-fn keys(hand: &Hand, heard: &Heard) -> Vec<(u32, u32)> {
+pub(super) fn keys(hand: &Hand, heard: &Heard) -> Vec<(u32, u32)> {
     hand.keyboard_heard(heard, KEY)
         .iter()
         .map(|body| (word(body, 8), word(body, 12)))

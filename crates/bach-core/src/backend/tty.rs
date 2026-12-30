@@ -34,8 +34,8 @@ use smithay::backend::input::{
     AbsolutePositionEvent, ButtonState, Device, Event as _, GestureBeginEvent, GestureEndEvent,
     GesturePinchUpdateEvent, GestureSwipeUpdateEvent, InputEvent, InputTime, KeyState,
     KeyboardKeyEvent, PointerButtonEvent, PointerMotionEvent, ProximityState, SwitchState,
-    SwitchToggleEvent, TabletToolButtonEvent, TabletToolEvent, TabletToolProximityEvent,
-    TabletToolTipEvent, TabletToolTipState,
+    SwitchToggleEvent, TabletPadButtonEvent, TabletToolButtonEvent, TabletToolEvent,
+    TabletToolProximityEvent, TabletToolTipEvent, TabletToolTipState,
 };
 use smithay::backend::libinput::LibinputInputBackend;
 use smithay::backend::renderer::gles::{GlesRenderer, GlesTexture};
@@ -1952,6 +1952,11 @@ fn presses(event: &impl TabletToolButtonEvent<LibinputInputBackend>) -> bool {
     event.button_state() == ButtonState::Pressed
 }
 
+fn tablet_button(event: &impl TabletPadButtonEvent<LibinputInputBackend>) -> (u32, bool) {
+    let down = event.button_state() == ButtonState::Pressed;
+    (event.button(), down)
+}
+
 fn stirs(event: &InputEvent<LibinputInputBackend>) -> Option<(Touch, Used)> {
     let (touch, device) = match event {
         InputEvent::Keyboard { event } => {
@@ -1993,6 +1998,10 @@ fn stirs(event: &InputEvent<LibinputInputBackend>) -> Option<(Touch, Used)> {
         InputEvent::TabletToolButton { event } => {
             let pressed = presses(event);
             (pressed.then_some(Touch::Button), event.device())
+        }
+        InputEvent::TabletPadButton { event } => {
+            let (_, down) = tablet_button(event);
+            (down.then_some(Touch::Key), event.device())
         }
         _ => return None,
     };
@@ -2095,6 +2104,7 @@ impl State {
 
     fn serves_with(&mut self, mut server: Server, settings: &Settings) {
         server.keyboard(settings.keyboard.as_ref());
+        server.tablet(settings.tablet.as_ref());
         server.has_the_pulse(self.card.pulse.clone());
         self.card.lock = server.lock_followed();
         self.server = Some(server);
@@ -2477,6 +2487,12 @@ impl State {
             InputEvent::TabletToolButton { event } => {
                 self.pen(&event, Some((event.button(), presses(&event))));
             }
+            InputEvent::TabletPadButton { event } => {
+                let (index, down) = tablet_button(&event);
+                self.hands(&event.device().id(), event.time(), |server, device| {
+                    server.tablet_button(device, index, down);
+                });
+            }
             InputEvent::SwitchToggle { event } if event.switch() == Some(Switch::Lid) => {
                 self.lid.is(event.state() == SwitchState::On);
             }
@@ -2765,6 +2781,7 @@ impl State {
         );
         if let Some(server) = self.server.as_mut() {
             server.keyboard(settings.keyboard.as_ref());
+            server.tablet(settings.tablet.as_ref());
         }
         self.life_with(|life, server, now| {
             life.shows_x11_apps(settings.x11_apps);
