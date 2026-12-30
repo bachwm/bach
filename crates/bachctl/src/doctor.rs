@@ -327,6 +327,14 @@ fn examined(machine: &Machine) -> Report {
             ),
         ),
         (of_the_lock, lock),
+        (
+            "Power",
+            known(
+                "sleep, the battery, the lid and the power button",
+                &|| power::findings(machine, &settings),
+                &Vec::new,
+            ),
+        ),
         ("Graphics", graphics::findings(machine)),
         (
             "X11 apps",

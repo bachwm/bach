@@ -2,11 +2,12 @@ use std::collections::BTreeMap;
 use std::ops::RangeInclusive;
 
 use crate::syntax::Node;
-use crate::{Error, Errors, MAX_ERRORS, examine_as, version_first, whole};
+use crate::{Error, Errors, MAX_ERRORS, examine_as, version_first, whole, yes_no};
 
 pub const MINUTES: RangeInclusive<u64> = 0..=1440;
 pub const PERCENT: RangeInclusive<u64> = 0..=99;
 
+const MANAGE: &str = "manage";
 const ON_BATTERY: &str = "sleep-on-battery-after-minutes";
 const ON_THE_CHARGER: &str = "sleep-on-charger-after-minutes";
 const LOW: &str = "battery-low";
@@ -15,6 +16,7 @@ const SLEEPS_AT: &str = "sleep-at-battery";
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Power {
+    pub manage: bool,
     pub on_battery_after_minutes: u64,
     pub on_the_charger_after_minutes: u64,
     pub low: u64,
@@ -25,6 +27,7 @@ pub struct Power {
 impl Default for Power {
     fn default() -> Power {
         Power {
+            manage: true,
             on_battery_after_minutes: 15,
             on_the_charger_after_minutes: 0,
             low: 15,
@@ -52,6 +55,11 @@ fn power(nodes: &[Node], errors: &mut Errors<'_>) -> Power {
             });
             continue;
         }
+        if name == MANAGE {
+            seen.insert(name, node.at);
+            power.manage = yes_no(node, errors).unwrap_or(power.manage);
+            continue;
+        }
         let (slot, range, unit) = match name {
             ON_BATTERY => (&mut power.on_battery_after_minutes, MINUTES, "minutes"),
             ON_THE_CHARGER => (&mut power.on_the_charger_after_minutes, MINUTES, "minutes"),
@@ -62,7 +70,7 @@ fn power(nodes: &[Node], errors: &mut Errors<'_>) -> Power {
                 errors.add(
                     node.at,
                     format!(
-                        "`power.kdl` knows no setting `{name}`; it holds `{ON_BATTERY}`, `{ON_THE_CHARGER}`, `{LOW}`, `{VERY_LOW}` and `{SLEEPS_AT}`"
+                        "`power.kdl` knows no setting `{name}`; it holds `{MANAGE}`, `{ON_BATTERY}`, `{ON_THE_CHARGER}`, `{LOW}`, `{VERY_LOW}` and `{SLEEPS_AT}`"
                     ),
                 );
                 continue;
@@ -97,8 +105,9 @@ mod tests {
 
     #[test]
     fn every_setting_is_read() {
-        let file = "version 1\nsleep-on-battery-after-minutes 20\nsleep-on-charger-after-minutes 90\nbattery-low 30\nbattery-very-low 10\nsleep-at-battery 0\n";
+        let file = "version 1\nmanage no\nsleep-on-battery-after-minutes 20\nsleep-on-charger-after-minutes 90\nbattery-low 30\nbattery-very-low 10\nsleep-at-battery 0\n";
         let wanted = Power {
+            manage: false,
             on_battery_after_minutes: 20,
             on_the_charger_after_minutes: 90,
             low: 30,
@@ -127,9 +136,16 @@ mod tests {
             ["3:1: `battery-low` is given twice; the first time is on line 2"]
         );
         assert_eq!(
+            refused("manage never\nmanage no"),
+            [
+                "2:8: `manage` takes one of the words `yes` and `no`, without quotes",
+                "3:1: `manage` is given twice; the first time is on line 2"
+            ]
+        );
+        assert_eq!(
             refused("hibernate yes"),
             [
-                "2:1: `power.kdl` knows no setting `hibernate`; it holds `sleep-on-battery-after-minutes`, `sleep-on-charger-after-minutes`, `battery-low`, `battery-very-low` and `sleep-at-battery`"
+                "2:1: `power.kdl` knows no setting `hibernate`; it holds `manage`, `sleep-on-battery-after-minutes`, `sleep-on-charger-after-minutes`, `battery-low`, `battery-very-low` and `sleep-at-battery`"
             ]
         );
     }

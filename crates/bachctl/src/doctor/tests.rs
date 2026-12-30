@@ -224,6 +224,7 @@ impl Fake {
         for name in PROGRAMS {
             fake.tool(name, "exit 0");
         }
+        fake.works("sleep yes\\nbattery none\\nlid none\\nbutton system");
         let services = "/usr/share/dbus-1/services/org.freedesktop";
         fake.put(&format!("{services}.portal.Desktop.service"), "");
         fake.put(
@@ -278,6 +279,11 @@ impl Fake {
 
     fn tool(&self, name: &str, does: &str) {
         self.program(&format!("/usr/bin/{name}"), does);
+    }
+
+    fn works(&self, told: &str) {
+        let answer = format!("[ \"$1\" = works ] && printf '{told}\\n'");
+        self.tool("bach-power", &answer);
     }
 
     fn that_locks_nothing() -> Fake {
@@ -600,7 +606,7 @@ fn a_healthy_machine_has_no_warning_and_no_problem() {
         text.ends_with("0 problems, 0 warnings, 0 not checked\n"),
         "{text}"
     );
-    assert_eq!(report.groups.len(), 9);
+    assert_eq!(report.groups.len(), 10);
     assert!(report.groups.iter().all(|group| !group.findings.is_empty()));
 }
 
@@ -3359,12 +3365,11 @@ fn nothing_in_a_name_can_change_the_terminal() {
 }
 
 const STARTS_POWER: &str = "version 1\nautostart \"/usr/bin/bach-power\"\n";
-const FILES: &str = "Settings files";
+const POWER: &str = "Power";
 const HELPERS: &str = "Desktop helpers";
 
 fn with_power(names: &str) -> Fake {
     let fake = Fake::healthy();
-    fake.tool("bach-power", "exit 0");
     fake.put("/h/.config/bach/wm.kdl", STARTS_POWER);
     fake.tool(
         "busctl",
@@ -3394,12 +3399,94 @@ fn a_power_file_without_bach_power_is_a_warning() {
     let fake = Fake::healthy();
     fake.put("/h/.config/bach/power.kdl", "version 1\nbattery-low 20\n");
     let says = "power.kdl changes nothing";
-    fake.finds(FILES, Verdict::Warning, says, "autostart \"bach-power\"");
+    fake.finds(POWER, Verdict::Warning, says, "autostart \"bach-power\"");
     fake.process(703, &["bach-power"], "/usr/bin/bach-power");
     fake.says_nothing_of(says);
     let fake = with_power("as 0");
     fake.put("/h/.config/bach/power.kdl", "version 1\nbattery-low 20\n");
     fake.says_nothing_of(says);
+    let ends = "wm.kdl starts bach-power, but it does not run";
+    fake.finds(POWER, Verdict::Warning, ends, "in a terminal");
+}
+
+const OF_A_LAPTOP: &str = "sleep yes\\nbattery 83\\nlid bach\\nbutton bach";
+const LID_AND_BUTTON: &str = "lid-closed-on-battery sleep\npower-button ask";
+
+#[test]
+fn what_works_of_sleep_battery_lid_and_power_button_is_told_one_by_one() {
+    let fake = Fake::healthy();
+    fake.finds(POWER, Verdict::Fine, "has no battery and no lid", "");
+    fake.says_nothing_of("closing the lid");
+    fake.works(OF_A_LAPTOP);
+    fake.process(703, &["bach-power"], "/usr/bin/bach-power");
+    fake.tool("bach-logout", "exit 0");
+    for says in [
+        "the computer can sleep",
+        "the battery is at 83%",
+        "the system decides what closing the lid does",
+        "the system decides what the power button does",
+        "bach-power runs",
+    ] {
+        fake.finds(POWER, Verdict::Fine, says, "");
+    }
+    fake.saves(&format!("{PLAIN}\n{LID_AND_BUTTON}"));
+    for says in [
+        "closing the lid does what config.kdl says",
+        "the power button does what config.kdl says",
+    ] {
+        fake.finds(POWER, Verdict::Fine, says, "");
+    }
+}
+
+#[test]
+fn why_a_computer_cannot_sleep_is_told_with_what_to_do() {
+    let fake = Fake::healthy();
+    for (why, says, fix) in [
+        ("unsupported", "Linux finds no way", "BIOS"),
+        ("forbidden", "the system's settings forbid it", "sleep.conf"),
+        ("password", "an administrator's password", "loginctl"),
+    ] {
+        fake.works(&format!("sleep no {why}\\nbattery none\\nlid none"));
+        fake.finds(POWER, Verdict::Warning, says, fix);
+    }
+    let unclear = "whether the computer can sleep";
+    fake.works("sleep no logind\\nbattery none\\nlid none");
+    fake.finds(POWER, Verdict::NotChecked, unclear, "");
+    fake.take("/usr/bin/bach-power");
+    fake.finds(POWER, Verdict::NotChecked, unclear, "");
+}
+
+#[test]
+fn a_lid_or_a_button_that_the_system_kept_is_a_problem() {
+    let mut fake = Fake::healthy();
+    fake.works("sleep yes\\nbattery 83\\nlid system\\nbutton system");
+    fake.saves(&format!("{PLAIN}\n{LID_AND_BUTTON}"));
+    for says in [
+        "config.kdl says what closing the lid does, but the system",
+        "config.kdl says what the power button does, but the system",
+    ] {
+        fake.finds(POWER, Verdict::Problem, says, "start it again");
+    }
+    let menu = "bach-logout, is not installed";
+    fake.finds(POWER, Verdict::Problem, menu, "bach-logout");
+    fake.status = None;
+    fake.finds(POWER, Verdict::NotChecked, "who decides about the lid", "");
+}
+
+#[test]
+fn a_laptop_that_nobody_watches_is_a_warning_unless_another_program_does() {
+    let fake = Fake::healthy();
+    fake.works(OF_A_LAPTOP);
+    let says = "nothing warns you when the battery runs low";
+    fake.finds(
+        POWER,
+        Verdict::Warning,
+        says,
+        "write `manage no` in power.kdl",
+    );
+    fake.put("/h/.config/bach/power.kdl", "version 1\nmanage no\n");
+    fake.says_nothing_of(says);
+    fake.finds(POWER, Verdict::Fine, "leaves the battery", "");
 }
 
 #[test]
@@ -3467,7 +3554,7 @@ fn a_wm_kdl_that_starts_no_bar_beside_bach_desktop_is_a_warning() {
     fake.says_nothing_of(says);
     fake.put(bar, "");
     let line = "autostart \"waybar\" \"--config\" \"/usr/share/bach/desktop/bar.jsonc\"";
-    fake.finds(FILES, Verdict::Warning, says, line);
+    fake.finds("Settings files", Verdict::Warning, says, line);
     for starts in [
         "autostart \"waybar\"",
         "autostart-always \"/usr/bin/quickshell\"",

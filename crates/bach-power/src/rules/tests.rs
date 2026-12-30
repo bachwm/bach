@@ -295,6 +295,7 @@ fn the_time_without_use_depends_on_the_charger() {
 #[test]
 fn a_zero_switches_each_thing_off() {
     let never = Power {
+        manage: true,
         on_battery_after_minutes: 0,
         on_the_charger_after_minutes: 0,
         low: 0,
@@ -312,5 +313,22 @@ fn a_zero_switches_each_thing_off() {
     bench.rules.follow(never);
     assert_eq!(bench.does(true), Some(Due::TakeBack));
     bench.passes(60);
+    assert_eq!(bench.does(true), None);
+}
+
+#[test]
+fn who_leaves_it_to_another_program_gets_no_warning_and_no_sleep() {
+    let nothing = Power {
+        manage: false,
+        ..Power::default()
+    };
+    let mut bench = Bench::new(nothing);
+    bench.rules.unused(true);
+    assert_eq!(bench.at(battery(3)), None);
+    assert_eq!(bench.rules.wants(), None);
+    bench.rules.follow(Power::default());
+    assert_eq!(bench.at(battery(10)), warns(Level::Low, 10));
+    bench.rules.follow(nothing);
+    assert_eq!(bench.does(true), Some(Due::TakeBack));
     assert_eq!(bench.does(true), None);
 }
