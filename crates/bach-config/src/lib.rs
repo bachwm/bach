@@ -306,6 +306,7 @@ impl Manager {
 pub struct Settings {
     pub grace_period_ms: Option<u64>,
     pub screens_off_after_minutes: Option<u64>,
+    pub screens_off_on_battery_after_minutes: Option<u64>,
     pub names: Vec<Name>,
     pub outputs: Vec<Output>,
     pub main_screen: Vec<String>,
@@ -514,6 +515,16 @@ fn whole(
         Value::Number(text) => text.parse::<u64>().ok().filter(|n| range.contains(n)),
         _ => None,
     })
+}
+
+fn screens_off_after(node: &Node, errors: &mut Errors<'_>) -> Option<u64> {
+    let expects = format!(
+        "`{}` takes one whole number from {} to {}, where 0 means never",
+        node.name,
+        SCREENS_OFF_AFTER_MINUTES_RANGE.start(),
+        SCREENS_OFF_AFTER_MINUTES_RANGE.end()
+    );
+    whole(node, &SCREENS_OFF_AFTER_MINUTES_RANGE, &expects, errors)
 }
 
 fn scale(value: &Value) -> Option<u32> {
@@ -1355,13 +1366,10 @@ fn settings(nodes: &[Node], errors: &mut Errors<'_>) -> Settings {
                 }
             }
             "screens-off-after-minutes" => {
-                let expects = format!(
-                    "`screens-off-after-minutes` takes one whole number from {} to {}, where 0 means never",
-                    SCREENS_OFF_AFTER_MINUTES_RANGE.start(),
-                    SCREENS_OFF_AFTER_MINUTES_RANGE.end()
-                );
-                settings.screens_off_after_minutes =
-                    whole(node, &SCREENS_OFF_AFTER_MINUTES_RANGE, &expects, errors);
+                settings.screens_off_after_minutes = screens_off_after(node, errors);
+            }
+            "screens-off-on-battery-after-minutes" => {
+                settings.screens_off_on_battery_after_minutes = screens_off_after(node, errors);
             }
             "x11-apps" => settings.x11_apps = one_word(node, &X11_APPS, errors),
             "lid-closed-panel" => {

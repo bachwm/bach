@@ -1360,6 +1360,7 @@ fn the_black_box_is_told_which_settings_were_used_where_they_came_from_and_why()
         power_button: Some(bach_config::PowerButton::Ask),
         under_load: Some(bach_config::UnderLoad::KeepAll),
         screens_off_after_minutes: None,
+        screens_off_on_battery_after_minutes: None,
         window_manager: Manager::Named(bach_config::Command {
             program: "/home/private-user/wm".to_string(),
             args: vec!["--private-flag".to_string()],

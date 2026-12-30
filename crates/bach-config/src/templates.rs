@@ -66,6 +66,7 @@ fn the_template_of_config_kdl_shows_every_setting() {
     let Settings {
         grace_period_ms,
         screens_off_after_minutes,
+        screens_off_on_battery_after_minutes,
         names,
         outputs,
         main_screen,
@@ -90,6 +91,10 @@ fn the_template_of_config_kdl_shows_every_setting() {
         (
             "screens-off-after-minutes",
             screens_off_after_minutes.is_some(),
+        ),
+        (
+            "screens-off-on-battery-after-minutes",
+            screens_off_on_battery_after_minutes.is_some(),
         ),
         ("name", !names.is_empty()),
         ("output", !outputs.is_empty()),

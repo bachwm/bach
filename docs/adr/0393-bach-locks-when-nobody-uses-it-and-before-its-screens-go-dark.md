@@ -1,6 +1,6 @@
 # 0393: Bach locks when nobody uses it and before its screens go dark
 
-Status: Accepted, partly superseded by 0500 (a docked laptop with its lid closed)
+Status: Accepted, partly superseded by 0500 (a docked laptop with its lid closed); since 0718 the picture gets darker half a minute before Bach locks by time
 
 ## Context
 

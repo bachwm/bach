@@ -60,11 +60,32 @@ pub struct Shown {
     pub ground: Ground,
     pub padlock: u8,
     pub help: Option<Help>,
+    pub dim: u8,
 }
 
 pub type Placed<'a, T> = Option<(&'a [Imported<T>], Onto)>;
 
 pub fn composed<R>(
+    frame: &mut R::Frame<'_, '_>,
+    (frames, shown, size): (u64, Shown, Size<i32, Physical>),
+    windows: Placed<'_, R::TextureId>,
+) -> Result<(Drawn, Mark), String>
+where
+    R: Rounds,
+    R::Error: Display,
+{
+    let picture = undimmed::<R>(frame, (frames, shown, size), windows)?;
+    if shown.dim > 0 {
+        let whole = Rectangle::from_size(size);
+        let veil = Color32F::new(0.0, 0.0, 0.0, f32::from(shown.dim) / 255.0);
+        frame
+            .draw_solid(whole, &[whole], veil)
+            .map_err(|e| format!("cannot make the frame darker: {e}"))?;
+    }
+    Ok(picture)
+}
+
+fn undimmed<R>(
     frame: &mut R::Frame<'_, '_>,
     (frames, shown, size): (u64, Shown, Size<i32, Physical>),
     windows: Placed<'_, R::TextureId>,
@@ -278,6 +299,23 @@ mod tests {
     }
 
     #[test]
+    fn a_dim_screen_shows_the_same_picture_darker() {
+        let shown = |dim| {
+            painted(Shown {
+                dim,
+                ..Shown::default()
+            })
+        };
+        for (bright, dim) in shown(0).into_iter().zip(shown(128)) {
+            let [parts @ .., opaque] = bright;
+            let half = |part: u8| i16::from(part) / 2;
+            let near = |(part, dim): (u8, u8)| (half(part) - i16::from(dim)).abs() <= 1;
+            assert!(parts.into_iter().zip(dim).all(near), "{bright:?}, {dim:?}");
+            assert_eq!(dim[3], opaque);
+        }
+    }
+
+    #[test]
     fn the_padlock_is_alone_on_black_and_upright_in_the_middle_whatever_the_turn() {
         let copied = Some(bach_model::Size {
             width: 900,
@@ -299,6 +337,7 @@ mod tests {
                     ground: Ground::Black,
                     padlock: 255,
                     help: None,
+                    dim: 0,
                 });
                 let lit: Vec<(i32, i32)> = (0..HIGH)
                     .flat_map(|y| (0..WIDE).map(move |x| (x, y)))

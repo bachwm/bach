@@ -1,21 +1,47 @@
 use std::collections::BTreeSet;
 use std::time::{Duration, Instant};
 
+use bach_config::Settings;
+
 use crate::control::{Holder, Overdue, Touch, What};
 
 pub const MINUTES: u64 = 10;
 const DARK_WHILE_LOCKED: Duration = Duration::from_secs(60);
+const DIM_BEFORE: Duration = Duration::from_secs(30);
+const DIMS_WITHIN: Duration = Duration::from_secs(1);
+const DIMMEST: u128 = 128;
+const ASKS_BEFORE: Duration = Duration::from_secs(40);
+const ASKS_EVERY: Duration = Duration::from_secs(60);
 const APART: Duration = Duration::from_millis(500);
 
-pub fn after(minutes: Option<u64>) -> Option<Duration> {
+fn after(minutes: Option<u64>) -> Option<Duration> {
     match minutes.unwrap_or(MINUTES) {
         0 => None,
         minutes => Some(Duration::from_secs(minutes.saturating_mul(60))),
     }
 }
 
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Waits {
+    usual: Option<Duration>,
+    on_battery: Option<Duration>,
+}
+
+impl Waits {
+    pub fn of(settings: &Settings) -> Waits {
+        let usual = settings.screens_off_after_minutes;
+        let on_battery = settings.screens_off_on_battery_after_minutes;
+        Waits {
+            usual: after(usual),
+            on_battery: after(on_battery.or(usual)),
+        }
+    }
+}
+
 struct Idle {
-    after: Option<Duration>,
+    waits: Waits,
+    on_battery: bool,
+    asked: Option<Instant>,
     since: Instant,
     unheld: Instant,
     locked: Option<Instant>,
@@ -23,9 +49,11 @@ struct Idle {
 }
 
 impl Idle {
-    fn new(after: Option<Duration>, now: Instant) -> Idle {
+    fn new(waits: Waits, now: Instant) -> Idle {
         Idle {
-            after,
+            waits,
+            on_battery: false,
+            asked: None,
             since: now,
             unheld: now,
             locked: None,
@@ -33,13 +61,16 @@ impl Idle {
         }
     }
 
-    fn waits(&self) -> Option<Duration> {
-        self.after
+    fn after(&self) -> Option<Duration> {
+        match self.on_battery {
+            true => self.waits.on_battery,
+            false => self.waits.usual,
+        }
     }
 
-    fn wait(&mut self, after: Option<Duration>, now: Instant) {
-        if after != self.after {
-            self.after = after;
+    fn wait(&mut self, waits: Waits, now: Instant) {
+        if waits != self.waits {
+            self.waits = waits;
             self.active(now);
         }
     }
@@ -51,12 +82,13 @@ impl Idle {
 
     fn held(&mut self, now: Instant) {
         self.since = now;
+        self.asked = None;
         self.off = false;
     }
 
     fn held_past(&self, now: Instant) -> Option<Duration> {
         let long = |since: Instant| now.saturating_duration_since(since);
-        (self.after).filter(|after| long(self.unheld) >= *after && long(self.since) < *after)
+        (self.after()).filter(|after| long(self.unheld) >= *after && long(self.since) < *after)
     }
 
     fn locked(&mut self, locked: bool, now: Instant) {
@@ -67,12 +99,29 @@ impl Idle {
         }
     }
 
-    fn due(&mut self, now: Instant) -> bool {
-        let unused = self.after.and_then(|after| self.since.checked_add(after));
+    fn dark_at(&self, after: Option<Duration>) -> Option<Instant> {
+        let unused = self.since.checked_add(after?)?;
         let locked = self
             .locked
             .and_then(|locked| locked.max(self.since).checked_add(DARK_WHILE_LOCKED));
-        let at = unused.map(|at| locked.map_or(at, |locked| locked.min(at)));
+        Some(locked.map_or(unused, |locked| locked.min(unused)))
+    }
+
+    fn asks_for_the_supply(&mut self, now: Instant) -> bool {
+        let Waits { usual, on_battery } = self.waits;
+        let lately = self.asked.is_some_and(|asked| now < asked + ASKS_EVERY);
+        if usual == on_battery || self.off || lately {
+            return false;
+        }
+        let dark = [usual, on_battery].map(|after| self.dark_at(after));
+        let first = dark.into_iter().flatten().min();
+        let is_near = first.is_some_and(|first| now + ASKS_BEFORE >= first);
+        self.asked = is_near.then_some(now);
+        is_near
+    }
+
+    fn due(&mut self, now: Instant) -> bool {
+        let at = self.dark_at(self.after());
         let reached = at.is_some_and(|at| now >= at);
         if reached && !self.off {
             self.off = true;
@@ -173,9 +222,9 @@ pub struct InUse<D> {
 }
 
 impl<D> InUse<D> {
-    pub fn new(screens_off_after: Option<Duration>, (now, boot): Moment) -> Self {
+    pub fn new(screens_wait: Waits, (now, boot): Moment) -> Self {
         Self {
-            screens: Idle::new(screens_off_after, now),
+            screens: Idle::new(screens_wait, now),
             unused: Unused::new(now, boot),
             unheld: Unheld::new(now, boot),
             touched: (Unused::new(now, boot), None),
@@ -184,11 +233,29 @@ impl<D> InUse<D> {
     }
 
     pub fn screens_go_off_after(&self) -> Option<Duration> {
-        self.screens.waits()
+        self.screens.after()
     }
 
-    pub fn screens_wait(&mut self, after: Option<Duration>, now: Instant) {
-        self.screens.wait(after, now);
+    pub fn screens_wait(&mut self, waits: Waits, now: Instant) {
+        self.screens.wait(waits, now);
+    }
+
+    pub fn asks_for_the_supply(&mut self, now: Instant) -> bool {
+        self.screens.asks_for_the_supply(now)
+    }
+
+    pub fn is_on_battery(&mut self, on_battery: bool) {
+        self.screens.on_battery = on_battery;
+    }
+
+    pub fn dimness(&self, lock: Option<Duration>, apps_hold: bool, at: Moment) -> u8 {
+        let dark = self.screens.dark_at(self.screens.after());
+        let dark = dark.map(|dark| dark.saturating_duration_since(at.0));
+        let lock = lock.map(|after| after.saturating_sub(self.unused(apps_hold, at)));
+        let next = dark.into_iter().chain(lock).min();
+        let dim = next.map_or(Duration::ZERO, |next| DIM_BEFORE.saturating_sub(next));
+        let part = dim.min(DIMS_WITHIN).as_millis() * DIMMEST / DIMS_WITHIN.as_millis();
+        u8::try_from(part).unwrap_or(u8::MAX)
     }
 
     pub fn screens_begin_anew(&mut self, now: Instant) {
@@ -270,6 +337,13 @@ mod tests {
 
     const MINUTE: Duration = Duration::from_secs(60);
 
+    fn waits(minutes: Option<u64>) -> Waits {
+        Waits::of(&Settings {
+            screens_off_after_minutes: minutes,
+            ..Settings::default()
+        })
+    }
+
     #[test]
     fn with_no_setting_the_screens_go_off_after_ten_minutes_and_zero_is_never() {
         assert_eq!(after(None), Some(10 * MINUTE));
@@ -281,7 +355,7 @@ mod tests {
     #[test]
     fn the_screens_go_off_once_when_the_time_has_passed_and_use_starts_the_clock_again() {
         let start = Instant::now();
-        let mut idle = Idle::new(after(Some(2)), start);
+        let mut idle = Idle::new(waits(Some(2)), start);
         assert!(!idle.due(start + MINUTE));
         idle.active(start + MINUTE);
         assert!(!idle.due(start + 2 * MINUTE));
@@ -332,7 +406,7 @@ mod tests {
     fn what_used_the_machine_last_is_known_and_the_time_since_goes_on_in_a_sleep() {
         let start = Instant::now();
         let boot = Duration::from_secs(9_000);
-        let mut in_use: InUse<&str> = InUse::new(None, (start, Some(boot)));
+        let mut in_use: InUse<&str> = InUse::new(waits(Some(0)), (start, Some(boot)));
         assert_eq!(in_use.last_touch((start, Some(boot))).1, None);
         let used = start + 3 * MINUTE;
         let by = (Touch::Key, "a keyboard");
@@ -357,7 +431,7 @@ mod tests {
             Left {
                 start,
                 lock: after(Some(lock.unwrap_or(0))),
-                in_use: InUse::new(after(Some(screens)), (start, Some(BOOT))),
+                in_use: InUse::new(waits(Some(screens)), (start, Some(BOOT))),
             }
         }
 
@@ -475,7 +549,7 @@ mod tests {
     fn a_lock_brings_the_end_of_the_light_nearer_and_never_puts_it_off() {
         let start = Instant::now();
         let ended = |lock_after: Duration| {
-            let mut idle = Idle::new(after(Some(5)), start);
+            let mut idle = Idle::new(waits(Some(5)), start);
             (0..=600)
                 .map(Duration::from_secs)
                 .find(|passed| {
@@ -494,7 +568,7 @@ mod tests {
     #[test]
     fn at_a_lock_each_use_lights_the_screens_for_a_minute_and_the_opening_counts_as_use() {
         let start = Instant::now();
-        let mut idle = Idle::new(after(None), start);
+        let mut idle = Idle::new(waits(None), start);
         idle.locked(true, start);
         assert!(!idle.due(start + MINUTE / 2));
         idle.active(start + MINUTE / 2);
@@ -509,7 +583,7 @@ mod tests {
     #[test]
     fn screens_that_never_go_off_stay_on_at_a_lock_too() {
         let start = Instant::now();
-        let mut idle = Idle::new(None, start);
+        let mut idle = Idle::new(waits(Some(0)), start);
         idle.locked(true, start);
         assert!(!idle.due(start + 10_000 * MINUTE));
     }
@@ -517,16 +591,101 @@ mod tests {
     #[test]
     fn never_means_never_and_a_new_setting_starts_the_clock_again() {
         let start = Instant::now();
-        let mut idle = Idle::new(None, start);
+        let mut idle = Idle::new(waits(Some(0)), start);
         assert!(!idle.due(start + 10_000 * MINUTE));
-        idle.wait(after(Some(1)), start + 10_000 * MINUTE);
+        idle.wait(waits(Some(1)), start + 10_000 * MINUTE);
         assert!(!idle.due(start + 10_000 * MINUTE + MINUTE / 2));
         assert!(idle.due(start + 10_001 * MINUTE));
-        idle.wait(after(Some(1)), start + 10_002 * MINUTE);
+        idle.wait(waits(Some(1)), start + 10_002 * MINUTE);
         assert!(!idle.due(start + 10_002 * MINUTE));
-        idle.wait(after(Some(5)), start + 10_002 * MINUTE);
+        idle.wait(waits(Some(5)), start + 10_002 * MINUTE);
         assert!(!idle.due(start + 10_006 * MINUTE));
         assert!(idle.due(start + 10_007 * MINUTE));
+    }
+
+    #[test]
+    fn on_battery_the_screens_go_off_by_the_time_for_the_battery() {
+        let both = |usual, on_battery| {
+            Waits::of(&Settings {
+                screens_off_after_minutes: Some(usual),
+                screens_off_on_battery_after_minutes: on_battery,
+                ..Settings::default()
+            })
+        };
+        assert_eq!(both(7, None), waits(Some(7)));
+        let start = Instant::now();
+        let ends = |waits: Waits, on_battery: bool| {
+            let mut idle = Idle::new(waits, start);
+            let mut asked = Vec::new();
+            let dark = (0..1_200).find(|passed| {
+                let now = start + Duration::from_secs(*passed);
+                if idle.asks_for_the_supply(now) {
+                    asked.push(*passed);
+                    idle.on_battery = on_battery;
+                }
+                idle.due(now)
+            });
+            (dark, asked)
+        };
+        assert_eq!(ends(both(5, Some(2)), true), (Some(120), vec![80]));
+        let asked = vec![80, 140, 200, 260];
+        assert_eq!(ends(both(5, Some(2)), false), (Some(300), asked));
+        assert_eq!(ends(both(0, Some(2)), true).0, Some(120));
+        assert_eq!(ends(both(0, Some(2)), false).0, None);
+        assert_eq!(ends(both(5, Some(0)), true).0, None);
+        assert_eq!(ends(both(5, Some(5)), true), (Some(300), Vec::new()));
+        assert_eq!(ends(both(5, None), true), (Some(300), Vec::new()));
+    }
+
+    #[test]
+    fn who_uses_the_computer_is_asked_nothing_until_it_is_unused_again() {
+        let start = Instant::now();
+        let mut idle = Idle::new(waits(Some(5)), start);
+        idle.waits.on_battery = after(Some(1));
+        let at = |seconds| start + Duration::from_secs(seconds);
+        assert!(!idle.asks_for_the_supply(at(19)));
+        assert!(idle.asks_for_the_supply(at(20)));
+        idle.active(at(21));
+        assert!(!idle.asks_for_the_supply(at(40)));
+        assert!(idle.asks_for_the_supply(at(41)));
+        assert!(!idle.asks_for_the_supply(at(42)));
+    }
+
+    #[test]
+    fn the_picture_gets_darker_half_a_minute_before_the_screens_go_off() {
+        let start = Instant::now();
+        let mut in_use: InUse<()> = InUse::new(waits(Some(2)), (start, None));
+        let at = |ms: u64| (start + Duration::from_millis(ms), None);
+        let dimness = |in_use: &InUse<()>, ms| in_use.dimness(None, true, at(ms));
+        let seen = [89_000, 90_000, 90_500, 91_000, 119_000].map(|ms| dimness(&in_use, ms));
+        assert_eq!(seen, [0, 0, 64, 128, 128]);
+        in_use.touched((Touch::Key, ()), at(100_000));
+        assert_eq!(dimness(&in_use, 100_001), 0);
+        in_use.held_on(at(180_000));
+        assert_eq!(dimness(&in_use, 215_000), 0, "a film plays");
+        in_use.locked(true, true, at(220_000));
+        assert_eq!(dimness(&in_use, 249_000), 0);
+        assert_eq!(dimness(&in_use, 251_000), 128, "at a lock too");
+        let never: InUse<()> = InUse::new(waits(Some(0)), (start, None));
+        assert_eq!(dimness(&never, 90_000_000), 0);
+    }
+
+    #[test]
+    fn the_picture_gets_darker_before_a_lock_that_comes_by_itself_too() {
+        let start = Instant::now();
+        let mut in_use: InUse<()> = InUse::new(waits(Some(10)), (start, None));
+        let at = |seconds: u64| (start + Duration::from_secs(seconds), None);
+        let lock = Some(5 * MINUTE);
+        assert_eq!(in_use.dimness(lock, true, at(269)), 0);
+        assert_eq!(in_use.dimness(lock, true, at(271)), 128);
+        assert_eq!(in_use.dimness(None, true, at(271)), 0, "it never locks");
+        in_use.held_on(at(270));
+        assert_eq!(in_use.dimness(lock, true, at(271)), 0, "a film plays");
+        assert_eq!(
+            in_use.dimness(lock, false, at(271)),
+            128,
+            "and does not count"
+        );
     }
 
     #[test]

@@ -106,21 +106,37 @@ fn a_computer_shows_only_what_it_has_and_what_bach_does() {
     assert!(dims(&laptop) && !dims(&undimmed));
     laptop.set.insert("manage", "no".to_owned());
     let by_bach_itself = [
+        "screens-off-on-battery-after-minutes",
+        "screens-off-after-minutes",
         "lid-closed-on-battery",
         "lid-closed-on-charger",
-        "screens-off-after-minutes",
         "lid-closed-with-monitors",
         "power-button",
     ];
     assert_eq!(names(&laptop), by_bach_itself);
     let stopped = power(&LAPTOP.replace("runs yes", "runs no"));
     assert_eq!(names(&stopped), by_bach_itself);
-    let without_a_lid = ["screens-off-after-minutes", "power-button"];
+    let everywhere = ["screens-off-after-minutes", "power-button"];
     let desktop = ["profile-on-charger", "sleep-on-charger-after-minutes"]
         .iter()
-        .chain(&without_a_lid);
+        .chain(&everywhere);
     assert!(names(&power(DESKTOP)).iter().eq(desktop));
-    assert_eq!(names(&Power::default()), without_a_lid);
+    assert_eq!(names(&Power::default()), everywhere);
+}
+
+#[test]
+fn the_screens_go_off_on_battery_as_on_the_charger_until_a_time_of_its_own_is_set() {
+    let mut laptop = power(LAPTOP);
+    let both = |power: &Power| {
+        [&SCREENS_OFF_ON_BATTERY, &SCREENS_OFF].map(|one| power.value(one).to_owned())
+    };
+    assert_eq!(both(&laptop), ["10", "10"]);
+    laptop.set.insert(SCREENS_OFF.name, "30".to_owned());
+    assert_eq!(both(&laptop), ["30", "30"]);
+    laptop
+        .set
+        .insert(SCREENS_OFF_ON_BATTERY.name, "5".to_owned());
+    assert_eq!(both(&laptop), ["5", "30"]);
 }
 
 #[test]

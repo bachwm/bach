@@ -169,6 +169,7 @@ version 1
 /-lid-closed-panel off
 
 // The screens go dark after so many minutes in which nobody used the
-// computer, up to 1440. 0 is never.
+// computer, up to 1440. 0 is never. Half a minute before, the picture gets
+// darker.
 
 /-screens-off-after-minutes 10

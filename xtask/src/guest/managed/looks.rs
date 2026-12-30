@@ -235,6 +235,10 @@ impl Shot {
         })
     }
 
+    fn brightest(&self) -> u8 {
+        self.pixels.iter().copied().max().unwrap_or(0)
+    }
+
     fn at(&self, (x, y): (usize, usize)) -> Option<Rgb> {
         let row = self
             .pixels
@@ -417,6 +421,10 @@ fn shot(bach: &Path) -> Result<Shot, String> {
     let path = Path::new(SHOTS).join(SHOT);
     let png = fs::read(&path).map_err(|e| format!("cannot read {}: {e}", path.display()))?;
     Shot::read(&png)
+}
+
+pub fn brightest(bach: &Path) -> Result<u8, String> {
+    shot(bach).map(|shot| shot.brightest())
 }
 
 fn seen(bach: &Path, what: &str, problems: impl Fn(&Shot) -> Vec<String>) -> Result<(), String> {

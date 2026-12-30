@@ -1205,6 +1205,7 @@ mod tests {
             ground: Ground::Numbered,
             padlock: 0,
             help: None,
+            dim: 0,
         }
     }
 
