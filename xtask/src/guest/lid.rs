@@ -17,8 +17,9 @@ const PULLED_OUT_AND_GIVEN_UP: Duration = Duration::from_secs(12);
 const STILL_HELD_FOR: Duration = Duration::from_secs(3);
 const THE_LID_SLEEPS: &str = "lid-closed-on-battery sleep\nlid-closed-on-charger sleep\n";
 const THE_BUTTON_SLEEPS: &str = "power-button sleep\n";
+const JUST_PULLED_OUT: &str = "the only monitor was pulled out a moment ago";
 const ALONE: &str = "the lid is closed and no monitor is left beside it";
-const RESTED_AND_GIVEN_UP: Duration = Duration::from_secs(45);
+const RESTS_AFTER_A_WAKE_UP: Duration = Duration::from_secs(32);
 const POWER_BUTTON: &str = "116";
 const PRESSED_AGAIN_AFTER: Duration = Duration::from_secs(1);
 const PLUGGED: &str = r#"
@@ -113,12 +114,11 @@ fn opening_lights_the_screens(bach: &Path, lid: &mut Lid, left: &Asked) -> Resul
 
 fn a_pulled_out_monitor_gives_the_lid_back(logind: &StandIn, left: &Asked) -> Result<(), String> {
     plug(&[(0, false)])?;
-    let when = "the only monitor was pulled out a moment ago";
     match left.lock(STILL_HELD_FOR) {
         Lock::Held => {}
         end => {
             return Err(format!(
-                "{when}: bach gave the lid back to logind at once: {end:?}"
+                "{JUST_PULLED_OUT}: bach gave the lid back to logind at once: {end:?}"
             ));
         }
     }
@@ -138,6 +138,7 @@ pub fn closed_beside_a_monitor(
     bach: &Path,
     logind: &StandIn,
     settings: &str,
+    woke: Instant,
 ) -> Result<(), String> {
     no_more(logind, "on a machine without a lid")?;
     let mut lid = Lid::plugged()?;
@@ -163,7 +164,7 @@ pub fn closed_beside_a_monitor(
     say(
         "vm-guest: Bach kept logind from the closed lid while a monitor was plugged in, and opening the lid lit the dark screens",
     );
-    sleeps_by_the_settings(bach, logind, &left, settings)
+    sleeps_by_the_settings(bach, logind, &left, settings, woke)
 }
 
 fn sleeps_by_the_settings(
@@ -171,6 +172,7 @@ fn sleeps_by_the_settings(
     logind: &StandIn,
     beside_a_monitor: &Asked,
     settings: &str,
+    woke: Instant,
 ) -> Result<(), String> {
     let when = "the settings say what a closed lid does";
     let mut settings = format!("{settings}{THE_LID_SLEEPS}");
@@ -179,9 +181,12 @@ fn sleeps_by_the_settings(
     if beside_a_monitor.lock(SETTLE) == Lock::Held {
         return Err(format!("{when}: bach holds two locks for the lid"));
     }
+    sleep(RESTS_AFTER_A_WAKE_UP.saturating_sub(woke.elapsed()));
     logind.told(&[], POLL, "the lid is closed beside a monitor")?;
     plug(&[(0, false)])?;
-    logind.told(&[Told::Suspend], RESTED_AND_GIVEN_UP, ALONE)?;
+    sleep(STILL_HELD_FOR);
+    logind.told(&[], POLL, JUST_PULLED_OUT)?;
+    logind.told(&[Told::Suspend], PULLED_OUT_AND_GIVEN_UP, ALONE)?;
     plug(&[(0, true)])?;
     window_drawn(bach)?;
     let when = "the settings say what the power button does";

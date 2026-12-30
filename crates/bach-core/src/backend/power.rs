@@ -49,14 +49,20 @@ impl<C: Fn() -> Duration> Until<C> {
     }
 }
 
-pub fn asks<T>(address: Option<String>, power: Power, on: Supply, tell: T) -> Result<(), String>
+pub fn asks<T>(
+    address: Option<String>,
+    power: Power,
+    on: Supply,
+    still: impl Fn() -> bool + Send + 'static,
+    tell: T,
+) -> Result<(), String>
 where
     T: FnOnce(Result<(), Undone>) + Send + 'static,
 {
     let until = Until::after(ANSWER_WITHIN, since_boot);
     Builder::new()
         .name("bach-power".to_string())
-        .spawn(move || tell(answered(address.as_deref(), power, on, &until)))
+        .spawn(move || tell(answered(address.as_deref(), power, on, &still, &until)))
         .map(drop)
         .map_err(|e| format!("cannot start the thread that asks logind: {e}"))
 }
@@ -65,10 +71,11 @@ fn answered(
     address: Option<&str>,
     power: Power,
     on: Supply,
+    still: &impl Fn() -> bool,
     until: &Until<impl Fn() -> Duration>,
 ) -> Result<(), Undone> {
     let is_sent = Cell::new(false);
-    let asks = passes_on(address, power, on, until, &is_sent);
+    let asks = passes_on(address, power, on, still, until, &is_sent);
     match zbus::block_on(before(until, asks)) {
         Ok(Some(answer)) => answer,
         Ok(None) if is_sent.get() => Err(Undone::Unsure(LATE.to_string())),
@@ -139,6 +146,7 @@ async fn passes_on(
     address: Option<&str>,
     power: Power,
     on: Supply,
+    still: &impl Fn() -> bool,
     until: &Until<impl Fn() -> Duration>,
     is_sent: &Cell<bool>,
 ) -> Result<(), Undone> {
@@ -148,7 +156,8 @@ async fn passes_on(
         Power::Off => "PowerOff",
     };
     let bus = connect(address).await.map_err(Undone::Refused)?;
-    if on != Supply::Any && on != supply(&bus).await.map_err(Undone::Refused)? {
+    let is_on = on == Supply::Any || on == supply(&bus).await.map_err(Undone::Refused)?;
+    if !is_on || !still() {
         return Ok(());
     }
     let may_ask_for_a_password = false;
@@ -277,11 +286,15 @@ mod tests {
 
     fn asked(bus: &Bus, power: Power, on: Supply) -> Result<(), Undone> {
         let (tell, done) = channel();
-        asks(Some(bus.address()), power, on, move |answer| {
+        asks(Some(bus.address()), power, on, always, move |answer| {
             tell.send(answer).unwrap();
         })
         .unwrap();
         done.recv_timeout(SOON).unwrap()
+    }
+
+    fn always() -> bool {
+        true
     }
 
     fn refused(answer: Result<(), Undone>) -> String {
@@ -319,6 +332,23 @@ mod tests {
     }
 
     #[test]
+    fn a_sleep_whose_reason_is_gone_by_then_is_not_asked_for() {
+        let bus = Bus::start(folder());
+        let (_connection, heard) = logind(&bus, Says::Yes);
+        for on in [Any, Battery] {
+            let answer = answered(
+                Some(&bus.address()),
+                Power::Sleep,
+                on,
+                &|| false,
+                &within(SOON),
+            );
+            assert_eq!(answer, Ok(()));
+        }
+        assert!(heard.try_recv().is_err());
+    }
+
+    #[test]
     fn a_logind_that_refuses_or_is_not_there_did_not_do_it() {
         let bus = Bus::start(folder());
         let gone = refused(asked(&bus, Power::Off, Any));
@@ -328,7 +358,13 @@ mod tests {
         assert!(why.contains("not you"), "{why}");
         drop(bus);
         let nowhere = address(&folder());
-        let why = refused(answered(Some(&nowhere), Power::Sleep, Any, &within(SOON)));
+        let why = refused(answered(
+            Some(&nowhere),
+            Power::Sleep,
+            Any,
+            &always,
+            &within(SOON),
+        ));
         assert!(why.starts_with("cannot connect to the system bus"), "{why}");
     }
 
@@ -336,13 +372,25 @@ mod tests {
     fn a_logind_that_heard_it_and_does_not_answer_may_still_do_it() {
         let mut bus = Bus::start(folder());
         let (_connection, heard) = logind(&bus, Says::Nothing);
-        let answer = answered(Some(&bus.address()), Power::Off, Any, &within(A_MOMENT));
+        let answer = answered(
+            Some(&bus.address()),
+            Power::Off,
+            Any,
+            &always,
+            &within(A_MOMENT),
+        );
         assert_eq!(answer, Err(Undone::Unsure(LATE.to_string())));
         assert_eq!(heard.try_recv(), Ok(("PowerOff".to_string(), false)));
         let (tell, done) = channel();
-        asks(Some(bus.address()), Power::Sleep, Any, move |answer| {
-            tell.send(answer).unwrap();
-        })
+        asks(
+            Some(bus.address()),
+            Power::Sleep,
+            Any,
+            always,
+            move |answer| {
+                tell.send(answer).unwrap();
+            },
+        )
         .unwrap();
         heard.recv_timeout(SOON).unwrap();
         bus.stop();
@@ -370,7 +418,7 @@ mod tests {
         assert_eq!(zbus::block_on(before(&over, work)), Ok(None));
         assert!(!begun);
         let nowhere = address(&folder());
-        let why = refused(answered(Some(&nowhere), Power::Off, Any, &over));
+        let why = refused(answered(Some(&nowhere), Power::Off, Any, &always, &over));
         assert_eq!(why, LATE);
     }
 
@@ -416,7 +464,7 @@ mod tests {
         let at = address(&slow);
         std::thread::spawn(move || {
             let until = Until::after(ANSWER_WITHIN, boot);
-            tell.send(answered(Some(&at), Power::Restart, Any, &until))
+            tell.send(answered(Some(&at), Power::Restart, Any, &always, &until))
         });
         let near = comes_to(&door, &done);
         slept.store(asleep.as_secs(), Ordering::Release);
@@ -459,7 +507,13 @@ mod tests {
         let folder = folder();
         let mute = UnixListener::bind(folder.join("bus")).unwrap();
         let begun = Instant::now();
-        let answer = answered(Some(&address(&folder)), Power::Off, Any, &within(A_MOMENT));
+        let answer = answered(
+            Some(&address(&folder)),
+            Power::Off,
+            Any,
+            &always,
+            &within(A_MOMENT),
+        );
         assert_eq!(answer, Err(Undone::Refused(LATE.to_string())));
         assert!(begun.elapsed() < SOON);
         drop(mute);

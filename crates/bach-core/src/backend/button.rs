@@ -43,7 +43,8 @@ impl Button {
     }
 
     pub fn key(&self, code: u32, pressed: bool, lit: bool, locked: bool, now: Instant) -> Press {
-        let deed = match self.does.filter(|_| code == CODE) {
+        let is_ours = code == CODE && pressed && self.asks.are_granted();
+        let deed = match self.does.filter(|_| is_ours) {
             None | Some(PowerButton::Nothing) => return Press::PassesOn,
             Some(PowerButton::Ask) if !locked => Deed::Menu,
             Some(PowerButton::Ask | PowerButton::Sleep) => Deed::Power(Power::Sleep),
@@ -51,7 +52,7 @@ impl Button {
             Some(PowerButton::ShutDown) => Deed::Power(Power::Off),
         };
         let rests = self.rests_until.is_some_and(|until| now < until);
-        if pressed && lit && !rests {
+        if lit && !rests {
             Press::Does(deed)
         } else {
             Press::Swallowed
@@ -77,6 +78,9 @@ mod tests {
     fn button(does: Option<PowerButton>) -> Button {
         let mut button = Button::default();
         button.takes(does);
+        if let Some(wishes) = button.asks_logind() {
+            wishes.are_granted(true);
+        }
         button
     }
 
@@ -100,17 +104,36 @@ mod tests {
     }
 
     #[test]
-    fn a_press_on_dark_screens_and_letting_go_do_nothing_and_no_app_hears_them() {
+    fn a_press_on_dark_screens_does_nothing_and_no_app_hears_it() {
         for does in EVERY {
             let nothing = match does {
                 None | Some(PowerButton::Nothing) => Press::PassesOn,
                 Some(_) => Press::Swallowed,
             };
-            for (pressed, lit) in [(true, false), (false, true), (false, false)] {
-                let press = button(does).key(CODE, pressed, lit, false, Instant::now());
-                assert_eq!(press, nothing);
-            }
+            let press = button(does).key(CODE, true, false, false, Instant::now());
+            assert_eq!(press, nothing);
         }
+    }
+
+    #[test]
+    fn letting_go_passes_on_so_no_app_hears_a_key_that_stays_down() {
+        for does in EVERY {
+            let let_go = button(does).key(CODE, false, true, false, Instant::now());
+            assert_eq!(let_go, Press::PassesOn);
+        }
+    }
+
+    #[test]
+    fn the_button_is_logind_s_alone_until_logind_leaves_it_to_bach() {
+        let mut button = Button::default();
+        button.takes(Some(PowerButton::Sleep));
+        let wishes = button.asks_logind().unwrap();
+        let press = || button.key(CODE, true, true, false, Instant::now());
+        assert_eq!(press(), Press::PassesOn);
+        wishes.are_granted(true);
+        assert_eq!(press(), Press::Does(SLEEP));
+        wishes.are_granted(false);
+        assert_eq!(press(), Press::PassesOn);
     }
 
     #[test]
@@ -127,9 +150,10 @@ mod tests {
     #[test]
     fn every_other_key_passes_on_and_logind_is_asked_only_with_a_setting() {
         for does in EVERY {
-            let mut button = button(does);
-            let press = button.key(CODE - 1, true, true, false, Instant::now());
+            let press = button(does).key(CODE - 1, true, true, false, Instant::now());
             assert_eq!(press, Press::PassesOn);
+            let mut button = Button::default();
+            button.takes(does);
             assert_eq!(button.asks_logind().is_some(), does.is_some());
         }
     }

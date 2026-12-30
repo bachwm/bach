@@ -1516,7 +1516,7 @@ name = "the power button does nothing"
 file = "crates/bach-core/src/backend/tty.rs"
 says = "nobody heard the keys [\"116\"] of the test's keyboard"
 first = "--unused"
-find = "            Deed::Power(power) => self.passes_on(power, Supply::Any),"
+find = "            Deed::Power(power) => self.passes_on(power, Supply::Any, || true),"
 replace = "            Deed::Power(_) => {}"
 
 [[bug]]

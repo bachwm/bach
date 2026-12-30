@@ -1,6 +1,7 @@
 use std::future::poll_fn;
 use std::os::fd::OwnedFd;
 use std::pin::{Pin, pin};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::task::{Poll, Waker};
 use std::time::{Duration, Instant};
@@ -55,6 +56,13 @@ pub enum Notice {
 }
 
 impl Notice {
+    pub fn recorded(&self) -> String {
+        match self {
+            Notice::Failed(wish, _) => format!("logind does not leave {} to Bach", wish.whose()),
+            Notice::Held(_) | Notice::LeftTo(_) => self.shown(),
+        }
+    }
+
     pub fn shown(&self) -> String {
         match self {
             Notice::Held(Wish::Docked) => KEPT.to_string(),
@@ -66,7 +74,7 @@ impl Notice {
                 "{why}; with the lid closed the machine may go to sleep when the screens go off; Bach asks again"
             ),
             Notice::Failed(wish, why) => format!(
-                "{why}; until then {} also does what logind's settings say; Bach asks again",
+                "{why}; until then {} does what logind's settings say; Bach asks again",
                 wish.whose()
             ),
         }
@@ -80,6 +88,7 @@ pub struct Lid {
     dark: bool,
     does: Option<(LidClosed, LidClosed)>,
     rests_until: Option<Instant>,
+    closed_alone: Arc<AtomicBool>,
     asks: Asks,
 }
 
@@ -126,7 +135,13 @@ impl Lid {
         self.rests_until = Some(now + RESTS);
     }
 
+    pub fn still_closed_alone(&self) -> impl Fn() -> bool + Send + 'static {
+        let closed_alone = self.closed_alone.clone();
+        move || closed_alone.load(Ordering::Relaxed)
+    }
+
     pub fn wants_sleep(&mut self, closed_alone: bool, now: Instant) -> Option<Supply> {
+        self.closed_alone.store(closed_alone, Ordering::Relaxed);
         let supply = match self.does? {
             (LidClosed::Sleep, LidClosed::Sleep) => Supply::Any,
             (LidClosed::Sleep, LidClosed::StayAwake) => Supply::Battery,
@@ -157,11 +172,16 @@ impl Asks {
         let first = wish.is_some() && !std::mem::replace(&mut self.began, true);
         first.then(|| self.told.clone())
     }
+
+    pub fn are_granted(&self) -> bool {
+        self.told.held().granted
+    }
 }
 
 #[derive(Default)]
 struct Wanted {
     wish: Option<Wish>,
+    granted: bool,
     waker: Option<Waker>,
 }
 
@@ -178,6 +198,10 @@ impl Wishes {
         if let Some(waker) = waker {
             waker.wake();
         }
+    }
+
+    pub fn are_granted(&self, granted: bool) {
+        self.held().granted = granted;
     }
 
     fn now(&self) -> Option<Wish> {
@@ -226,6 +250,7 @@ fn serve(
         let Err(why) = zbus::block_on(follow(address, wishes, tell, &mut answered)) else {
             return;
         };
+        wishes.are_granted(false);
         if answered {
             wait = FIRST_RETRY;
             reported = false;
@@ -256,6 +281,7 @@ async fn follow(
                 Some((wish, logind)) => Some((wish, asked(&asking, logind, wish).await?)),
                 None => None,
             };
+            wishes.are_granted(matches!(answer, Some((_, Answer::Lock { .. }))));
             let notice = match &answer {
                 Some((wish, Answer::Lock { .. })) => Some(Notice::Held(*wish)),
                 Some((_, Answer::LeftTo(action))) => Some(Notice::LeftTo(action.clone())),
@@ -555,6 +581,23 @@ mod tests {
     }
 
     #[test]
+    fn a_logind_that_comes_back_and_refuses_has_the_power_button_again() {
+        let bus = Bus::start(folder());
+        let logind = FakeLogind::start(&bus, "ignore");
+        let (wishes, notices) = asks(&bus);
+        wishes.is(Some(PowerButton));
+        assert_eq!(notices.recv_timeout(SOON), Ok(Notice::Held(PowerButton)));
+        assert!(wishes.held().granted);
+        logind.refuses(true);
+        logind.comes_back();
+        assert!(matches!(
+            notices.recv_timeout(SOON),
+            Ok(Notice::Failed(PowerButton, _))
+        ));
+        assert!(!wishes.held().granted);
+    }
+
+    #[test]
     fn a_logind_that_comes_back_is_asked_again() {
         let bus = Bus::start(folder());
         let logind = FakeLogind::start(&bus, "ignore");
@@ -628,6 +671,25 @@ mod tests {
             assert_eq!(lid.wants_sleep(false, Instant::now()), None);
             assert_eq!(lid.wants_sleep(true, Instant::now()), wanted);
         }
+    }
+
+    #[test]
+    fn a_lid_that_opens_calls_off_the_sleep_that_was_not_asked_for_yet() {
+        let mut lid = lid(Some(LidClosed::Sleep), None);
+        assert!(lid.wants_sleep(true, Instant::now()).is_some());
+        let still = lid.still_closed_alone();
+        assert!(still());
+        assert_eq!(lid.wants_sleep(false, Instant::now()), None);
+        assert!(!still());
+    }
+
+    #[test]
+    fn why_logind_refused_is_shown_and_not_recorded() {
+        let refused = Notice::Failed(PowerButton, "no, says /usr/bin/x".to_string());
+        assert!(refused.shown().contains("/usr/bin/x"));
+        let recorded = "logind does not leave the power button to Bach";
+        assert_eq!(refused.recorded(), recorded);
+        assert_eq!(Notice::Held(Docked).recorded(), KEPT);
     }
 
     #[test]

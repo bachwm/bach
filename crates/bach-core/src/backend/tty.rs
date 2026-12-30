@@ -2113,7 +2113,7 @@ impl State {
         if let Some(end) = end {
             self.finish(Reason::Login(end));
         } else if let Some(power) = power {
-            self.passes_on(power, Supply::Any);
+            self.passes_on(power, Supply::Any, || true);
         }
     }
 
@@ -2135,9 +2135,9 @@ impl State {
         );
     }
 
-    fn passes_on(&mut self, power: Power, on: Supply) {
+    fn passes_on(&mut self, power: Power, on: Supply, still: impl Fn() -> bool + Send + 'static) {
         let tell = self.powers.clone();
-        let asked = power::asks(None, power, on, move |answer| {
+        let asked = power::asks(None, power, on, still, move |answer| {
             let _ = tell.send(answer);
         });
         if let Err(why) = asked {
@@ -2644,7 +2644,7 @@ impl State {
         self.card.remark(PRESSED);
         match deed {
             Deed::Menu => self.life_with(|life, _, _| life.opens_the_menu()),
-            Deed::Power(power) => self.passes_on(power, Supply::Any),
+            Deed::Power(power) => self.passes_on(power, Supply::Any, || true),
             Deed::Dark => {
                 self.goes_dark(now, PRESSED);
             }
@@ -2851,7 +2851,7 @@ impl State {
         let closed_alone = self.driver.lid_is_closed() && !docked;
         let here = self.card.seat_active && !self.sleeping;
         if let Some(on) = self.lid.wants_sleep(closed_alone && here, now) {
-            self.passes_on(Power::Sleep, on);
+            self.passes_on(Power::Sleep, on, self.lid.still_closed_alone());
         }
     }
 
@@ -2860,7 +2860,7 @@ impl State {
         self.handle
             .insert_source(words, |told, (), state| {
                 if let Told::Msg(word) = told {
-                    state.card.remark(&word.shown());
+                    state.card.remark_shown_as(&word.recorded(), &word.shown());
                 }
             })
             .map_err(|e| {
@@ -3590,6 +3590,7 @@ impl State {
                 self.wakes();
             }
         } else if found {
+            self.lid_and_button_rest();
             self.life_with(Life::slept);
             self.greeting_with(Greeting::woke);
             self.heard = true;

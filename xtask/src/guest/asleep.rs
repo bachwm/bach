@@ -199,7 +199,7 @@ fn lives(bach: &Path, child: &mut Child, logind: &StandIn) -> Result<(), String>
     gone(before).map_err(|_| format!("{when}: lock program {before} still runs"))?;
     sleep(A_NEXT_ONE_WOULD_HAVE_IT);
     locked_while_it_sleeps(bach, when)?;
-    logind.announce(false)?;
+    let woke = logind.announce(false)?;
     let after = locked_after(bach, Some(before), false, when)?;
     let _lock = waiting_after_wake(logind, SETTLE, STEADY)?;
     unlocks()?;
@@ -220,7 +220,7 @@ fn lives(bach: &Path, child: &mut Child, logind: &StandIn) -> Result<(), String>
     say(
         "vm-guest: Bach locked the session before a sleep, ended the lock program from before one and started another after the wake-up",
     );
-    lid::closed_beside_a_monitor(bach, logind, &settings()?)?;
+    lid::closed_beside_a_monitor(bach, logind, &settings()?, woke)?;
     app.answered("the lid was closed, its monitor pulled out and put back")?;
     app.stop()
 }

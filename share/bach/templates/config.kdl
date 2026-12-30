@@ -323,7 +323,8 @@ version 1
 //
 // While the screens are dark, the button only lights them. While the session
 // is locked, `ask` means `sleep`. Without this line the system decides, and
-// most computers shut down at once. Example:
+// most computers shut down at once. With it, the system's own settings for the
+// button count no more, also not the one for a long press. Example:
 
 /-power-button ask
 
