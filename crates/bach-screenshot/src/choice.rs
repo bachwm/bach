@@ -138,7 +138,9 @@ impl Choice {
         let Some(drag) = self.drag.take() else {
             return false;
         };
-        if !drag.began && drag.over == Over::Rest {
+        if drag.began {
+            self.at = None;
+        } else if drag.over == Over::Rest {
             let under = self.pick.marked().and_then(|mark| self.around(mark));
             self.chosen = under.unwrap_or(self.chosen);
         }

@@ -277,12 +277,15 @@ impl Stage {
         runs
     }
 
-    pub(super) fn is_covered(&mut self) -> bool {
-        let whole = |screen: usize| {
+    pub(super) fn covered(&self) -> [bool; 2] {
+        [0, 1].map(|screen| {
             let wide = self.lit[screen].size.width.cast_signed();
             self.widths(screen).contains(&wide)
-        };
-        whole(0) && whole(1)
+        })
+    }
+
+    pub(super) fn is_covered(&mut self) -> bool {
+        self.covered() == [true; 2]
     }
 
     pub(super) fn makes_the_second_monitor_smaller(&mut self) {

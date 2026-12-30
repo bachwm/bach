@@ -151,7 +151,7 @@ impl Picking {
         assert_eq!(self.bach().heard, heard);
         assert_eq!(self.runs.join().unwrap(), Ok(()));
         self.stage.goes_on();
-        assert!(!self.stage.is_covered());
+        assert_eq!(self.stage.covered(), [false; 2]);
         self.stage
     }
 }

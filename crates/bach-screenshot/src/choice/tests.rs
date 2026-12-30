@@ -198,6 +198,18 @@ fn what_a_click_would_choose_is_told_only_beside_the_area() {
 }
 
 #[test]
+fn a_drag_that_began_on_a_window_and_ended_beside_its_area_marks_nothing() {
+    let mut choice = choosing(Chosen::Active);
+    choice.presses(0, (700.0, 400.0));
+    choice.moves(0, (1000.0, 1000.0));
+    assert!(choice.lets_go());
+    assert_eq!(choice.chosen(), part(0, area(700.0, 400.0, 300.0, 188.0)));
+    assert_eq!(choice.hovered(), None);
+    choice.moves(0, (1000.0, 1001.0));
+    assert_eq!(choice.hovered().map(|mark| mark.area), Some(LARGE));
+}
+
+#[test]
 fn the_active_monitor_is_shown_where_the_mouse_is() {
     let mut choice = choosing(Chosen::Active);
     let shown = |choice: &Choice| choice.shown().map(|mark| mark.screen);

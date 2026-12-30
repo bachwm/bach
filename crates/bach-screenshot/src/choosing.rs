@@ -282,7 +282,8 @@ impl Choosing {
     fn tells(&mut self) {
         let monitors = &self.monitors;
         let id = |screen: usize| Some(monitors.get(screen)?.as_ref()?.id);
-        if let Some(request) = self.choice.asks(id) {
+        let request = self.choice.asks(id);
+        if let Some(request) = request.filter(|_| self.ended.is_none()) {
             self.changed = true;
             self.says(&request);
         }

@@ -1,8 +1,9 @@
 use std::io::{BufRead, BufReader, Read, Write};
 use std::os::unix::net::UnixStream;
-use std::path::Path;
+use std::path::PathBuf;
 use std::time::Duration;
 
+use bach_window::{ONE, in_dots};
 use serde_json::Value;
 
 use crate::pick::{Area, Window};
@@ -31,19 +32,35 @@ pub struct State {
     pub area: Option<(u64, Option<Area>)>,
 }
 
-pub fn asked(socket: &Path, request: &str) -> Option<String> {
-    let mut line = UnixStream::connect(socket).ok()?;
-    line.set_read_timeout(Some(ANSWERS_WITHIN)).ok()?;
-    line.set_write_timeout(Some(ANSWERS_WITHIN)).ok()?;
-    let mut answers = BufReader::new(line.try_clone().ok()?);
-    let mut says = |asked: &str| {
-        line.write_all(format!("{asked}\n").as_bytes()).ok()?;
-        let mut answer = String::new();
-        let mut one = answers.by_ref().take(LONGEST);
-        (one.read_line(&mut answer).ok()? > 0).then_some(answer)
-    };
-    says(GREETS)?;
-    says(request)
+pub struct Bach {
+    socket: PathBuf,
+    greets: String,
+}
+
+impl Bach {
+    pub fn at(socket: PathBuf) -> Self {
+        Self {
+            socket,
+            greets: GREETS.to_owned(),
+        }
+    }
+
+    pub fn asked(&mut self, request: &str) -> Option<String> {
+        let mut line = UnixStream::connect(&self.socket).ok()?;
+        line.set_read_timeout(Some(ANSWERS_WITHIN)).ok()?;
+        line.set_write_timeout(Some(ANSWERS_WITHIN)).ok()?;
+        let mut answers = BufReader::new(line.try_clone().ok()?);
+        let mut says = |asked: &str| {
+            line.write_all(format!("{asked}\n").as_bytes()).ok()?;
+            let mut answer = String::new();
+            let mut one = answers.by_ref().take(LONGEST);
+            (one.read_line(&mut answer).ok()? > 0).then_some(answer)
+        };
+        let greeting = read(&says(&self.greets)?)?;
+        let run = greeting.get("run")?.as_str()?;
+        self.greets = format!("{GREETS} {run}");
+        says(request)
+    }
 }
 
 fn read(answer: &str) -> Option<Value> {
@@ -78,7 +95,10 @@ pub fn state(answer: &str) -> Option<State> {
     let tablets = state.get("tablets")?;
     let monitor = |told: &Value| {
         let shows = told.get("shows")?;
-        let side = |name: &str| u32::try_from(shows.get("mode")?.get(name)?.as_u64()?).ok();
+        let side = |name: &str| {
+            let dots = shows.get("mode")?.get(name)?.as_u64()?;
+            in_dots(u32::try_from(dots).ok()?, ONE)
+        };
         let (width, height) = (side("width")?, side("height")?);
         let on_its_side = matches!(shows.get("turned")?.as_str()?, "left" | "right");
         Some(Monitor {
@@ -115,13 +135,13 @@ pub fn state(answer: &str) -> Option<State> {
 }
 
 pub fn done(answer: Option<&str>) -> Result<(), String> {
-    let answer = answer.and_then(read).ok_or("Bach does not answer")?;
-    let refused = answer.get("refused");
-    let why = refused.map(|why| why.get("text").and_then(Value::as_str));
-    match why {
-        None => Ok(()),
-        Some(why) => Err(why.unwrap_or("Bach refused the drawing area").to_owned()),
+    let answer = answer.and_then(read).unwrap_or_default();
+    if answer.get("done").is_some() {
+        return Ok(());
     }
+    let refused = answer.get("refused");
+    let why = refused.and_then(|refused| refused.get("text")?.as_str());
+    Err(why.unwrap_or("Bach does not answer").to_owned())
 }
 
 #[cfg(test)]

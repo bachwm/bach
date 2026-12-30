@@ -176,6 +176,17 @@ fn giving_up_goes_back_only_when_something_was_changed() {
 }
 
 #[test]
+fn a_drag_that_ends_after_giving_up_changes_nothing_more() {
+    let mut picker = picker(TABLET, "null");
+    picker.clicks((50.0, 50.0));
+    picker.choosing.presses(0, (100.0, 100.0));
+    picker.choosing.has_the_mouse(0, (420.0, 300.0));
+    picker.choosing.gives_up();
+    picker.choosing.lets_go();
+    assert_eq!(picker.heard(), ["tablet area 3", "tablet revert"]);
+}
+
+#[test]
 fn a_press_on_the_bar_that_ends_elsewhere_does_nothing() {
     let mut picker = picker(TABLET, "null");
     let shape = picker.choosing.has_the_mouse(0, ON_THE_SAVE_BUTTON);

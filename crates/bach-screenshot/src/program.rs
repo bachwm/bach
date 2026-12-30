@@ -48,7 +48,7 @@ use crate::pane::{Answer, Answered, Curtain, Pane, Place, Shown};
 use crate::pick::{Area, Mark, Pick, Window};
 use crate::picture::Picture;
 use crate::save;
-use crate::told;
+use crate::told::{self, Bach};
 use crate::turn::Turn;
 use crate::veil::{Shows, Veil};
 
@@ -120,25 +120,25 @@ pub struct Program {
     wants_to_draw: bool,
 }
 
-fn bach() -> Option<PathBuf> {
+fn bach() -> Option<Bach> {
     let socket = env::var_os("BACH_SOCKET").filter(|path| !path.is_empty());
-    socket.map(PathBuf::from)
+    socket.map(|path| Bach::at(path.into()))
 }
 
 pub fn run() -> Result<(), String> {
     let wayland = Connection::connect_to_env()
         .map_err(|error| format!("there is no session to take a picture of: {error}"))?;
     shoots(&wayland, Rc::new(|name: &str| env::var_os(name)), || {
-        told::windows(&told::asked(&bach()?, "windows")?)
+        told::windows(&bach()?.asked("windows")?)
     })
 }
 
 pub fn chooses() -> Result<(), String> {
     let wayland = Connection::connect_to_env()
         .map_err(|error| format!("there is no session with a drawing area: {error}"))?;
-    let bach =
+    let mut bach =
         bach().ok_or("BACH_SOCKET is not set: a drawing area is chosen in a session of Bach")?;
-    let asks = Box::new(move |request: &str| told::asked(&bach, request));
+    let asks = Box::new(move |request: &str| bach.asked(request));
     picks_an_area(&wayland, Rc::new(|name: &str| env::var_os(name)), asks)
 }
 

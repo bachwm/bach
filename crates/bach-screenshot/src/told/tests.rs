@@ -13,34 +13,37 @@ fn example(begins: &str) -> String {
     example.replace('\n', "")
 }
 
-fn answered(answer: String) -> Option<String> {
-    let name = format!(
-        "bach-screenshot-told-{}-{}",
-        std::process::id(),
-        answer.len()
-    );
+#[test]
+fn each_request_names_the_run_that_the_first_one_was_told_and_gets_one_line() {
+    let name = format!("bach-screenshot-told-{}", std::process::id());
     let path = std::env::temp_dir().join(name);
     let listener = UnixListener::bind(&path).unwrap();
+    let answers = ["{\"state\":{}}\n", "{\"done\":{}}\n", ""];
+    let greeting = example("{\"bach-control\"") + "\n";
     let bach = thread::spawn(move || {
-        let mut stream = listener.accept().unwrap().0;
-        let mut lines = BufReader::new(stream.try_clone().unwrap()).lines();
-        assert_eq!(lines.next().unwrap().unwrap(), "bach-control 1");
-        stream.write_all(b"{\"bach-control\":1}\n").unwrap();
-        assert_eq!(lines.next().unwrap().unwrap(), "tablet keep");
-        stream.write_all(answer.as_bytes()).unwrap();
+        let mut heard = Vec::new();
+        for answer in answers {
+            let mut stream = listener.accept().unwrap().0;
+            let mut lines = BufReader::new(stream.try_clone().unwrap()).lines();
+            for says in [&greeting, answer] {
+                heard.push(lines.next().unwrap().unwrap());
+                stream.write_all(says.as_bytes()).unwrap();
+            }
+        }
+        heard
     });
-    let told = asked(&path, "tablet keep");
-    bach.join().unwrap();
+    let mut asks = Bach::at(path.clone());
+    let told = ["state", "tablet keep", "tablet revert"].map(|request| asks.asked(request));
+    let whole = |answer: &str| Some(answer.to_owned()).filter(|answer| !answer.is_empty());
+    assert_eq!(told, answers.map(whole));
+    let first = "bach-control 1";
+    let again = "bach-control 1 9f2c61d07be4a853";
+    assert_eq!(
+        bach.join().unwrap(),
+        [first, "state", again, "tablet keep", again, "tablet revert"]
+    );
     fs::remove_file(path).unwrap();
-    told
-}
-
-#[test]
-fn a_request_goes_to_bach_and_its_answer_is_one_line() {
-    let done = "{\"done\":{}}\n".to_owned();
-    assert_eq!(answered(done.clone()), Some(done));
-    assert_eq!(answered(String::new()), None);
-    assert_eq!(asked(Path::new("/nowhere"), "windows"), None);
+    assert_eq!(Bach::at("/nowhere".into()).asked("windows"), None);
 }
 
 #[test]
@@ -91,6 +94,8 @@ fn the_state_is_read_as_the_page_of_interfaces_shows_it() {
     ] {
         assert_eq!(state(&turned(word)).unwrap().monitors, [monitor(dots)]);
     }
+    let endless = shown.replace("\"width\":3840", "\"width\":4294967295");
+    assert_eq!(state(&endless).unwrap().monitors, []);
     let began = shown.find("\"tablets\"").unwrap();
     let ended = shown.find("\"captured\"").unwrap();
     let tablets = |tablets: &str| {
@@ -118,11 +123,16 @@ fn the_state_is_read_as_the_page_of_interfaces_shows_it() {
 }
 
 #[test]
-fn only_a_refusal_and_silence_are_troubles() {
+fn everything_but_done_is_trouble() {
     assert_eq!(done(Some("{\"done\":{}}")), Ok(()));
     let refused = "{\"refused\":{\"code\":\"setting\",\"text\":\"not there\"}}";
     assert_eq!(done(Some(refused)), Err("not there".to_owned()));
-    for silent in [None, Some("nonsense")] {
-        assert_eq!(done(silent), Err("Bach does not answer".to_owned()));
+    for strange in [
+        None,
+        Some("nonsense"),
+        Some("null"),
+        Some("{\"refused\":{}}"),
+    ] {
+        assert_eq!(done(strange), Err("Bach does not answer".to_owned()));
     }
 }
