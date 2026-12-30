@@ -4,7 +4,7 @@ use std::io::{self, Write};
 use std::os::fd::AsFd;
 use std::os::unix::ffi::OsStrExt;
 use std::os::unix::net::UnixStream;
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::rc::Rc;
 use std::sync::Arc;
 use std::time::{Duration, Instant, SystemTime};
@@ -14,6 +14,7 @@ use bach_locale::Texts;
 use bach_theme::{Followed, Part};
 use bach_window::{Camera, Shot, flushed, listens, lost, signed};
 use rustix::event::PollFlags;
+use tiny_skia::Pixmap;
 use wayland_client::globals::{BindError, GlobalList, registry_queue_init};
 use wayland_client::protocol::wl_buffer::WlBuffer;
 use wayland_client::protocol::wl_compositor::WlCompositor;
@@ -25,6 +26,7 @@ use wayland_client::{Connection, EventQueue, QueueHandle};
 use wayland_protocols::ext::data_control::v1::client::ext_data_control_manager_v1::ExtDataControlManagerV1;
 use wayland_protocols::wp::cursor_shape::v1::client::wp_cursor_shape_device_v1::Shape;
 use wayland_protocols::wp::cursor_shape::v1::client::wp_cursor_shape_manager_v1::WpCursorShapeManagerV1;
+use wayland_protocols::wp::tablet::zv2::client::zwp_tablet_manager_v2::ZwpTabletManagerV2;
 use wayland_protocols::wp::viewporter::client::wp_viewporter::WpViewporter;
 use wayland_protocols::xdg::xdg_output::zv1::client::zxdg_output_manager_v1::ZxdgOutputManagerV1;
 use wayland_protocols_wlr::layer_shell::v1::client::zwlr_layer_shell_v1::{
@@ -37,6 +39,7 @@ use wayland_protocols_wlr::layer_shell::v1::client::zwlr_layer_surface_v1::{
 use crate::bar::Bar;
 use crate::board::{Board, Past};
 use crate::card::{Card, Does, Stay, Title, in_two_lines};
+use crate::choosing::{Asks, Choosing};
 use crate::clip::Clip;
 use crate::draw::{AROUND, Icon, Look, Stamp, label, pill};
 use crate::edit::{Drawing, Ends};
@@ -45,18 +48,19 @@ use crate::pane::{Answer, Answered, Curtain, Pane, Place, Shown};
 use crate::pick::{Area, Mark, Pick, Window};
 use crate::picture::Picture;
 use crate::save;
+use crate::told;
 use crate::turn::Turn;
 use crate::veil::{Shows, Veil};
 
 const NAME: &str = "bach-screenshot";
+const TABLET: &str = "bach-tablet";
 const FREEZES_WITHIN: Duration = Duration::from_secs(3);
 const MONITOR_KEY: char = 'm';
-const PILL_OFF: f64 = 48.0;
 const LABEL_OFF: f64 = 8.0;
 
 type Named = Rc<dyn Fn(&str) -> Option<OsString>>;
 
-enum Goes {
+pub enum Goes {
     On,
     Until(Instant),
     Over,
@@ -65,6 +69,7 @@ enum Goes {
 #[derive(Default)]
 pub struct Screen {
     pub output: Option<WlOutput>,
+    pub port: String,
     pub area: Area,
     pub shot: Option<Shot>,
 }
@@ -79,7 +84,16 @@ struct Taken {
     past: Past,
 }
 
+struct Hung {
+    screen: usize,
+    veil: Veil,
+    pill: Option<Rc<Pixmap>>,
+    unit: f32,
+}
+
 struct Bound {
+    name: &'static str,
+    seat: WlSeat,
     compositor: WlCompositor,
     shell: ZwlrLayerShellV1,
     viewporter: WpViewporter,
@@ -99,19 +113,42 @@ pub struct Program {
     pub(crate) clip: Option<Clip>,
     pub(crate) chosen: Option<Option<Mark>>,
     pub(crate) drawing: Option<Drawing>,
+    pub(crate) choosing: Option<Choosing>,
     pick: Pick,
     taken: Option<Taken>,
     card: Option<Card>,
     wants_to_draw: bool,
 }
 
-pub fn run(windows: impl FnOnce(&Path) -> Option<Vec<Window>>) -> Result<(), String> {
+fn bach() -> Option<PathBuf> {
+    let socket = env::var_os("BACH_SOCKET").filter(|path| !path.is_empty());
+    socket.map(PathBuf::from)
+}
+
+pub fn run() -> Result<(), String> {
     let wayland = Connection::connect_to_env()
         .map_err(|error| format!("there is no session to take a picture of: {error}"))?;
     shoots(&wayland, Rc::new(|name: &str| env::var_os(name)), || {
-        let socket = env::var_os("BACH_SOCKET").filter(|path| !path.is_empty());
-        windows(socket?.as_ref())
+        told::windows(&told::asked(&bach()?, "windows")?)
     })
+}
+
+pub fn chooses() -> Result<(), String> {
+    let wayland = Connection::connect_to_env()
+        .map_err(|error| format!("there is no session with a drawing area: {error}"))?;
+    let bach =
+        bach().ok_or("BACH_SOCKET is not set: a drawing area is chosen in a session of Bach")?;
+    let asks = Box::new(move |request: &str| told::asked(&bach, request));
+    picks_an_area(&wayland, Rc::new(|name: &str| env::var_os(name)), asks)
+}
+
+pub fn chooses_over(
+    line: UnixStream,
+    named: impl Fn(&str) -> Option<OsString> + 'static,
+    asks: impl FnMut(&str) -> Option<String> + 'static,
+) -> Result<(), String> {
+    let wayland = Connection::from_socket(line).map_err(lost)?;
+    picks_an_area(&wayland, Rc::new(named), Box::new(asks))
 }
 
 pub fn serves(
@@ -128,11 +165,18 @@ fn shoots(
     named: Named,
     windows: impl FnOnce() -> Option<Vec<Window>>,
 ) -> Result<(), String> {
-    let Some(mut turn) = Turn::taken(turns_at(&named).as_deref())? else {
+    let Some(mut turn) = Turn::taken(turns_at(NAME, &named).as_deref())? else {
         return Ok(());
     };
-    let (mut queue, mut program) = begins(wayland, named, windows)?;
+    let texts = Texts::of_the_screenshot(&*named);
+    let (globals, mut queue, mut program) = begins(wayland, NAME, named, texts)?;
     let handle = queue.handle();
+    program.asks_for_pictures(&globals, &handle)?;
+    flushed(wayland)?;
+    let windows = windows();
+    queue.roundtrip(&mut program).map_err(lost)?;
+    let areas = program.screens.iter().map(|screen| screen.area).collect();
+    program.pick = Pick::new(areas, windows.unwrap_or_default());
     let late = Instant::now() + FREEZES_WITHIN;
     runs(wayland, &mut queue, &mut program, None, |program, now| {
         let settled = |screen: &Screen| screen.shot.as_ref().is_none_or(Shot::has_ended);
@@ -191,11 +235,40 @@ fn shoots(
     }
 }
 
-fn turns_at(named: &Named) -> Option<PathBuf> {
+fn picks_an_area(wayland: &Connection, named: Named, asks: Asks) -> Result<(), String> {
+    let Some(_turn) = Turn::taken(turns_at(TABLET, &named).as_deref())? else {
+        return Ok(());
+    };
+    let texts = Texts::of_the_tablet(&*named);
+    let (globals, mut queue, mut program) = begins(wayland, TABLET, named, texts)?;
+    let handle = queue.handle();
+    if let Ok(pens) = globals.bind::<ZwpTabletManagerV2, _, _>(&handle, 1..=1, ()) {
+        pens.get_tablet_seat(&program.bound.seat, &handle, ());
+    }
+    queue.roundtrip(&mut program).map_err(lost)?;
+    let screens = program.screens.iter();
+    let screens: Vec<_> = screens
+        .map(|screen| (screen.port.clone(), screen.area))
+        .collect();
+    let choosing = Choosing::new(asks, &screens, &program.look.faces, &program.texts)?;
+    program.hangs_clear_curtains(&choosing, &handle)?;
+    program.choosing = Some(choosing);
+    runs(wayland, &mut queue, &mut program, None, |program, now| {
+        let choosing = program.choosing.as_mut();
+        choosing.map_or(Goes::Over, |choosing| {
+            choosing.goes_on(now, &program.look.faces, &program.texts)
+        })
+    })?;
+    program.curtains.clear();
+    queue.roundtrip(&mut program).map_err(lost)?;
+    program.choosing.map_or(Ok(()), Choosing::ended)
+}
+
+fn turns_at(program: &str, named: &Named) -> Option<PathBuf> {
     let folder = PathBuf::from(named("XDG_RUNTIME_DIR")?);
     let display = named("WAYLAND_DISPLAY").map(PathBuf::from);
     let display = display.as_ref().and_then(|display| display.file_name());
-    let mut name = OsString::from(NAME);
+    let mut name = OsString::from(program);
     name.push("-");
     name.push(display.unwrap_or("wayland-0".as_ref()));
     folder.is_absolute().then(|| folder.join(name))
@@ -227,31 +300,33 @@ fn runs(
     }
 }
 
+fn missing(error: BindError) -> String {
+    format!("the session does not offer what a picture needs: {error}")
+}
+
 fn begins(
     wayland: &Connection,
+    name: &'static str,
     named: Named,
-    windows: impl FnOnce() -> Option<Vec<Window>>,
-) -> Result<(EventQueue<Program>, Program), String> {
-    let (globals, mut queue) = registry_queue_init(wayland).map_err(lost)?;
+    texts: Texts,
+) -> Result<(GlobalList, EventQueue<Program>, Program), String> {
+    let (globals, queue) = registry_queue_init(wayland).map_err(lost)?;
     let handle = queue.handle();
-    let missing =
-        |error: BindError| format!("the session does not offer what a picture needs: {error}");
-    let camera = Camera::bound(&globals, &handle).map_err(missing)?;
     let places: ZxdgOutputManagerV1 = globals.bind(&handle, 1..=3, ()).map_err(missing)?;
-    let seat: WlSeat = globals.bind(&handle, 1..=9, ()).map_err(missing)?;
-    let clip = globals.bind::<ExtDataControlManagerV1, _, _>(&handle, 1..=1, ());
     let mut theme = Followed::named(&*named);
     theme.looks(|problem| {
-        let _ = writeln!(io::stderr(), "{NAME}: {problem}");
+        let _ = writeln!(io::stderr(), "{name}: {problem}");
     });
-    let mut program = Program {
+    let program = Program {
         bound: Bound {
+            name,
+            seat: globals.bind(&handle, 1..=9, ()).map_err(missing)?,
             compositor: globals.bind(&handle, 4..=5, ()).map_err(missing)?,
             shell: globals.bind(&handle, 1..=4, ()).map_err(missing)?,
             viewporter: globals.bind(&handle, 1..=1, ()).map_err(missing)?,
             shm: globals.bind(&handle, 1..=1, ()).map_err(missing)?,
         },
-        texts: Texts::of_the_screenshot(&*named),
+        texts,
         look: Look::new(theme.colours_of(Part::Screenshot))
             .ok_or("the built-in font cannot be read")?,
         shapes: globals.bind(&handle, 1..=1, ()).ok(),
@@ -259,30 +334,22 @@ fn begins(
         curtains: Vec::new(),
         shown: None,
         hands: Hands::default(),
-        clip: clip.ok().map(|manager| {
-            let device = manager.get_data_device(&seat, &handle, ());
-            Clip::new(manager, device)
-        }),
+        clip: None,
         chosen: None,
         pick: Pick::new(Vec::new(), Vec::new()),
         taken: None,
         card: None,
         drawing: None,
+        choosing: None,
         wants_to_draw: false,
         named,
     };
-    for (index, screen) in program.screens.iter_mut().enumerate() {
+    for (index, screen) in program.screens.iter().enumerate() {
         if let Some(output) = &screen.output {
             places.get_xdg_output(output, &handle, index);
-            screen.shot = Some(camera.takes(index, output, &handle));
         }
     }
-    flushed(wayland)?;
-    let windows = windows();
-    queue.roundtrip(&mut program).map_err(lost)?;
-    let areas = program.screens.iter().map(|screen| screen.area).collect();
-    program.pick = Pick::new(areas, windows.unwrap_or_default());
-    Ok((queue, program))
+    Ok((globals, queue, program))
 }
 
 fn outputs(globals: &GlobalList, handle: &QueueHandle<Program>) -> Vec<Screen> {
@@ -300,6 +367,24 @@ impl Program {
         self.bound.shm.clone()
     }
 
+    fn asks_for_pictures(
+        &mut self,
+        globals: &GlobalList,
+        handle: &QueueHandle<Self>,
+    ) -> Result<(), String> {
+        let camera = Camera::bound(globals, handle).map_err(missing)?;
+        for (index, screen) in self.screens.iter_mut().enumerate() {
+            let output = screen.output.as_ref();
+            screen.shot = output.map(|output| camera.takes(index, output, handle));
+        }
+        let clip = globals.bind::<ExtDataControlManagerV1, _, _>(handle, 1..=1, ());
+        self.clip = clip.ok().map(|manager| {
+            let device = manager.get_data_device(&self.bound.seat, handle, ());
+            Clip::new(manager, device)
+        });
+        Ok(())
+    }
+
     fn opens<T>(
         &self,
         place: Place,
@@ -311,7 +396,7 @@ impl Program {
         let surface = bound.compositor.create_surface(handle, place);
         let output = self.screens.get(screen);
         let output = output.and_then(|screen| screen.output.as_ref());
-        let name = NAME.to_owned();
+        let name = bound.name.to_owned();
         let shell = &bound.shell;
         let layer = shell.get_layer_surface(&surface, output, Layer::Overlay, name, handle, place);
         let viewport = bound.viewporter.get_viewport(&surface, handle, ());
@@ -351,32 +436,75 @@ impl Program {
         });
         let missing = || "the session did not give a picture of every monitor".to_owned();
         let pictures: Vec<_> = there.collect::<Option<_>>().ok_or_else(missing)?;
-        let (lowest, ..) = pictures.first().ok_or("there is no monitor")?;
-        let first = self.pick.standing();
-        let first_is_there = pictures.iter().any(|(index, ..)| *index == first);
-        let first = if first_is_there { first } else { *lowest };
-        for (index, area, picture) in pictures {
+        let veils = pictures.into_iter().map(|(index, area, picture)| {
             let unit = (f64::from(picture.size().0) / area.width) as f32;
-            let keys = if index == first {
-                KeyboardInteractivity::Exclusive
-            } else {
-                KeyboardInteractivity::None
-            };
-            let pane = self.hangs(Place::Curtain(index), index, keys, handle);
             let mut fitting = (0..hints.len()).filter_map(|left_out| {
                 let hung = pill(&self.look, hints.get(left_out..)?, unit)?;
                 (hung.width() <= picture.size().0).then_some(Rc::new(hung))
             });
             let pill = fitting.next();
-            self.curtains.push(Curtain {
-                pane,
+            Hung {
                 screen: index,
                 veil: Veil::new(picture, unit, self.look.colours),
+                pill,
+                unit,
+            }
+        });
+        let veils = veils.collect();
+        self.hangs_all(veils, self.pick.standing(), handle)
+    }
+
+    fn hangs_all(
+        &mut self,
+        veils: Vec<Hung>,
+        standing: usize,
+        handle: &QueueHandle<Self>,
+    ) -> Result<(), String> {
+        let lowest = veils.first().ok_or("there is no monitor")?.screen;
+        let is_there = veils.iter().any(|hung| hung.screen == standing);
+        let first = if is_there { standing } else { lowest };
+        for Hung {
+            screen,
+            veil,
+            pill,
+            unit,
+        } in veils
+        {
+            let keys = if screen == first {
+                KeyboardInteractivity::Exclusive
+            } else {
+                KeyboardInteractivity::None
+            };
+            self.curtains.push(Curtain {
+                pane: self.hangs(Place::Curtain(screen), screen, keys, handle),
+                screen,
+                veil,
                 pill,
                 unit,
             });
         }
         Ok(())
+    }
+
+    fn hangs_clear_curtains(
+        &mut self,
+        choosing: &Choosing,
+        handle: &QueueHandle<Self>,
+    ) -> Result<(), String> {
+        let hints = ["connect-a-tablet", "esc"].map(|text| (None, self.texts.text(text)));
+        let veils = (0..self.screens.len()).filter_map(|index| {
+            let area = choosing.screen(index).filter(|area| area.width >= 1.0)?;
+            let dots = choosing.dots(index)?;
+            let unit = (f64::from(dots.0) / area.width) as f32;
+            Some(Hung {
+                screen: index,
+                veil: Veil::clear(dots, unit, self.look.colours)?,
+                pill: pill(&self.look, &hints, unit).map(Rc::new),
+                unit,
+            })
+        });
+        let veils = veils.collect();
+        self.hangs_all(veils, choosing.standing(), handle)
     }
 
     fn wanted(&self, curtain: &Curtain) -> Shows {
@@ -406,14 +534,7 @@ impl Program {
             }
         }
         let here = self.pick.standing() == curtain.screen;
-        if let Some(pill) = curtain.pill.as_ref().filter(|_| here) {
-            let bottom = ((PILL_OFF - f64::from(AROUND)) * unit).round() as i32;
-            stamps.push(Stamp {
-                picture: Rc::clone(pill),
-                x: (signed(width) - signed(pill.width())) / 2,
-                y: signed(height) - signed(pill.height()) - bottom,
-            });
-        }
+        stamps.extend(curtain.hung().filter(|_| here));
         Shows {
             mark: dots,
             stamps,
@@ -422,14 +543,26 @@ impl Program {
     }
 
     fn shows(&mut self, handle: &QueueHandle<Self>) -> Result<(), String> {
-        let shm = &self.bound.shm;
         for at in 0..self.curtains.len() {
-            let wanted = self.curtains.get(at).filter(|there| there.pane.is_ready());
-            let wanted = wanted.map(|curtain| self.wanted(curtain));
-            if let Some((curtain, wanted)) = self.curtains.get_mut(at).zip(wanted) {
-                curtain.shows(wanted, shm, handle)?;
+            let ready = self.curtains.get(at).filter(|there| there.pane.is_ready());
+            let wanted = match (ready, &mut self.choosing) {
+                (None, _) => continue,
+                (Some(curtain), Some(choosing)) => {
+                    let onto = (curtain.veil.size(), curtain.unit);
+                    if choosing.waits() {
+                        let here = choosing.standing() == curtain.screen;
+                        curtain.with_its_pill(here)
+                    } else {
+                        choosing.wanted(curtain.screen, onto, &self.look, &self.texts)
+                    }
+                }
+                (Some(curtain), None) => self.wanted(curtain),
+            };
+            if let Some(curtain) = self.curtains.get_mut(at) {
+                curtain.shows(wanted, &self.bound.shm, handle)?;
             }
         }
+        let shm = &self.bound.shm;
         if let Some(drawing) = &mut self.drawing {
             drawing.shows(&self.look, shm, handle)?;
         }
@@ -632,8 +765,11 @@ impl Program {
 
     pub(crate) fn is_answered(&mut self, place: Place, answer: Answer) {
         if let (Place::Curtain(screen), Answer::Size(_, size)) = (place, &answer) {
-            let area = self.pick.screen(screen).unwrap_or_default();
-            if !area.is_about(*size) {
+            let area = match &self.choosing {
+                Some(choosing) => choosing.screen(screen),
+                None => self.pick.screen(screen),
+            };
+            if !area.unwrap_or_default().is_about(*size) {
                 self.gives_up();
             }
         }
@@ -665,7 +801,7 @@ impl Program {
         match place {
             Place::Card => self.shown = None,
             Place::Board => self.ends_the_drawing(),
-            Place::Curtain(_) => self.chosen = Some(None),
+            Place::Curtain(_) => self.gives_up(),
         }
     }
 
@@ -692,6 +828,10 @@ impl Program {
     }
 
     pub(crate) fn is_hit(&mut self, code: u32) {
+        if let (Some(choosing), Some(keys)) = (&mut self.choosing, &mut self.hands.keys) {
+            choosing.is_hit(keys, code);
+            return;
+        }
         if let (Some(drawing), Some(keys)) = (&mut self.drawing, &mut self.hands.keys) {
             drawing.is_hit(keys, code, &self.look.faces);
             return;
@@ -713,6 +853,15 @@ impl Program {
 
     pub(crate) fn has_the_pointer(&mut self, moved: bool) {
         let at = self.hands.at;
+        if let Some(choosing) = &mut self.choosing {
+            if let Some(Place::Curtain(screen)) = self.hands.over {
+                let shape = choosing.has_the_mouse(screen, at);
+                self.hands.points(shape);
+            } else {
+                choosing.loses_the_mouse();
+            }
+            return;
+        }
         match self.hands.over {
             Some(Place::Curtain(screen)) if moved => self.pick.moves(screen, at),
             Some(Place::Curtain(screen)) => self.pick.comes_to(screen),
@@ -747,6 +896,9 @@ impl Program {
 
     pub(crate) fn presses(&mut self, time: u32) {
         match self.hands.over {
+            Some(Place::Curtain(screen)) if let Some(choosing) = &mut self.choosing => {
+                choosing.presses(screen, self.hands.at);
+            }
             Some(Place::Curtain(screen)) if self.is_picking() => {
                 self.pick.presses(screen, self.hands.at);
             }
@@ -765,7 +917,9 @@ impl Program {
     }
 
     pub(crate) fn lets_go(&mut self, handle: &QueueHandle<Self>) {
-        if self.is_picking() {
+        if let Some(choosing) = &mut self.choosing {
+            choosing.lets_go();
+        } else if self.is_picking() {
             self.chosen = self.pick.lets_go().map(Some);
         }
         if let Some(drawing) = &mut self.drawing {
@@ -780,6 +934,9 @@ impl Program {
     }
 
     pub(crate) fn gives_up(&mut self) {
+        if let Some(choosing) = &mut self.choosing {
+            choosing.gives_up();
+        }
         if let Some(drawing) = &mut self.drawing {
             drawing.steps_back(&self.look.faces);
         }

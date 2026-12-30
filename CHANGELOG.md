@@ -16,6 +16,7 @@ Newest version first. New settings are named, because an older Bach does not kno
 - Windows still glide when the computer is very busy. Before, Bach left out animations together with blurs, shadows and glows. The new setting `under-load` in `config.kdl` chooses: `keep-animations`, `drop-effects` for what Bach did before, or `keep-all`.
 - `bachctl doctor report` also says how much of the processor, the graphics card and the memory Bach uses. It measures for five seconds and shows a bar meanwhile, so run it while Bach feels slow.
 - Pens on drawing tablets work. A drawing app hears how hard the pen presses, how it leans and which end of it you use; every other app takes the pen for a mouse. The tablet covers the monitor you are working on. The buttons on the tablet itself do nothing yet.
+- `bach-tablet` chooses where on your screens a drawing tablet draws. Drag a frame over the place, move it, or click a window or an empty monitor; the pen draws there at once. Enter keeps it, also after a restart, and Escape goes back. The frame always has the proportions of your tablet. It has no key by itself: `bind "Mod+p" run "bach-tablet"` in the `keys` block of `wm.kdl` gives it one.
 
 ## 0.2.0
 

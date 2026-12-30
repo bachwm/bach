@@ -43,8 +43,9 @@ version 1
 
 // Parts that stay `dark` or `light` whatever the mode says, always in the
 // colours of the same theme. The parts are apps (other people's), bar, launcher,
-// notifications, screenshot, settings, terminal, and windows, which are the
-// borders and the overview. Your lock and login are always dark. Examples:
+// notifications, screenshot, which counts for `bach-tablet` too, settings,
+// terminal, and windows, which are the borders and the overview. Your lock and
+// login are always dark. Examples:
 
 /-always-dark "terminal"
 /-always-light "launcher" "notifications"

@@ -342,6 +342,13 @@ C18. A pen on a drawing tablet (only if you have one)
             the monitor you work on, and it changes the monitor with you.
     Do:     leave the pen lying on the tablet and use the mouse.
     Expect: the pointer stays with the mouse until you pick the pen up.
+    Do:     run `bach-tablet`, or give it a key in wm.kdl. Drag a small area
+            over your picture and hold the pen over the tablet. Move the area
+            to another monitor and press Escape. Then do it again and press
+            Enter.
+    Expect: a yellow dot shows where the pen points, on the screen and on the
+            small tablet in the bar. After Escape the pen draws where it did
+            before, after Enter only in the area, also after the next login.
 
 A break
     Do:     `bachctl crab` in a terminal, then space.

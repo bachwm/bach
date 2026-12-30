@@ -93,7 +93,7 @@ impl Stamp {
         let over = dots.as_chunks::<DOT>().0.iter().skip(cut);
         for (under, [red, green, blue, alpha]) in under.zip(over) {
             let rest = u32::from(u8::MAX - alpha);
-            for (part, colour) in under.iter_mut().zip([blue, green, red]) {
+            for (part, colour) in under.iter_mut().zip([blue, green, red, alpha]) {
                 let through = (u32::from(*part) * rest + 127) / 255;
                 *part = colour.saturating_add(through as u8);
             }

@@ -459,6 +459,8 @@ All answer `{"done":{}}`. A part is refused with `setting` unless it lies wholly
 - **When the monitor is not there,** or another one has the same hardware name, the tablet draws on the active monitor until that is over. When the monitor's size on the desktop changes, the area keeps its share of it, and the state tells the new numbers.
 - There is one drawing area for all tablets.
 
+`bach-tablet`, the frame over the screens with which a person chooses the area, needs no other requests than these, the state and [the windows](#the-windows) (ADR 0732).
+
 ### Logging out
 
 With these a menu logs a person out and lets every app save first (ADR 0670), as Bach's own menu `bach-logout` does (ADR 0671). The program does the waiting: when it goes away, nothing more happens and the session stays.
@@ -510,7 +512,7 @@ With `--version N` both ask for another version. Without it the version is alway
 
 ## Versions
 
-`bach`, `bachctl`, `bach-wm`, `bach-wm-autoname`, `bach-guard`, `bach-lock`, `bach-login`, `bach-logout`, `bach-power`, `bach-screenshot`, `bach-settings`, `bach-theme` and `bach-crab` answer `--version` when that is their only argument, and end with success. The answer needs no running Bach:
+`bach`, `bachctl`, `bach-wm`, `bach-wm-autoname`, `bach-guard`, `bach-lock`, `bach-login`, `bach-logout`, `bach-power`, `bach-screenshot`, `bach-settings`, `bach-tablet`, `bach-theme` and `bach-crab` answer `--version` when that is their only argument, and end with success. The answer needs no running Bach:
 
 ```
 bach 0.1.0

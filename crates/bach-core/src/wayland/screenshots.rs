@@ -33,9 +33,9 @@ use super::wire::{hears_all, text};
 use super::*;
 use crate::backend::capture::by_the_cpu;
 
-const ENTER: u32 = 28;
-const ESCAPE: u32 = 1;
-const KEY_M: u32 = 50;
+pub(super) const ENTER: u32 = 28;
+pub(super) const ESCAPE: u32 = 1;
+pub(super) const KEY_M: u32 = 50;
 const KEY_B: u32 = 48;
 const KEY_T: u32 = 20;
 const KEY_X: u32 = 45;
@@ -88,10 +88,10 @@ fn upright(lit: &Lit) -> Lit {
     }
 }
 
-struct Stage {
-    server: Server,
+pub(super) struct Stage {
+    pub(super) server: Server,
     _app: Studio,
-    lit: [Lit; 2],
+    pub(super) lit: [Lit; 2],
     unseen: Option<usize>,
     home: PathBuf,
 }
@@ -159,7 +159,7 @@ fn read_if_whole(path: &Path) -> Option<Taken> {
 }
 
 impl Stage {
-    fn new() -> Self {
+    pub(super) fn new() -> Self {
         Self::with(right())
     }
 
@@ -205,21 +205,26 @@ impl Stage {
             })
         });
         let windows = windows.collect();
+        let (line, named) = self.welcomes();
+        thread::spawn(move || bach_screenshot::serves(line, named, || Some(windows)))
+    }
+
+    pub(super) fn welcomes(
+        &mut self,
+    ) -> (UnixStream, impl Fn(&str) -> Option<OsString> + Send + use<>) {
         let (ours, theirs) = UnixStream::pair().unwrap();
         self.server.welcome(ours).unwrap();
         let home = self.home.clone();
-        thread::spawn(move || {
-            let named = move |name: &str| match name {
-                "HOME" => Some(home.clone().into()),
-                "XDG_RUNTIME_DIR" => Some(home.join("run").into()),
-                "LANG" => Some(OsString::from("C")),
-                _ => None,
-            };
-            bach_screenshot::serves(theirs, named, || Some(windows))
-        })
+        let named = move |name: &str| match name {
+            "HOME" => Some(home.clone().into()),
+            "XDG_RUNTIME_DIR" => Some(home.join("run").into()),
+            "LANG" => Some(OsString::from("C")),
+            _ => None,
+        };
+        (theirs, named)
     }
 
-    fn goes_on(&mut self) {
+    pub(super) fn goes_on(&mut self) {
         hears_all(&mut self.server);
         for (screen, lit) in self.lit.clone().iter().enumerate() {
             if self.unseen != Some(screen) {
@@ -230,7 +235,7 @@ impl Stage {
         self.server.flush().unwrap();
     }
 
-    fn sees(&self, screen: usize) -> Onscreen {
+    pub(super) fn sees(&self, screen: usize) -> Onscreen {
         let lit = upright(&self.lit[screen]);
         let shown = self.server.shown_beside(self.lit[screen].spot());
         let onto = Onto {
@@ -250,7 +255,12 @@ impl Stage {
             .collect()
     }
 
-    fn until(&mut self, what: &str, runs: &Runs, mut holds: impl FnMut(&mut Self) -> bool) {
+    pub(super) fn until(
+        &mut self,
+        what: &str,
+        runs: &Runs,
+        mut holds: impl FnMut(&mut Self) -> bool,
+    ) {
         until(what, || {
             self.goes_on();
             if holds(self) {
@@ -263,17 +273,30 @@ impl Stage {
 
     fn picks(&mut self) -> Runs {
         let runs = self.begins();
-        self.until("the screens are frozen", &runs, |stage| {
-            let whole = |screen: usize| {
-                let wide = stage.lit[screen].size.width.cast_signed();
-                stage.widths(screen).contains(&wide)
-            };
-            whole(0) && whole(1)
-        });
+        self.until("the screens are frozen", &runs, Self::is_covered);
         runs
     }
 
-    fn presses(&mut self, key: u32) {
+    pub(super) fn is_covered(&mut self) -> bool {
+        let whole = |screen: usize| {
+            let wide = self.lit[screen].size.width.cast_signed();
+            self.widths(screen).contains(&wide)
+        };
+        whole(0) && whole(1)
+    }
+
+    pub(super) fn makes_the_second_monitor_smaller(&mut self) {
+        self.lit[1].scale = 240;
+        self.lit[1].size = Size {
+            width: 450,
+            height: 600,
+        };
+        let spots = [self.lit[0].spot(), self.lit[1].spot()];
+        let lit = self.lit.clone();
+        self.server.screens_and_outputs(Some(&spots), Some(&lit));
+    }
+
+    pub(super) fn presses(&mut self, key: u32) {
         self.server.key(key, true);
         self.server.key(key, false);
     }
@@ -287,7 +310,7 @@ impl Stage {
         self.goes_on();
     }
 
-    fn clicks(&mut self, button: u32) {
+    pub(super) fn clicks(&mut self, button: u32) {
         self.server.button(MOUSE, button, true);
         self.server.button(MOUSE, button, false);
     }
@@ -343,7 +366,7 @@ impl Stage {
         });
     }
 
-    fn drags(&mut self, from: (f64, f64), to: (f64, f64)) {
+    pub(super) fn drags(&mut self, from: (f64, f64), to: (f64, f64)) {
         self.server.pointer_to(from.0, from.1);
         self.server.button(MOUSE, LEFT, true);
         self.server
@@ -658,14 +681,7 @@ fn nothing_is_picked_when_one_monitor_gives_no_picture() {
 fn a_monitor_that_gets_another_size_while_one_picks_ends_the_picking() {
     let mut stage = Stage::new();
     let runs = stage.picks();
-    stage.lit[1].scale = 240;
-    stage.lit[1].size = Size {
-        width: 450,
-        height: 600,
-    };
-    let spots = [stage.lit[0].spot(), stage.lit[1].spot()];
-    let lit = stage.lit.clone();
-    stage.server.screens_and_outputs(Some(&spots), Some(&lit));
+    stage.makes_the_second_monitor_smaller();
     until("it gives up", || {
         stage.goes_on();
         runs.is_finished().then_some(())

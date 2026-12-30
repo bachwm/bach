@@ -54,7 +54,7 @@ Below stands what each part tries. The lines under a run follow one another.
 - `bachctl doctor` must find that Bach and take it for the installed one (ADR 0420).
 - Bach is then started again: the screen must come back in the kept mode with no trial, and in its own mode in safe mode (ADR 0145).
 - One more Bach runs `bach-settings` on a screen at a scale of 1.25: worked with the test's keyboard alone it must put a change on trial, put it back before its time is over, try it again and keep it, save a profile under a typed name and delete it (ADR 0484), and end when its window is closed (ADR 0482).
-- One more, at the same scale, runs `bach-screenshot`: with M it must save a picture of the whole screen in its own dots, and one started after it must end at Escape and save nothing (ADR 0630). `bach-logout` then ends this Bach: L is pressed, and Bach must say that a logout ended it (ADR 0671).
+- One more, at the same scale, runs `bach-screenshot`: with M it must save a picture of the whole screen in its own dots, and one started after it must end at Escape and save nothing (ADR 0630). With a made-up tablet plugged in, `bach-tablet` must choose the monitor at M and keep it at Enter (ADR 0732). `bach-logout` then ends this Bach: L is pressed, and Bach must say that a logout ended it (ADR 0671).
 
 ## What the settings file sets up, and a sleep that nobody announces: `--sleep`
 

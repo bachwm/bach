@@ -20,7 +20,7 @@ pub mod profiles;
 #[cfg(test)]
 mod reading;
 #[cfg(test)]
-mod speaking;
+pub(crate) mod speaking;
 pub mod spoken;
 pub mod state;
 pub mod tablets;
