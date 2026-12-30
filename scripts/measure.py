@@ -110,7 +110,7 @@ def everyone():
     for folder in glob.glob("/proc/[0-9]*"):
         pid = int(folder.rsplit("/", 1)[1])
         if (clients := card_clients(pid)) is not None:
-            seen[pid] = {"card": clients}
+            seen[pid] = {"card": known(clients)}
     return seen
 
 
@@ -385,6 +385,7 @@ def measure(find, seconds, turn=None, edge=None):
         edge("stop")
     told, missing = compared(start, end, find())
     card, unread = on_the_card(start, end, took)
+    all_cards, untold = on_the_card(start_all, end_all, took_all)
     for one in told:
         rolled, status = (read(f"/proc/{one['pid']}/{name}") for name in ("smaps_rollup", "status"))
         one["memory"] = memory(rolled, status)
@@ -392,10 +393,10 @@ def measure(find, seconds, turn=None, edge=None):
     idle = end_machine["idle"] - start_machine["idle"]
     return {
         "seconds": round(took, 1),
-        "missing": missing + unread,
+        "missing": missing + unread + [f"of all programs, {one}" for one in untold],
         "processes": told,
         "card": card,
-        "card_percent_of_all_programs": card_busy(together(start_all), together(end_all), took_all)[0],
+        "card_percent_of_all_programs": all_cards["percent"],
         "machine": {
             "cpu_percent_of_all_cores": round(100 * (whole - idle) / max(whole, 1), 2),
             "card_asleep_percent": slept(start_machine["asleep"], end_machine["asleep"]),

@@ -205,6 +205,14 @@ class Card(unittest.TestCase):
         told = measure.slept({"gt0": (10.0, 500), "gt1": (10.0, None)}, {"gt0": (11.2, 1700), "gt1": (11.2, 5)})
         self.assertEqual(told, {"gt0": 100})
 
+    def test_a_file_that_closed_meanwhile_hides_no_card_work_of_all_programs(self):
+        client = {"drm-client-id": "1", "at": 1.0}
+        clients = {("?", "7 3"): {"at": 1.0, "unread": True}, ("0000", "1"): client}
+        with mock.patch.object(measure, "card_clients", lambda _: clients):
+            seen = measure.everyone()
+        self.assertTrue(seen)
+        self.assertFalse(measure.incomplete(measure.together(seen)))
+
     def test_what_cannot_be_read_is_not_zero(self):
         flat = {(CARD, "1"): client(engine_render="5 ns", resident_system0="0")}
         bare = {(CARD, "1"): client()}

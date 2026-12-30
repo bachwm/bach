@@ -224,6 +224,8 @@ def plays(title, pid, seconds, asks=dict):
 def run(seconds, wanted, into):
     if not MOVER.exists():
         sys.exit("build the test app first: cargo build --release -p xtask")
+    for ends in (signal.SIGTERM, signal.SIGHUP):
+        signal.signal(ends, lambda *_: sys.exit(1))
     pid, name = compositor()
     others = sorted(set(measure.processes(COMPOSITORS)) - set(measure.family(pid)))
     if others:
