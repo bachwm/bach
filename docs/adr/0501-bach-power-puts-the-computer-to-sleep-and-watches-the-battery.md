@@ -1,6 +1,6 @@
 # 0501: `bach-power` puts an unused computer to sleep and watches the battery
 
-Status: Accepted, partly superseded by 0714 (rule 9: `bachctl doctor` has a group for all that is about power; rule 3 has a sixth setting, `manage`)
+Status: Accepted, partly superseded by 0714 (rule 9: `bachctl doctor` has a group for all that is about power; rule 3 has a sixth setting, `manage`) and 0716 (rule 3: two settings for the power profile)
 
 ## Context
 

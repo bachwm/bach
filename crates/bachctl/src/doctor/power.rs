@@ -1,7 +1,8 @@
+use bach_config::power::Profile;
 use bach_config::{PowerButton, Settings};
 
 use super::Finding;
-use super::machine::{Machine, last_part};
+use super::machine::{Machine, Package, last_part};
 use super::settings::{Files, program_of};
 
 const BACH_POWER: &str = "bach-power";
@@ -50,6 +51,35 @@ fn parts(told: &str) -> Vec<Finding> {
         .then(|| Finding::fine(told!("the battery is at {battery}%")).in_short("battery"));
     let lacks = lacks.map(|lacks| Finding::fine(lacks).in_short(lacks));
     charge.into_iter().chain(lacks).collect()
+}
+
+fn profile(machine: &Machine, files: &Files, told: &str) -> Option<Finding> {
+    let offers = word(told, "profiles");
+    let settings = files.power.values().filter(|power| power.manage);
+    let written = settings.map_or([None; 2], |power| {
+        [power.profile_on_battery, power.profile_on_the_charger]
+    });
+    let mut written = written.into_iter().flatten().map(Profile::word);
+    let finding = match offers {
+        "" => return None,
+        "none" if written.next().is_some() => {
+            Finding::warning("power.kdl sets a power profile, but no program here can switch it")
+                .fixed_by(machine.installs(&Package::PowerProfiles))
+        }
+        "none" => {
+            Finding::fine("no program here offers power profiles; `power-profiles-daemon` is one")
+                .in_short("no power profiles")
+        }
+        _ => match written.find(|written| offers.split(' ').all(|one| one != *written)) {
+            Some(lacks) => Finding::warning(told!(
+                "power.kdl sets the power profile {lacks}, which this computer does not have"
+            ))
+            .fixed_by(format!("write one of these: {offers}")),
+            None => Finding::fine(told!("the power profile is {}", word(told, "profile")))
+                .in_short("power profile"),
+        },
+    };
+    Some(finding)
 }
 
 struct Handled {
@@ -179,6 +209,7 @@ pub fn findings(machine: &Machine, files: &Files) -> Vec<Finding> {
     let settings = files.settings();
     if !told.is_empty() {
         findings.extend(parts(&told));
+        findings.extend(profile(machine, files, &told));
         findings.extend((settings.iter()).flat_map(|settings| handled(machine, settings, &told)));
     }
     findings.extend(settings.and_then(|settings| menu(machine, &settings, &told)));

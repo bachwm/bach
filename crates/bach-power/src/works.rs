@@ -3,6 +3,8 @@ use std::os::unix::ffi::OsStrExt;
 use std::os::unix::fs::MetadataExt;
 use std::path::Path;
 
+use bach_config::power::Profile;
+
 use crate::buses::{Buses, Inhibitor};
 use crate::supplies::{self, word};
 
@@ -80,6 +82,14 @@ pub fn told(classes: &Path, processes: &Path, buses: &Buses, uid: u32) -> String
     let watts = or_none(supplies::watts(&supplies));
     let yes_no = |is: bool| if is { "yes" } else { "no" };
     let charger = yes_no(reading.charger);
+    let profiles = buses.profiles();
+    let profile = profiles.now.map_or("none", Profile::word);
+    let offers: Vec<&str> = profiles.offers.into_iter().map(Profile::word).collect();
+    let offers = if offers.is_empty() {
+        "none".to_string()
+    } else {
+        offers.join(" ")
+    };
     let lid = if has_a_lid(&classes.join("input")) {
         decides("handle-lid-switch", held, uid)
     } else {
@@ -88,7 +98,7 @@ pub fn told(classes: &Path, processes: &Path, buses: &Buses, uid: u32) -> String
     let button = decides("handle-power-key", held, uid);
     let runs = yes_no(runs(processes, uid));
     format!(
-        "sleep {sleep}\nbattery {battery}\ncharger {charger}\nwatts {watts}\nlid {lid}\nbutton {button}\nruns {runs}"
+        "sleep {sleep}\nbattery {battery}\ncharger {charger}\nwatts {watts}\nprofile {profile}\nprofiles {offers}\nlid {lid}\nbutton {button}\nruns {runs}"
     )
 }
 

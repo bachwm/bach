@@ -26,6 +26,9 @@ mod bach {
     const MINUTE: Duration = Duration::from_millis(400);
     const A_WHILE: Duration = Duration::from_millis(1_200);
 
+    const SWITCHER: &str = "org.freedesktop.UPower.PowerProfiles";
+    const GONE: &str = "org.freedesktop.DBus.Error.ServiceUnknown";
+
     static FOLDERS: AtomicU32 = AtomicU32::new(0);
 
     type Inhibitor = (String, String, String, String, u32, u32);
@@ -43,6 +46,7 @@ mod bach {
     #[derive(Debug, PartialEq, Eq)]
     enum Asked {
         Sleep,
+        Takes(String),
         Warns {
             title: String,
             replaces: u32,
@@ -62,6 +66,7 @@ mod bach {
         active: bool,
         inhibitors: Vec<Inhibitor>,
         shows: bool,
+        offers: bool,
     }
 
     struct Folder(PathBuf);
@@ -170,8 +175,7 @@ mod bach {
                 let (_, replaces, _, title, _, _, hints, stays): Notify<'_> =
                     body.deserialize().unwrap();
                 if !standing.lock().unwrap().shows {
-                    let gone = "org.freedesktop.DBus.Error.ServiceUnknown";
-                    connection.reply_error(&header, gone, &"no").await.unwrap();
+                    connection.reply_error(&header, GONE, &"no").await.unwrap();
                     return;
                 }
                 asked
@@ -184,6 +188,32 @@ mod bach {
                     .unwrap();
                 let shown = if replaces == 0 { 7 } else { replaces };
                 connection.reply(&header, &shown).await.unwrap();
+            }
+            "Set" | "GetAll" if !standing.lock().unwrap().offers => {
+                connection.reply_error(&header, GONE, &"no").await.unwrap();
+            }
+            "Set" => {
+                let body = call.body();
+                let (of, name, profile): (&str, &str, Variant<'_>) = body.deserialize().unwrap();
+                assert_eq!((of, name), (SWITCHER, "ActiveProfile"));
+                asked
+                    .send(Asked::Takes(profile.try_into().unwrap()))
+                    .unwrap();
+                connection.reply(&header, &()).await.unwrap();
+            }
+            "GetAll" => {
+                assert_eq!(path, "/org/freedesktop/UPower/PowerProfiles");
+                let named = |name: &'static str| {
+                    let driver = ("Driver", Variant::from("placeholder"));
+                    HashMap::from([("Profile", Variant::from(name)), driver])
+                };
+                let offers: Vec<_> = ["power-saver", "balanced"].map(named).into();
+                let all = HashMap::from([
+                    ("ActiveProfile", Variant::from("balanced")),
+                    ("PerformanceDegraded", Variant::from("")),
+                    ("Profiles", Variant::from(offers)),
+                ]);
+                connection.reply(&header, &all).await.unwrap();
             }
             "CloseNotification" => {
                 let shown = call.body().deserialize().unwrap();
@@ -250,12 +280,17 @@ mod bach {
                 active: true,
                 inhibitors: Vec::new(),
                 shows: true,
+                offers: true,
             }));
             let (tell, asked) = mpsc::channel();
             let (connection, calls) = zbus::block_on(async {
                 let connection = Builder::address(address.as_str()).build().await.unwrap();
                 let calls = MessageStream::from(&connection);
-                for name in ["org.freedesktop.login1", "org.freedesktop.Notifications"] {
+                for name in [
+                    "org.freedesktop.login1",
+                    "org.freedesktop.Notifications",
+                    SWITCHER,
+                ] {
                     connection.request_name(name).await.unwrap();
                 }
                 (connection, calls)
@@ -514,6 +549,30 @@ mod bach {
     }
 
     #[test]
+    fn the_profile_follows_the_charger_and_the_file() {
+        let laptop = Laptop::with("profile-on-battery power-saver", 80);
+        let takes = |profile: &str| {
+            assert_eq!(laptop.asked(), Asked::Takes(profile.to_string()));
+            assert_eq!(laptop.said(), format!("the power profile is now {profile}"));
+        };
+        takes("power-saver");
+        laptop.charger(true);
+        takes("balanced");
+        laptop.saves("profile-on-charger performance");
+        takes("performance");
+        laptop.saves("profile-on-charger performance\nbattery-low 20");
+        assert!(laptop.is_quiet());
+        laptop.standing.lock().unwrap().offers = false;
+        laptop.charger(false);
+        let why = laptop.said();
+        assert!(why.starts_with("the power profile stays as it is"), "{why}");
+        assert!(laptop.is_quiet());
+        assert!(laptop.said.try_recv().is_err());
+        laptop.standing.lock().unwrap().offers = true;
+        takes("balanced");
+    }
+
+    #[test]
     fn what_works_on_this_computer_is_told_line_by_line() {
         let me = rustix::process::getuid().as_raw();
         let laptop = Laptop::with("sleep-on-battery-after-minutes 0", 80);
@@ -525,10 +584,12 @@ mod bach {
             };
             works::told(&folder.0, &folder.0.join("processes"), &buses, uid)
         };
+        laptop.standing.lock().unwrap().offers = false;
         assert_eq!(
             told("bus", me),
-            "sleep yes\nbattery none\ncharger yes\nwatts none\nlid none\nbutton system\nruns no"
+            "sleep yes\nbattery none\ncharger yes\nwatts none\nprofile none\nprofiles none\nlid none\nbutton system\nruns no"
         );
+        laptop.standing.lock().unwrap().offers = true;
         for (name, word) in [
             ("type", "Battery"),
             ("status", "Discharging"),
@@ -547,11 +608,13 @@ mod bach {
                 (what, who, why, mode, me, 42)
             })
             .to_vec();
-        let whole = "battery 83\ncharger no\nwatts 9\nlid bach\nbutton bach\nruns";
+        let whole = "battery 83\ncharger no\nwatts 9\nprofile balanced\nprofiles power-saver balanced\nlid bach\nbutton bach\nruns";
         assert_eq!(told("bus", me), format!("sleep yes\n{whole} no"));
         folder.put("processes/42/cmdline", "/usr/bin/bach-power\0");
         assert_eq!(told("bus", me), format!("sleep yes\n{whole} yes"));
         let decided_by = |who: &str| whole.replace("bach\n", &format!("{who}\n"));
+        let without_a_bus = decided_by("unknown").replace("profile balanced", "profile none");
+        let without_a_bus = without_a_bus.replace("power-saver balanced", "none");
         assert_eq!(
             told("bus", me + 1),
             format!("sleep yes\n{} no", decided_by("system")),
@@ -559,7 +622,7 @@ mod bach {
         );
         assert_eq!(
             told("no-bus", me),
-            format!("sleep no logind\n{} yes", decided_by("unknown"))
+            format!("sleep no logind\n{without_a_bus} yes")
         );
     }
 

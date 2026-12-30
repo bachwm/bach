@@ -307,6 +307,8 @@ C13. The settings window
             The colours of everything change about a second after a click.
             Power marks within a few seconds what counts now, battery or
             charger, and says how many watts the laptop uses.
+            With power-profiles-daemon and another profile for each, the
+            profile at the top changes too.
 
 C14. The doctor
     Do:     `bachctl doctor`
