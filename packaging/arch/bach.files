@@ -18,6 +18,7 @@
 /usr/lib/pam.d/bach-lock
 /usr/share/applications/bach-settings.desktop
 /usr/share/bach/waybar/widget.jsonc
+/usr/share/icons/hicolor/scalable/apps/bach-settings.svg
 /usr/share/libalpm/hooks/bach.hook
 /usr/share/licenses/bach/BUILT-IN.txt
 /usr/share/licenses/bach/ICONS.md

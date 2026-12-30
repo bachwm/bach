@@ -25,6 +25,8 @@ const OURS: &str = "/org/freedesktop/login1/session/_31";
 const OTHER: &str = "/org/freedesktop/login1/session/_37";
 pub const OTHER_SESSION: &str = "7";
 pub const OTHER_CONSOLE: u32 = 5;
+pub const THE_LID: (&str, &str) = ("the lid", "handle-lid-switch");
+pub const THE_BUTTON: (&str, &str) = ("the power button", "handle-power-key");
 const BUS: &str = "org.freedesktop.DBus";
 const BUS_PATH: &str = "/org/freedesktop/DBus";
 const ANSWER_WITHIN: Duration = Duration::from_secs(5);
@@ -149,6 +151,7 @@ impl Asked {
 pub enum Told {
     Hint(bool),
     LockSession(String),
+    Suspend,
 }
 
 pub struct StandIn {
@@ -243,18 +246,19 @@ impl StandIn {
     }
 }
 
-pub fn leaves_the_lid(
+pub fn leaves(
     logind: &StandIn,
+    (whose, what): (&str, &str),
     patience: Duration,
     steady: Duration,
     when: &str,
 ) -> Result<Asked, String> {
     let asked = logind
         .asked(patience)
-        .ok_or_else(|| format!("{when}: bach did not ask logind to leave the lid to it"))?;
-    if asked.what != "handle-lid-switch" || asked.mode != "block" {
+        .ok_or_else(|| format!("{when}: bach did not ask logind to leave {whose} to it"))?;
+    if asked.what != what || asked.mode != "block" {
         return Err(format!(
-            "{when}: bach asked logind for {:?} in the way {:?}, not to leave the lid to it",
+            "{when}: bach asked logind for {:?} in the way {:?}, not to leave {whose} to it",
             asked.what, asked.mode
         ));
     }
@@ -462,6 +466,10 @@ async fn about_logins(
                 .map(|(id, path)| Ok((id, user, "someone", "seat0", ObjectPath::try_from(path)?)))
                 .collect::<zbus::Result<Vec<_>>>()?;
             connection.reply(&header, &list).await
+        }
+        (LOGIND_PATH, "Suspend") => {
+            let _ = tells.send(Told::Suspend);
+            connection.reply(&header, &()).await
         }
         (LOGIND_PATH, "LockSession") => {
             let _ = tells.send(Told::LockSession(call.body().deserialize()?));

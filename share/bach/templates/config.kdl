@@ -1,4 +1,5 @@
-// Bach: the settings of the screens, the keyboard, the mouse and the lock.
+// Bach: the settings of the screens, the keyboard, the mouse, the lid, the power
+// button and the lock.
 //
 // HOW TO USE THIS FILE
 //
@@ -291,6 +292,40 @@ version 1
 //   keep-all          nothing goes, and everything may stutter
 
 /-under-load keep-animations
+
+
+// ===========================================================================
+//  LID AND POWER BUTTON
+// ===========================================================================
+
+// What closing the lid does, on battery and with the charger in. This counts
+// while no other monitor is plugged in. With another one the computer always
+// stays awake, and only the laptop's own screen goes dark, as
+// `lid-closed-panel` above says.
+//
+//   sleep        the computer goes to sleep
+//   stay-awake   it goes on, for music or a download
+//
+// With one of the two lines, the other one is `sleep` until you write it too.
+// Without both the system decides, and most laptops sleep then. Example:
+
+/-lid-closed-on-battery sleep
+/-lid-closed-on-charger stay-awake
+
+// What a short press of the power button does.
+//
+//   ask           a menu opens: lock, log out, sleep, restart or shut down
+//   sleep         the computer goes to sleep
+//   screens-off   the screens go dark until you use the computer again
+//   shut-down     the computer shuts down at once, without asking the apps
+//   nothing       Bach does nothing, and a key in wm.kdl can use the button:
+//                 it is called "XF86PowerOff" there
+//
+// While the screens are dark, the button only lights them. While the session
+// is locked, `ask` means `sleep`. Without this line the system decides, and
+// most computers shut down at once. Example:
+
+/-power-button ask
 
 
 // ===========================================================================

@@ -33,6 +33,8 @@ pub use looks::LOOKS;
 pub use runner::Process;
 
 pub const TERMINALS: [&str; 4] = ["foot", "kitty", "alacritty", "xterm"];
+const MENU: &str = "bach-logout";
+const NO_MENU: &str = "the menu of the power button cannot open";
 const SAID_MOST: usize = 64;
 const DRAIN_TURNS: usize = 16;
 
@@ -151,6 +153,7 @@ pub struct Life<P> {
     take_failed: bool,
     endings: Endings,
     terminals: Vec<Terminal>,
+    menu: Option<u64>,
     x11: Option<X11>,
     x11_kept: Option<(Number, Gate)>,
     x11_apps: Option<X11Apps>,
@@ -186,6 +189,7 @@ impl<P: Programs> Life<P> {
             take_failed: false,
             endings: Endings::default(),
             terminals: Vec::new(),
+            menu: None,
             x11: None,
             x11_kept: None,
             x11_apps: None,
@@ -551,6 +555,8 @@ impl<P: Programs> Life<P> {
                     } else if let Some(at) = self.terminals.iter().position(|one| one.id == id) {
                         let failed = self.terminals.remove(at);
                         self.terminal_failed(failed.next, &why);
+                    } else if self.menu == Some(id) {
+                        self.say_named(format!("{NO_MENU}: {why}"), NO_MENU.to_string());
                     } else if self.x11_running(id).is_some() {
                         self.x11_ended(&format!("could not start: {why}"), now);
                     } else if self.listener.runs_as(id) {
@@ -910,19 +916,7 @@ impl<P: Programs> Life<P> {
     }
 
     fn start_terminal(&mut self, command: &Command, next: Option<usize>) {
-        let x11 = self.x11_name();
-        let Some(programs) = self.programs.as_mut() else {
-            self.say("the emergency terminal cannot start: the starter is not running".to_string());
-            return;
-        };
-        let args: Vec<&str> = command.args.iter().map(String::as_str).collect();
-        match programs.start(
-            &command.program,
-            &args,
-            &told(&self.display, x11.as_deref(), self.control.as_deref()),
-            None,
-            false,
-        ) {
+        match self.opens(command) {
             Ok(id) => {
                 if self.terminals.len() >= starter::CHILDREN_MOST {
                     self.terminals.remove(0);
@@ -933,10 +927,28 @@ impl<P: Programs> Life<P> {
                     "opening the emergency terminal".to_string(),
                 );
             }
-            Err(trouble) => self.say(format!(
-                "the emergency terminal cannot start: {}",
-                troubled(&trouble)
-            )),
+            Err(why) => self.say(format!("the emergency terminal cannot start: {why}")),
+        }
+    }
+
+    fn opens(&mut self, command: &Command) -> Result<u64, String> {
+        let x11 = self.x11_name();
+        let programs = self.programs.as_mut().ok_or("the starter is not running")?;
+        let args: Vec<&str> = command.args.iter().map(String::as_str).collect();
+        let told = told(&self.display, x11.as_deref(), self.control.as_deref());
+        programs
+            .start(&command.program, &args, &told, None, false)
+            .map_err(|trouble| troubled(&trouble))
+    }
+
+    pub fn opens_the_menu(&mut self) {
+        let menu = Command {
+            program: MENU.to_string(),
+            args: Vec::new(),
+        };
+        match self.opens(&menu) {
+            Ok(id) => self.menu = Some(id),
+            Err(why) => self.say(format!("{NO_MENU}: {why}")),
         }
     }
 

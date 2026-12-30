@@ -44,6 +44,7 @@ puts_bach() {
   file usr/share/bach/themes share/bach/themes/*
   file usr/share/bach/waybar share/bach/waybar/widget.jsonc
   file usr/share/applications share/applications/bach-settings.desktop
+  file usr/share/icons/hicolor/scalable/apps share/icons/hicolor/scalable/apps/bach-settings.svg
   file usr/share/wayland-sessions share/wayland-sessions/bach.desktop
   file usr/share/xdg-desktop-portal share/xdg-desktop-portal/bach-portals.conf
   file etc/xdg/xdg-desktop-portal-wlr share/xdg-desktop-portal-wlr/Bach
@@ -119,7 +120,7 @@ installs() {
     fails "these files are here already and are not from this script; move them away first:"$'\n'"$(printf '%s\n' "${taken[@]}")"
   sort -u "$work/old" "$work/new" >"$work/both"
   keeps_list "$work/both"
-  sudo sh -c 'umask 022 && cp -r --remove-destination "$1/usr" "$1/etc" /' sh "$to"
+  sudo sh -c 'umask 022 && cp -r --remove-destination "$1/usr" "$1/etc" / && touch /usr/share/icons/hicolor' sh "$to"
   { grep -vxFf "$work/new" "$work/old" || true; } | sudo xargs -r -d '\n' rm -f
   keeps_list "$work/new"
   compiles_schemas

@@ -15,10 +15,19 @@ use rustix::time::{
     timerfd_create, timerfd_settime,
 };
 
-use super::logind::{ANSWER_WITHIN, LOGIND, LOGIND_PATH, MANAGER, connect};
+use zbus::{Connection, OwnedVariant};
+
+use super::logind::{ANSWER_WITHIN, LOGIND, LOGIND_PATH, MANAGER, PROPERTIES, connect};
 use crate::wayland::{Power, Undone};
 
 const LATE: &str = "logind did not answer in time";
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Supply {
+    Any,
+    Battery,
+    Charger,
+}
 
 fn since_boot() -> Duration {
     Duration::try_from(clock_gettime(ClockId::Boottime)).unwrap_or(Duration::MAX)
@@ -40,14 +49,14 @@ impl<C: Fn() -> Duration> Until<C> {
     }
 }
 
-pub fn asks<T>(address: Option<String>, power: Power, tell: T) -> Result<(), String>
+pub fn asks<T>(address: Option<String>, power: Power, on: Supply, tell: T) -> Result<(), String>
 where
     T: FnOnce(Result<(), Undone>) + Send + 'static,
 {
     let until = Until::after(ANSWER_WITHIN, since_boot);
     Builder::new()
         .name("bach-power".to_string())
-        .spawn(move || tell(answered(address.as_deref(), power, &until)))
+        .spawn(move || tell(answered(address.as_deref(), power, on, &until)))
         .map(drop)
         .map_err(|e| format!("cannot start the thread that asks logind: {e}"))
 }
@@ -55,10 +64,11 @@ where
 fn answered(
     address: Option<&str>,
     power: Power,
+    on: Supply,
     until: &Until<impl Fn() -> Duration>,
 ) -> Result<(), Undone> {
     let is_sent = Cell::new(false);
-    let asks = passes_on(address, power, until, &is_sent);
+    let asks = passes_on(address, power, on, until, &is_sent);
     match zbus::block_on(before(until, asks)) {
         Ok(Some(answer)) => answer,
         Ok(None) if is_sent.get() => Err(Undone::Unsure(LATE.to_string())),
@@ -128,6 +138,7 @@ fn rang(clock: &OwnedFd, line: &UnixStream, left: Duration) -> bool {
 async fn passes_on(
     address: Option<&str>,
     power: Power,
+    on: Supply,
     until: &Until<impl Fn() -> Duration>,
     is_sent: &Cell<bool>,
 ) -> Result<(), Undone> {
@@ -137,6 +148,9 @@ async fn passes_on(
         Power::Off => "PowerOff",
     };
     let bus = connect(address).await.map_err(Undone::Refused)?;
+    if on != Supply::Any && on != supply(&bus).await.map_err(Undone::Refused)? {
+        return Ok(());
+    }
     let may_ask_for_a_password = false;
     if until.left().is_zero() {
         return Err(Undone::Refused(LATE.to_string()));
@@ -150,6 +164,21 @@ async fn passes_on(
         } else {
             Undone::Unsure(format!("logind did not answer: {error}"))
         }
+    })
+}
+
+async fn supply(bus: &Connection) -> Result<Supply, String> {
+    let asks = (MANAGER, "OnExternalPower");
+    let answer = bus.call_method(Some(LOGIND), LOGIND_PATH, Some(PROPERTIES), "Get", &asks);
+    let plugged = answer
+        .await
+        .and_then(|reply| reply.body().deserialize::<OwnedVariant>())
+        .and_then(bool::try_from)
+        .map_err(|error| format!("logind did not say whether the charger is in: {error}"))?;
+    Ok(if plugged {
+        Supply::Charger
+    } else {
+        Supply::Battery
     })
 }
 
@@ -179,9 +208,10 @@ mod tests {
     use zbus::connection::Builder;
     use zbus::export::futures_core::Stream;
     use zbus::message::Type;
-    use zbus::{Connection, MessageStream};
+    use zbus::{Connection, MessageStream, Variant};
 
     use super::super::test_bus::{Bus, address, folder};
+    use super::Supply::{Any, Battery, Charger};
     use super::*;
 
     const SOON: Duration = Duration::from_secs(10);
@@ -196,6 +226,10 @@ mod tests {
     }
 
     fn logind(bus: &Bus, says: Says) -> (Connection, Receiver<(String, bool)>) {
+        logind_with(bus, says, false)
+    }
+
+    fn logind_with(bus: &Bus, says: Says, charger: bool) -> (Connection, Receiver<(String, bool)>) {
         let (connection, mut calls) = zbus::block_on(async {
             let builder = Builder::address(bus.address().as_str());
             let connection = builder.build().await.unwrap();
@@ -216,6 +250,12 @@ mod tests {
                     let header = call.header();
                     let at = header.path().unwrap().as_str();
                     let of = header.interface().unwrap().as_str();
+                    if (at, of) == (LOGIND_PATH, PROPERTIES) {
+                        let asked: (String, String) = call.body().deserialize().unwrap();
+                        assert_eq!(asked, (MANAGER.into(), "OnExternalPower".into()));
+                        let _ = serving.reply(&header, &Variant::from(charger)).await;
+                        continue;
+                    }
                     assert_eq!((at, of), (LOGIND_PATH, MANAGER));
                     let may_ask: bool = call.body().deserialize().unwrap();
                     let method = header.member().unwrap().to_string();
@@ -235,9 +275,9 @@ mod tests {
         Until::after(patience, since_boot)
     }
 
-    fn asked(bus: &Bus, power: Power) -> Result<(), Undone> {
+    fn asked(bus: &Bus, power: Power, on: Supply) -> Result<(), Undone> {
         let (tell, done) = channel();
-        asks(Some(bus.address()), power, move |answer| {
+        asks(Some(bus.address()), power, on, move |answer| {
             tell.send(answer).unwrap();
         })
         .unwrap();
@@ -260,23 +300,35 @@ mod tests {
             (Power::Restart, "Reboot"),
             (Power::Off, "PowerOff"),
         ] {
-            assert_eq!(asked(&bus, power), Ok(()));
+            assert_eq!(asked(&bus, power, Any), Ok(()));
             let call = heard.recv_timeout(SOON);
             assert_eq!(call, Ok((method.to_string(), false)));
         }
     }
 
     #[test]
+    fn a_sleep_for_the_battery_or_the_charger_comes_only_with_that_one() {
+        for charger in [false, true] {
+            let bus = Bus::start(folder());
+            let (_connection, heard) = logind_with(&bus, Says::Yes, charger);
+            for (on, sleeps) in [(Any, true), (Battery, !charger), (Charger, charger)] {
+                assert_eq!(asked(&bus, Power::Sleep, on), Ok(()));
+                assert_eq!(heard.try_recv().is_ok(), sleeps, "{on:?}, {charger}");
+            }
+        }
+    }
+
+    #[test]
     fn a_logind_that_refuses_or_is_not_there_did_not_do_it() {
         let bus = Bus::start(folder());
-        let gone = refused(asked(&bus, Power::Off));
+        let gone = refused(asked(&bus, Power::Off, Any));
         assert!(gone.starts_with("logind did not do it: "), "{gone}");
         let (_connection, _heard) = logind(&bus, Says::No);
-        let why = refused(asked(&bus, Power::Restart));
+        let why = refused(asked(&bus, Power::Restart, Any));
         assert!(why.contains("not you"), "{why}");
         drop(bus);
         let nowhere = address(&folder());
-        let why = refused(answered(Some(&nowhere), Power::Sleep, &within(SOON)));
+        let why = refused(answered(Some(&nowhere), Power::Sleep, Any, &within(SOON)));
         assert!(why.starts_with("cannot connect to the system bus"), "{why}");
     }
 
@@ -284,11 +336,11 @@ mod tests {
     fn a_logind_that_heard_it_and_does_not_answer_may_still_do_it() {
         let mut bus = Bus::start(folder());
         let (_connection, heard) = logind(&bus, Says::Nothing);
-        let answer = answered(Some(&bus.address()), Power::Off, &within(A_MOMENT));
+        let answer = answered(Some(&bus.address()), Power::Off, Any, &within(A_MOMENT));
         assert_eq!(answer, Err(Undone::Unsure(LATE.to_string())));
         assert_eq!(heard.try_recv(), Ok(("PowerOff".to_string(), false)));
         let (tell, done) = channel();
-        asks(Some(bus.address()), Power::Sleep, move |answer| {
+        asks(Some(bus.address()), Power::Sleep, Any, move |answer| {
             tell.send(answer).unwrap();
         })
         .unwrap();
@@ -318,7 +370,7 @@ mod tests {
         assert_eq!(zbus::block_on(before(&over, work)), Ok(None));
         assert!(!begun);
         let nowhere = address(&folder());
-        let why = refused(answered(Some(&nowhere), Power::Off, &over));
+        let why = refused(answered(Some(&nowhere), Power::Off, Any, &over));
         assert_eq!(why, LATE);
     }
 
@@ -364,7 +416,7 @@ mod tests {
         let at = address(&slow);
         std::thread::spawn(move || {
             let until = Until::after(ANSWER_WITHIN, boot);
-            tell.send(answered(Some(&at), Power::Restart, &until))
+            tell.send(answered(Some(&at), Power::Restart, Any, &until))
         });
         let near = comes_to(&door, &done);
         slept.store(asleep.as_secs(), Ordering::Release);
@@ -407,7 +459,7 @@ mod tests {
         let folder = folder();
         let mute = UnixListener::bind(folder.join("bus")).unwrap();
         let begun = Instant::now();
-        let answer = answered(Some(&address(&folder)), Power::Off, &within(A_MOMENT));
+        let answer = answered(Some(&address(&folder)), Power::Off, Any, &within(A_MOMENT));
         assert_eq!(answer, Err(Undone::Refused(LATE.to_string())));
         assert!(begun.elapsed() < SOON);
         drop(mute);

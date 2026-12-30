@@ -409,6 +409,7 @@ version 1
 //   XF86AudioRaiseVolume XF86AudioPlay XF86AudioStop XF86AudioPrev
 //   XF86AudioNext XF86Mail XF86Search XF86Calculator XF86ScreenSaver
 //   XF86Explorer XF86AudioPause XF86AudioMicMute XF86Display XF86WLAN
+//   XF86PowerOff
 //
 // A few keys always belong to Bach: Ctrl+Alt+F1 to F12 change the console,
 // Ctrl+Alt+BackSpace ends Bach, Ctrl+Alt+Shift+Return opens a terminal in an

@@ -1,5 +1,6 @@
 mod alarms;
 mod beneath;
+mod button;
 pub mod capture;
 mod devices;
 mod dumb;

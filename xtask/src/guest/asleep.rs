@@ -22,7 +22,7 @@ use crate::logind::{
     waiting_at_start,
 };
 
-const RUN: u64 = 120;
+const RUN: u64 = 180;
 const A_NEXT_ONE_WOULD_HAVE_IT: Duration = Duration::from_secs(1);
 const NEVER_BY_TIME: &str = "lock: open; Ctrl+Alt+Shift+l or `bachctl lock` locks it with `";
 pub const GOES: &str = "the session is locked: the machine goes to sleep";
@@ -220,7 +220,7 @@ fn lives(bach: &Path, child: &mut Child, logind: &StandIn) -> Result<(), String>
     say(
         "vm-guest: Bach locked the session before a sleep, ended the lock program from before one and started another after the wake-up",
     );
-    lid::closed_beside_a_monitor(bach, logind)?;
+    lid::closed_beside_a_monitor(bach, logind, &settings()?)?;
     app.answered("the lid was closed, its monitor pulled out and put back")?;
     app.stop()
 }

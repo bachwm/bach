@@ -4,16 +4,23 @@ use std::process::{Child, ChildStdin, Command, Stdio};
 use std::thread::sleep;
 use std::time::{Duration, Instant};
 
+use super::keyboard::Keyboard;
 use super::{
-    OFF_IN_STATUS, POLL, SETTLE, STEADY, SWITCHED_OFF, answered_with, bachctl, plug, say, status,
-    unsaid, window_drawn,
+    OFF_IN_STATUS, POLL, SETTLE, STEADY, SWITCHED_OFF, answered_with, bachctl, plug, save_settings,
+    say, status, unsaid, window_drawn,
 };
-use crate::logind::{Asked, Lock, StandIn, leaves_the_lid, no_more};
+use crate::logind::{Asked, Lock, StandIn, THE_BUTTON, THE_LID, Told, leaves, no_more};
 
 pub const CLOSED: &str = "the lid is closed";
 const IN_STATUS: &str = "lid: closed; it keeps no screen dark";
 const PULLED_OUT_AND_GIVEN_UP: Duration = Duration::from_secs(12);
 const STILL_HELD_FOR: Duration = Duration::from_secs(3);
+const THE_LID_SLEEPS: &str = "lid-closed-on-battery sleep\nlid-closed-on-charger sleep\n";
+const THE_BUTTON_SLEEPS: &str = "power-button sleep\n";
+const ALONE: &str = "the lid is closed and no monitor is left beside it";
+const RESTED_AND_GIVEN_UP: Duration = Duration::from_secs(45);
+const POWER_BUTTON: &str = "116";
+const PRESSED_AGAIN_AFTER: Duration = Duration::from_secs(1);
 const PLUGGED: &str = r#"
 import fcntl, os, struct, sys
 lid = os.open("/dev/uinput", os.O_WRONLY)
@@ -127,18 +134,66 @@ fn a_pulled_out_monitor_gives_the_lid_back(logind: &StandIn, left: &Asked) -> Re
     plug(&[(0, true)])
 }
 
-pub fn closed_beside_a_monitor(bach: &Path, logind: &StandIn) -> Result<(), String> {
+pub fn closed_beside_a_monitor(
+    bach: &Path,
+    logind: &StandIn,
+    settings: &str,
+) -> Result<(), String> {
     no_more(logind, "on a machine without a lid")?;
     let mut lid = Lid::plugged()?;
-    let left = leaves_the_lid(logind, SETTLE, STEADY, "a lid came beside a monitor")?;
+    let left = leaves(
+        logind,
+        THE_LID,
+        SETTLE,
+        STEADY,
+        "a lid came beside a monitor",
+    )?;
     opening_lights_the_screens(bach, &mut lid, &left)?;
     lid.is(true)?;
     a_pulled_out_monitor_gives_the_lid_back(logind, &left)?;
-    let left = leaves_the_lid(logind, SETTLE, STEADY, "the monitor was plugged in again")?;
+    let left = leaves(
+        logind,
+        THE_LID,
+        SETTLE,
+        STEADY,
+        "the monitor was plugged in again",
+    )?;
     window_drawn(bach)?;
     still_left_to_bach(&left, "the monitor was plugged in again")?;
     say(
         "vm-guest: Bach kept logind from the closed lid while a monitor was plugged in, and opening the lid lit the dark screens",
+    );
+    sleeps_by_the_settings(bach, logind, &left, settings)
+}
+
+fn sleeps_by_the_settings(
+    bach: &Path,
+    logind: &StandIn,
+    beside_a_monitor: &Asked,
+    settings: &str,
+) -> Result<(), String> {
+    let when = "the settings say what a closed lid does";
+    let mut settings = format!("{settings}{THE_LID_SLEEPS}");
+    save_settings(&settings)?;
+    let _lid = leaves(logind, THE_LID, SETTLE, STEADY, when)?;
+    if beside_a_monitor.lock(SETTLE) == Lock::Held {
+        return Err(format!("{when}: bach holds two locks for the lid"));
+    }
+    logind.told(&[], POLL, "the lid is closed beside a monitor")?;
+    plug(&[(0, false)])?;
+    logind.told(&[Told::Suspend], RESTED_AND_GIVEN_UP, ALONE)?;
+    plug(&[(0, true)])?;
+    window_drawn(bach)?;
+    let when = "the settings say what the power button does";
+    settings.push_str(THE_BUTTON_SLEEPS);
+    save_settings(&settings)?;
+    let _button = leaves(logind, THE_BUTTON, SETTLE, STEADY, when)?;
+    let mut keyboard = Keyboard::plugged()?;
+    keyboard.press_until(&[POWER_BUTTON], PRESSED_AGAIN_AFTER, || {
+        Ok(logind.told(&[Told::Suspend], POLL, when).is_ok())
+    })?;
+    say(
+        "vm-guest: Bach asked logind for a sleep when no monitor was left beside the closed lid and when the power button was pressed",
     );
     Ok(())
 }

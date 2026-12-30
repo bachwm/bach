@@ -1,11 +1,11 @@
 use crate::Manager;
 use crate::referee::{Dice, damaged, random_document, rounds, seed, soup};
 use crate::{
-    Command, Error, LOCK_KEY, LidClosedPanel, MAX_BYTES, MAX_COMMAND_BYTES, MAX_COMMAND_WORD_BYTES,
-    MAX_COMMAND_WORDS, MAX_ERRORS, MAX_MAIN_SCREENS, MAX_OUTPUT_NAME_BYTES, MAX_OUTPUTS,
-    MAX_PROFILE_NAME_CHARACTERS, MAX_PROFILE_OUTPUTS, MAX_PROFILES, Mode, Output, Position,
-    Profile, SCALE_ONE, SCALES, SHOWN_MOST, Settings, Switch, TURNS, Turned, UnderLoad, X11Apps,
-    profile_name_fits, read,
+    Command, Error, LOCK_KEY, LidClosed, LidClosedPanel, MAX_BYTES, MAX_COMMAND_BYTES,
+    MAX_COMMAND_WORD_BYTES, MAX_COMMAND_WORDS, MAX_ERRORS, MAX_MAIN_SCREENS, MAX_OUTPUT_NAME_BYTES,
+    MAX_OUTPUTS, MAX_PROFILE_NAME_CHARACTERS, MAX_PROFILE_OUTPUTS, MAX_PROFILES, Mode, Output,
+    Position, PowerButton, Profile, SCALE_ONE, SCALES, SHOWN_MOST, Settings, Switch, TURNS, Turned,
+    UnderLoad, X11Apps, profile_name_fits, read,
 };
 
 fn refused(text: &str) -> Vec<String> {
@@ -1143,16 +1143,17 @@ fn a_picture_is_flipped_with_one_of_two_words_without_quotes() {
             },
         ]
     );
+    let takes = "`flipped` takes one of the words `yes` and `no`, without quotes";
     for wrong in ["\"yes\"", "1", "on", "yess", "y"] {
         assert_eq!(
             refused(&format!("version 1\noutput \"a\" {{ flipped {wrong} }}\n")),
-            [format!("2:22: {}", crate::FLIPPED_TAKES)],
+            [format!("2:22: {takes}")],
             "{wrong}"
         );
     }
     assert_eq!(
         refused("version 1\noutput \"a\" { flipped }\n"),
-        [format!("2:14: {}", crate::FLIPPED_TAKES)]
+        [format!("2:14: {takes}")]
     );
     assert_eq!(
         refused("version 1\noutput \"a\" { flipped yes; flipped no }\n"),
@@ -2780,6 +2781,58 @@ fn a_closed_lid_makes_the_panel_dark_or_leaves_it_lit_when_it_is_alone() {
         refused("version 1\nlid-closed-panel off\nlid-closed-panel off\n"),
         ["3:1: `lid-closed-panel` is set twice; the first time is on line 2"]
     );
+}
+
+#[test]
+fn a_closed_lid_and_the_power_button_do_what_their_settings_say() {
+    let settings = |text: &str| read(format!("version 1\n{text}\n").as_bytes()).unwrap();
+    let none = settings("");
+    assert_eq!(
+        (none.lid_closed_on_battery, none.lid_closed_on_charger),
+        (None, None)
+    );
+    assert_eq!(none.power_button, None);
+    for (word, wanted) in [
+        ("sleep", LidClosed::Sleep),
+        ("stay-awake", LidClosed::StayAwake),
+    ] {
+        let battery = settings(&format!("lid-closed-on-battery {word}"));
+        assert_eq!(battery.lid_closed_on_battery, Some(wanted));
+        assert_eq!(battery.lid_closed_on_charger, None);
+        let charger = settings(&format!("lid-closed-on-charger {word}"));
+        assert_eq!(charger.lid_closed_on_charger, Some(wanted));
+        assert_eq!(charger.lid_closed_on_battery, None);
+    }
+    for (word, wanted) in [
+        ("ask", PowerButton::Ask),
+        ("sleep", PowerButton::Sleep),
+        ("screens-off", PowerButton::ScreensOff),
+        ("shut-down", PowerButton::ShutDown),
+        ("nothing", PowerButton::Nothing),
+    ] {
+        let button = settings(&format!("power-button {word}")).power_button;
+        assert_eq!(button, Some(wanted));
+    }
+    let lid = "takes one of the words `sleep` and `stay-awake`, without quotes";
+    let button = "takes one of the words `ask`, `sleep`, `screens-off`, `shut-down` and `nothing`, without quotes";
+    for (name, takes) in [
+        ("lid-closed-on-battery", lid),
+        ("lid-closed-on-charger", lid),
+        ("power-button", button),
+    ] {
+        let value = name.len() + 2;
+        for (text, column) in [
+            (name.to_string(), 1),
+            (format!("{name} \"sleep\""), value),
+            (format!("{name} hibernate"), value),
+        ] {
+            assert_eq!(
+                refused(&format!("version 1\n{text}\n")),
+                [format!("2:{column}: `{name}` {takes}")],
+                "{text}"
+            );
+        }
+    }
 }
 
 fn profiles(text: &str) -> Vec<Profile> {
