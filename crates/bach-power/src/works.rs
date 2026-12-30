@@ -14,8 +14,8 @@ fn covers(whats: &str, what: &str) -> bool {
 }
 
 fn sleeps(can: &str, held: &[Inhibitor]) -> &'static str {
-    let held_off =
-        (held.iter()).any(|(what, _, _, mode, ..)| mode == BLOCKS && covers(what, "sleep"));
+    let held_off = (held.iter())
+        .any(|(what, _, _, mode, ..)| mode.starts_with(BLOCKS) && covers(what, "sleep"));
     match can {
         "yes" | "inhibited" | "inhibitor-blocked" => "yes",
         "challenge" if held_off => "yes",
@@ -90,9 +90,11 @@ mod tests {
         ] {
             assert_eq!(sleeps(can, &nobody), says);
         }
-        let pacman = [held("shutdown:sleep", "pacman", "block", 0)];
-        assert_eq!(sleeps("challenge", &pacman), "yes");
-        assert_eq!(sleeps("na", &pacman), "no unsupported");
+        for mode in ["block", "block-weak"] {
+            let pacman = [held("shutdown:sleep", "pacman", mode, 0)];
+            assert_eq!(sleeps("challenge", &pacman), "yes");
+            assert_eq!(sleeps("na", &pacman), "no unsupported");
+        }
     }
 
     #[test]
