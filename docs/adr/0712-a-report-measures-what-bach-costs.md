@@ -10,7 +10,7 @@ Somebody whose Bach is slow, or warms up the laptop, can send the report of ADR 
 
 1. **`bachctl doctor report` has a part "Performance".** It counts for 5 seconds:
    - how much of one processor core Bach and those of its helpers that run take,
-   - how busy Bach keeps each part of the graphics card,
+   - how busy Bach keeps each part of the graphics card, where 100 % is a part that never rests and units of the same kind count as one part,
    - how busy the whole computer is.
 
    It also says how much memory these programs and Bach's pictures on the card hold, how much the computer has left, and how often in the last hour of the log Bach left effects out because frames came late.
@@ -23,7 +23,8 @@ Somebody whose Bach is slow, or warms up the laptop, can send the report of ADR 
 ## Consequences
 
 - The numbers show the moment of the report. The issue's template asks to run it while Bach is slow.
-- What the driver does not tell stays "not known", such as the card's use with NVIDIA's own driver. The same holds when Bach's files in `/proc` cannot be read.
+- What the driver does not tell stays "not known", such as the card's use with NVIDIA's own driver. The same holds when Bach's files in `/proc` cannot be read, and for the effects when the log is not surely the one of the Bach that runs.
+- Two cards with the same driver are counted together.
 - Nothing is played for the measurement, such as moving windows. `scripts/compare.py` does that.
 
 ## In plain words

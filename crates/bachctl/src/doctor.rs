@@ -36,7 +36,6 @@ mod weaker;
 mod x11;
 
 use std::path::PathBuf;
-use std::time::Duration;
 
 use bach_status::Line;
 
@@ -352,7 +351,7 @@ pub fn run(given: Option<PathBuf>) -> Report {
     examined(&Machine::this_one(given))
 }
 
-pub fn reports(given: Option<PathBuf>, waits: impl FnOnce() -> Duration) -> Written {
+pub fn reports(given: Option<PathBuf>, waits: impl FnOnce()) -> Written {
     Written::on(&Machine::this_one(given), waits)
 }
 

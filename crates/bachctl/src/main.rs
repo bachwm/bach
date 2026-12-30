@@ -10,7 +10,7 @@ mod map;
 
 use std::ffi::OsString;
 use std::fs::OpenOptions;
-use std::io::{BufRead, BufReader, IoSliceMut, IsTerminal, Read, Write};
+use std::io::{BufRead, BufReader, IoSliceMut, Read, Write};
 use std::mem::MaybeUninit;
 use std::os::fd::{AsFd, AsRawFd, OwnedFd};
 use std::os::unix::fs::{FileTypeExt, OpenOptionsExt};
@@ -19,7 +19,7 @@ use std::os::unix::process::{CommandExt, ExitStatusExt};
 use std::path::{Path, PathBuf};
 use std::process::{Command, ExitCode, ExitStatus, Stdio};
 use std::sync::mpsc::{Receiver, sync_channel};
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 use bach_status::{END, Status};
 use doctor::shown;
@@ -27,6 +27,7 @@ use leaving::Places;
 use look::Look;
 use rustix::event::{PollFd, PollFlags, poll};
 use rustix::net::{RecvAncillaryBuffer, RecvAncillaryMessage, RecvFlags};
+use rustix::termios::tcgetwinsize;
 
 const USAGE: &str = "usage: bachctl status [--socket PATH]\n       bachctl doctor [--all] [--socket PATH]\n       bachctl doctor report [--socket PATH]\n       bachctl state|watch [--version N] [--socket PATH]\n       bachctl output retry [--socket PATH]\n       bachctl output PLACE|NAME mode WxH[@HZ] | scale S | turned right|left|upside-down|upright\n                                 | position x=X y=Y | screen off|on | flipped yes|no\n                                 | mirror NAME|none | main yes [--socket PATH]\n       bachctl keep|revert [--socket PATH]\n       bachctl profile [--socket PATH]\n       bachctl profile use NAME|--automatic [--socket PATH]\n       bachctl profile save|show|delete NAME [--socket PATH]\n       bachctl profile rename NAME NEW-NAME [--socket PATH]\n       bachctl config check [FILE]\n       bachctl config show|reload [--socket PATH]\n       bachctl screens off|on [--socket PATH]\n       bachctl wm [restart] [--socket PATH]\n       bachctl wm take [--socket PATH] PROGRAM [ARGS...]\n       bachctl lock [check|take] [--socket PATH]\n       bachctl lock take [--contract plain] [--socket PATH] PROGRAM [ARGS...]\n       bachctl logout [--anyway] [--socket PATH]\n       bachctl screenshot [FOLDER] [--socket PATH]\n       bachctl choose [--socket PATH]\n       bachctl login setup gui|tui\n       bachctl crab\n       bachctl --version";
 const WAIT: Duration = Duration::from_secs(2);
@@ -116,6 +117,7 @@ const SHOOTING: Handing = Handing {
 const FIRST_READ: usize = 4096;
 const MEASURED_FOR: Duration = Duration::from_secs(5);
 const STEPS: u32 = 10;
+const BAR: u16 = 42;
 const NEW_ISSUE: &str = "https://github.com/bachwm/bach/issues/new?template=bug.md";
 
 #[derive(Debug, PartialEq, Eq)]
@@ -1102,23 +1104,21 @@ fn bar(done: u32, marks: [&str; 2]) -> String {
     format!("\rMeasuring performance {full}{empty}")
 }
 
-fn measures() -> Duration {
-    let since = Instant::now();
+fn measures() {
     let mut out = std::io::stderr();
-    let is_seen = out.is_terminal();
+    let fits = tcgetwinsize(&out).is_ok_and(|size| size.ws_col > BAR);
     let look = Look::of(&out, |name| std::env::var_os(name));
     let marks = look.map_or(["#", "-"], |_| ["█", "░"]);
     for done in 0..STEPS {
-        if is_seen {
+        if fits {
             let _ = out.write_all(bar(done, marks).as_bytes());
         }
         std::thread::sleep(MEASURED_FOR / STEPS);
     }
-    if is_seen {
-        let blank = " ".repeat(bar(STEPS, marks).chars().count());
-        let _ = out.write_all(format!("\r{blank}\r").as_bytes());
+    if fits {
+        let blank = bar(STEPS, marks).replace(|mark| mark != '\r', " ");
+        let _ = out.write_all(format!("{blank}\r").as_bytes());
     }
-    since.elapsed()
 }
 
 fn report(given: Option<PathBuf>) -> ExitCode {
@@ -1276,7 +1276,7 @@ mod tests {
     fn the_bar_fills_up_and_keeps_its_length() {
         let bars = [0, 5, STEPS].map(|done| bar(done, ["#", "-"]));
         assert_eq!(bars[1], "\rMeasuring performance ##########----------");
-        assert!(bars.iter().all(|bar| bar.len() == bars[1].len()));
+        assert!(bars.iter().all(|bar| bar.len() == usize::from(BAR) + 1));
     }
 
     #[test]

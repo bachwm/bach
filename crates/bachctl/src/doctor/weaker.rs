@@ -1,11 +1,10 @@
 use super::commands::waiting_shell;
 use super::console_keys::{ConsoleKeys, Lead};
-use super::machine::{Machine, Process};
+use super::machine::{ABOVE_MOST, Machine, Process};
 use super::sysrq::once_bach_ends;
 use super::units::{self, Unit};
 use super::{Finding, consoles, keyboards, login_screens};
 
-const ABOVE_MOST: usize = 32;
 const DEBUG_SHELL: &str = "debug-shell.service";
 const ITS_CONSOLE: u32 = 9;
 const LOGIN_SCREEN: &str = "display-manager.service";

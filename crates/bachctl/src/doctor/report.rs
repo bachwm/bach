@@ -1,5 +1,4 @@
 use std::path::{Path, PathBuf};
-use std::time::Duration;
 
 use bach_status::{Status, WmStatus, X11Status};
 
@@ -27,7 +26,7 @@ pub struct Written {
 }
 
 impl Written {
-    pub fn on(machine: &Machine, waits: impl FnOnce() -> Duration) -> Written {
+    pub fn on(machine: &Machine, waits: impl FnOnce()) -> Written {
         let performance = performance::measured(machine, waits);
         let text = text(machine, performance);
         let mut file = Err(String::new());
