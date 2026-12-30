@@ -379,8 +379,9 @@ def measure(find, seconds, turn=None, edge=None):
         due = min(seconds, turns if turn is not None else passed + 1)
         time.sleep(max(0, started + due - time.monotonic()))
     end, end_machine = look(found), machine()
-    end_all, took_all = everyone(), time.monotonic() - asked_all
+    took_all = time.monotonic() - asked_all
     took = time.monotonic() - started
+    end_all = everyone()
     if edge is not None:
         edge("stop")
     told, missing = compared(start, end, find())

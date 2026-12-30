@@ -129,7 +129,7 @@ def busy():
 
 
 def still():
-    return App("a still window", MOVER, "wayland-mover", "--still")
+    return App("a still window", MOVER, "wayland-mover", "--still", "--awake")
 
 
 def mover(how):
