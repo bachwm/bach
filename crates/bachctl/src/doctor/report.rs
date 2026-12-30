@@ -4,6 +4,7 @@ use bach_status::{Status, WmStatus, X11Status};
 
 use super::bach::{Entry, entry, logs};
 use super::machine::Machine;
+use super::performance;
 use super::{clean, examined, shown};
 
 const INTRO: &str = "Bach report
@@ -25,8 +26,9 @@ pub struct Written {
 }
 
 impl Written {
-    pub fn on(machine: &Machine) -> Written {
-        let text = text(machine);
+    pub fn on(machine: &Machine, waits: impl FnOnce()) -> Written {
+        let performance = performance::measured(machine, waits);
+        let text = text(machine, performance);
         let mut file = Err(String::new());
         for folder in folders(machine) {
             file = machine.keeps(&folder, &text);
@@ -46,7 +48,7 @@ fn folders(machine: &Machine) -> impl Iterator<Item = PathBuf> {
     folders.into_iter().filter(|folder| folder.is_absolute())
 }
 
-fn text(machine: &Machine) -> String {
+fn text(machine: &Machine, performance: String) -> String {
     let status = match &machine.status() {
         Some(status) => without_names(status).text(),
         None => "Bach does not run or did not answer\n".to_string(),
@@ -56,6 +58,7 @@ fn text(machine: &Machine) -> String {
     let parts = [
         ("Computer", computer(machine)),
         ("Status", status),
+        ("Performance", performance),
         ("What `bachctl doctor` found", checked),
         ("Log before the newest one", log(machine, "blackbox.old")),
         ("Newest log", log(machine, "blackbox")),

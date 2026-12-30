@@ -21,6 +21,7 @@ mod lock;
 mod login_screens;
 mod machine;
 mod pam;
+mod performance;
 mod power;
 mod report;
 mod session;
@@ -350,8 +351,8 @@ pub fn run(given: Option<PathBuf>) -> Report {
     examined(&Machine::this_one(given))
 }
 
-pub fn reports(given: Option<PathBuf>) -> Written {
-    Written::on(&Machine::this_one(given))
+pub fn reports(given: Option<PathBuf>, waits: impl FnOnce()) -> Written {
+    Written::on(&Machine::this_one(given), waits)
 }
 
 pub fn checks_the_lock(given: Option<PathBuf>) -> Checked {

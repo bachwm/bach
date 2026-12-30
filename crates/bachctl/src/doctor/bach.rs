@@ -144,19 +144,27 @@ pub fn logs(machine: &Machine) -> PathBuf {
     machine.state_home().join("bach")
 }
 
-fn written_down(machine: &Machine) -> Finding {
+pub fn written(machine: &Machine) -> String {
     let folder = logs(machine);
-    let text: String = ["blackbox.old", "blackbox"]
+    ["blackbox.old", "blackbox"]
         .into_iter()
         .filter_map(|name| machine.text(&folder.join(name)))
-        .collect();
-    let entries: Vec<Entry<'_>> = text.lines().filter_map(entry).collect();
+        .collect()
+}
+
+pub fn newest_run(text: &str) -> Vec<Entry<'_>> {
+    let mut entries: Vec<Entry<'_>> = text.lines().filter_map(entry).collect();
     let begun = entries.iter().rposition(|entry| entry.kind == "start");
-    let run = entries.get(begun.unwrap_or(0)..).unwrap_or_default();
+    entries.split_off(begun.unwrap_or(0))
+}
+
+fn written_down(machine: &Machine) -> Finding {
+    let text = written(machine);
+    let run = newest_run(&text);
     let Some(last) = run.last() else {
         return Finding::not_checked(told!(
             "past errors: Bach has written nothing into {} yet",
-            folder.display()
+            logs(machine).display()
         ));
     };
     let which = match machine.bach {
