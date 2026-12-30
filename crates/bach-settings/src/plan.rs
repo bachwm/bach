@@ -710,7 +710,9 @@ impl Planner<'_> {
         for (at, pair) in pairs.iter().enumerate() {
             let y = top + COLUMN_HEAD + at as f32 * COLUMN_STEP;
             let field = Area::new(0.0, y, wide - 12.0, FIELD);
-            self.label(pair[0], field.middle().1, left - EDGE - 12.0);
+            let lacks = |one: &&Setting| self.page.power.lacks_for(one);
+            let spoken = pair.iter().copied().find(lacks).unwrap_or(pair[0]);
+            self.label(spoken, field.middle().1, left - EDGE - 12.0);
             for (x, setting) in lefts.into_iter().zip(**pair) {
                 let field = Area {
                     x: x + 6.0,

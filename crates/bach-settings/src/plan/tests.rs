@@ -602,6 +602,15 @@ fn the_power_page_names_what_does_not_work_and_who_helps() {
     page.power = power(&LAPTOP.replace("sleep yes", "sleep no forbidden"));
     let lacks = shown(&page);
     assert!(says(&lacks, "forbids sleep") && says(&lacks, "bachctl doctor"));
+    let lids = ["lid-closed-on-battery", "lid-closed-on-charger"];
+    for [sleeps, stays] in [lids, [lids[1], lids[0]]] {
+        let mut page = Page::default();
+        page.press(Spot::Tab(Tab::Power), now);
+        page.power = power(&LAPTOP.replace("sleep yes", "sleep no forbidden"));
+        let set = [("manage", "no"), (sleeps, "sleep"), (stays, "stay-awake")];
+        page.power.set = set.map(|(name, value)| (name, value.to_owned())).into();
+        assert!(says(&shown(&page), "forbids sleep"), "{sleeps}");
+    }
     page.power.trouble = Some("power.kdl:2:8: a mistake".to_owned());
     assert!(says(&shown(&page), "a mistake"));
     page.saved = Some(Ok("power.kdl"));
