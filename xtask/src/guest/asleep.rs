@@ -165,6 +165,7 @@ fn logind_locks_and_cannot_unlock(
     }
     unlocks()?;
     opened(bach, NEVER_BY_TIME)?;
+    logind.told(&[Told::Hint(false)], SETTLE, "the session was opened")?;
     gone(pid)
 }
 
