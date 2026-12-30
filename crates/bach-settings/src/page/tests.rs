@@ -505,7 +505,13 @@ fn a_value_of_the_power_page_is_picked_and_a_grey_one_is_not() {
     page.power = power(LAPTOP);
     let opens = Spot::Opens(List::Power(&BUTTON));
     page.press(opens, now);
-    assert!(page.rows(List::Power(&BUTTON)).iter().all(|row| !row.on));
+    let on = |page: &Page| {
+        let rows = page.rows(List::Power(&BUTTON));
+        rows.iter().position(|row| row.on)
+    };
+    assert_eq!(on(&page), Some(0));
+    page.power = power(&LAPTOP.replace("button bach", "button system"));
+    assert_eq!(on(&page), None);
     assert_eq!(page.press(Spot::Row(2), now), None);
     assert_eq!(
         (page.sets.take(), page.open),

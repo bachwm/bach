@@ -154,6 +154,7 @@ stays-there = Stays until you close it
 also-in-use = Also while you use it
 short-press = A short press
 no-other-screen = When no other screen is on
+awake-by-another = Another screen is plugged in, so the laptop stays awake
 never = Never
 after-minutes = { $count ->
     [60] After 1 hour

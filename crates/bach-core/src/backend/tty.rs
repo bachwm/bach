@@ -920,7 +920,7 @@ pub fn run(
         logins,
         told_locked: None,
         lid: Lid::default(),
-        button: Button::default(),
+        button: Button::new(!safe_mode && matches!(serves, Serves::Session { .. })),
         reason: None,
         server: None,
         wayland_name: String::new(),

@@ -90,7 +90,7 @@ static SCREENS_OFF: Setting = one(
 pub static BUTTON: Setting = one(
     "power-button",
     BACH,
-    "",
+    "ask",
     &["ask", "sleep", "screens-off", "shut-down", "nothing"],
 );
 static LID_ON_BATTERY: Setting = one("lid-closed-on-battery", BACH, "", LID);
@@ -144,6 +144,8 @@ impl Power {
         let lid = |name: &&str| name.starts_with("lid-");
         let usual = if lid(&setting.name) && self.set.keys().any(lid) {
             "sleep"
+        } else if *setting == BUTTON && self.told("button") == "system" {
+            ""
         } else {
             setting.usual
         };
@@ -206,7 +208,7 @@ impl Power {
             _ if *setting == BUTTON => "button",
             _ => return false,
         };
-        self.value(setting) != setting.usual && self.told(holds) == "system"
+        !self.value(setting).is_empty() && self.told(holds) == "system"
     }
 
     pub fn is_on_the_charger(&self) -> bool {

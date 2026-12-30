@@ -7,12 +7,15 @@ fn named(name: &'static str) -> Texts {
 }
 
 fn names(texts: &str) -> BTreeSet<&str> {
-    texts
+    let mut names = BTreeSet::new();
+    let texts = texts
         .lines()
         .filter(|line| line.starts_with(|first: char| first.is_ascii_lowercase()))
-        .filter_map(|line| line.split_once(" = "))
-        .map(|(name, _)| name)
-        .collect()
+        .filter_map(|line| line.split_once(" = "));
+    for (name, _) in texts {
+        assert!(names.insert(name), "{name} is there twice");
+    }
+    names
 }
 
 fn values(texts: &str, name: &str) -> BTreeSet<String> {

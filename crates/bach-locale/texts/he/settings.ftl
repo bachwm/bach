@@ -154,6 +154,7 @@ stays-there = נשארת עד שסוגרים אותה
 also-in-use = גם באמצע העבודה
 short-press = לחיצה קצרה
 no-other-screen = כשאף מסך אחר לא פועל
+awake-by-another = מחובר מסך נוסף, ולכן המחשב הנייד נשאר ער
 never = אף פעם
 after-minutes = { $count ->
     [60] אחרי שעה

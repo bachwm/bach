@@ -3424,11 +3424,15 @@ fn what_works_of_sleep_battery_lid_and_power_button_is_told_one_by_one() {
         "the computer can sleep",
         "the battery is at 83%",
         "the system decides what closing the lid does",
-        "the system decides what the power button does",
+        "the power button opens the menu",
         "bach-power runs",
     ] {
         fake.finds(POWER, Verdict::Fine, says, "");
     }
+    fake.works(&OF_A_LAPTOP.replace("button bach", "button system"));
+    let theirs = "the system decides what the power button does";
+    fake.finds(POWER, Verdict::Fine, theirs, "");
+    fake.works(OF_A_LAPTOP);
     fake.saves(&format!("{PLAIN}\n{LID_AND_BUTTON}"));
     for says in [
         "closing the lid does what config.kdl says",
@@ -3474,6 +3478,10 @@ fn a_lid_or_a_button_that_the_system_kept_is_a_problem() {
     fake.take("/usr/bin/bach-power");
     let menu = "bach-logout, is not installed";
     fake.finds(POWER, Verdict::Problem, menu, "bach-logout");
+    let by_itself = Fake::healthy();
+    by_itself.says_nothing_of(menu);
+    by_itself.works(OF_A_LAPTOP);
+    by_itself.finds(POWER, Verdict::Problem, menu, "bach-logout");
 }
 
 #[test]

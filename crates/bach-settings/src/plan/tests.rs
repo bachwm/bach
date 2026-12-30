@@ -598,7 +598,14 @@ fn the_power_page_names_what_does_not_work_and_who_helps() {
     let shown = |page: &Page| plan(page, &faces, WIDE, now);
     let fine = shown(&page);
     assert!(says(&fine, "On battery now") && says(&fine, "The system decides"));
-    assert!(!says(&fine, "bachctl doctor"));
+    assert!(says(&fine, "Ask what to do") && !says(&fine, "bachctl doctor"));
+    for (monitors, below) in [
+        (vec![lap()], "When no other screen is on"),
+        (vec![lap(), side()], "Another screen is plugged in"),
+    ] {
+        page.hears(read(&told(monitors)), now);
+        assert!(says(&shown(&page), below));
+    }
     page.power = power(&LAPTOP.replace("sleep yes", "sleep no forbidden"));
     let lacks = shown(&page);
     assert!(says(&lacks, "forbids sleep") && says(&lacks, "bachctl doctor"));

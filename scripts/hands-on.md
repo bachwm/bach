@@ -110,8 +110,8 @@ B4. The lid (with a monitor plugged in) and the power button
             Close the lid with the charger in, then pull the charger out.
     Expect: with the charger the music plays on. Without it the laptop goes to
             sleep within half a minute.
-    Do:     write `power-button ask`, save, and press the power button briefly.
-            Then `bachctl screens off`, and press it again.
+    Do:     press the power button briefly. Then `bachctl screens off`, and
+            press it again.
     Expect: the menu to lock, log out, sleep, restart or shut down opens. The
             second press only lights the screens.
 

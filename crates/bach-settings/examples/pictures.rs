@@ -261,6 +261,7 @@ fn main() -> Result<(), Box<dyn error::Error>> {
     let mut button = power(LAPTOP, &chosen);
     button.press(Spot::Opens(List::Power(&BUTTON)), now);
     let mut sleep = power(LAPTOP, &chosen);
+    sleep.state.clone_from(&plain.state);
     sleep.press(Spot::Opens(List::Power(&ON_BATTERY)), now);
     let mut off = power(LAPTOP, &chosen);
     off.power.set.insert("manage", "no".to_owned());

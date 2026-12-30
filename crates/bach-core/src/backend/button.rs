@@ -24,18 +24,28 @@ pub enum Press {
 
 #[derive(Default)]
 pub struct Button {
+    opens_the_menu: bool,
     does: Option<PowerButton>,
     rests_until: Option<Instant>,
     asks: Asks,
 }
 
 impl Button {
+    pub fn new(opens_the_menu: bool) -> Button {
+        Button {
+            opens_the_menu,
+            ..Button::default()
+        }
+    }
+
     pub fn takes(&mut self, does: Option<PowerButton>) {
         self.does = does;
     }
 
     pub fn asks_logind(&mut self) -> Option<Wishes> {
-        self.asks.wants(self.does.map(|_| Wish::PowerButton))
+        let by_itself = self.opens_the_menu.then_some(Wish::Menu);
+        self.asks
+            .wants(self.does.map(|_| Wish::PowerButton).or(by_itself))
     }
 
     pub fn rests(&mut self, now: Instant) {
@@ -44,7 +54,8 @@ impl Button {
 
     pub fn key(&self, code: u32, pressed: bool, lit: bool, locked: bool, now: Instant) -> Press {
         let is_ours = code == CODE && pressed && self.asks.are_granted();
-        let deed = match self.does.filter(|_| is_ours) {
+        let by_itself = self.opens_the_menu.then_some(PowerButton::Ask);
+        let deed = match self.does.or(by_itself).filter(|_| is_ours) {
             None | Some(PowerButton::Nothing) => return Press::PassesOn,
             Some(PowerButton::Ask) if !locked => Deed::Menu,
             Some(PowerButton::Ask | PowerButton::Sleep) => Deed::Power(Power::Sleep),
@@ -76,7 +87,10 @@ mod tests {
     const SLEEP: Deed = Deed::Power(Power::Sleep);
 
     fn button(does: Option<PowerButton>) -> Button {
-        let mut button = Button::default();
+        granted(Button::default(), does)
+    }
+
+    fn granted(mut button: Button, does: Option<PowerButton>) -> Button {
         button.takes(does);
         if let Some(wishes) = button.asks_logind() {
             wishes.are_granted(true);
@@ -101,6 +115,30 @@ mod tests {
         };
         assert_eq!(does, deeds(Deed::Menu));
         assert_eq!(locked, deeds(SLEEP));
+    }
+
+    #[test]
+    fn the_menu_comes_without_a_setting_and_a_setting_goes_before_it() {
+        for (does, deed) in [
+            (None, Deed::Menu),
+            (Some(PowerButton::ScreensOff), Deed::Dark),
+        ] {
+            let press = |locked| {
+                granted(Button::new(true), does).key(CODE, true, true, locked, Instant::now())
+            };
+            assert_eq!(press(false), Press::Does(deed));
+            let locked = if does.is_none() { SLEEP } else { deed };
+            assert_eq!(press(true), Press::Does(locked));
+        }
+    }
+
+    #[test]
+    fn the_template_of_the_settings_file_says_what_the_button_does_by_itself() {
+        let press =
+            |does| granted(Button::new(true), does).key(CODE, true, true, false, Instant::now());
+        let shown = crate::settings::template().power_button;
+        assert!(shown.is_some());
+        assert_eq!(press(None), press(shown));
     }
 
     #[test]
@@ -148,13 +186,16 @@ mod tests {
     }
 
     #[test]
-    fn every_other_key_passes_on_and_logind_is_asked_only_with_a_setting() {
+    fn every_other_key_passes_on_and_logind_is_asked_only_for_what_bach_does() {
         for does in EVERY {
             let press = button(does).key(CODE - 1, true, true, false, Instant::now());
             assert_eq!(press, Press::PassesOn);
-            let mut button = Button::default();
-            button.takes(does);
-            assert_eq!(button.asks_logind().is_some(), does.is_some());
+            for (menu, by_itself) in [(false, None), (true, Some(Wish::Menu))] {
+                let mut button = Button::new(menu);
+                button.takes(does);
+                let asks = button.asks_logind().and_then(|wishes| wishes.now());
+                assert_eq!(asks, does.map(|_| Wish::PowerButton).or(by_itself));
+            }
         }
     }
 }
