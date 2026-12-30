@@ -162,6 +162,34 @@ impl Restless {
         }
     }
 
+    pub(super) fn uses_the_pen(&mut self) {
+        let at = (self.dice.below(1_000), self.dice.below(1_000));
+        let what = self.dice.below(6);
+        self.does(format!("the pen goes to {at:?}, {what}"));
+        let at = (f64::from(at.0) / 1_000.0, f64::from(at.1) / 1_000.0);
+        let server = &mut self.bench.server;
+        if server.hands.tablets.is_empty() {
+            tablet_comes(server);
+        }
+        match what {
+            0 | 1 => touches(server, at),
+            2 => lifts(server, at),
+            3 => server.pen_left(TABLET),
+            4 => server.device_gone(TABLET),
+            _ => hovers(server, at),
+        }
+    }
+
+    pub(super) fn the_pen_touches(&mut self) -> Vec<Says> {
+        self.does("the pen touches a window".to_string());
+        let server = &mut self.bench.server;
+        tablet_comes(server);
+        touches(server, (0.5, 0.5));
+        let heard = self.bench.app.heard(server);
+        self.pens.learns(&heard);
+        self.pens.said(&heard)
+    }
+
     pub(super) fn plugs(&mut self) {
         let place = self.dice.below(3);
         let size = SIZES[self.dice.below(4) as usize];
@@ -621,6 +649,9 @@ impl Restless {
 
     fn the_manager_drags(&mut self) {
         let drags = self.chance(2);
+        if drags && self.manager.is_none() {
+            self.the_pen_touches();
+        }
         if let Some(manager) = &mut self.manager {
             let server = &mut self.bench.server;
             if drags {

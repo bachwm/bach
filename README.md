@@ -220,7 +220,7 @@ Bach is in public alpha. This is what we work on, in this order. The order can c
 
 - **Virtual screens,** so that you can use your desktop from another device, for example with Sunshine.
 - **Packages for more distributions** than Arch, and a USB stick to try Bach without installing it.
-- **Touchscreens and pen tablets.**
+- **Touchscreens,** and a choice of where on a monitor a pen tablet draws.
 - **Typing Chinese and Japanese.**
 - **Accessibility:** a magnifier, sticky keys and colour filters.
 - **HDR and variable refresh rate.**

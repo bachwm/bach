@@ -318,6 +318,17 @@ C17. The logout menu
             asks its question, and a card names the editor and takes you to
             it. "Stay here" leaves you logged in.
 
+C18. A pen on a drawing tablet (only if you have one)
+    Do:     plug it in and draw in Krita or GIMP, softly and hard, also with
+            the other end of the pen. Draw round a cup on the tablet. Tap a
+            workspace in the bar. Then go to another monitor with the keys
+            and draw there.
+    Expect: a harder press draws thicker, the line follows without a wait, and
+            the cup is as round as its rim. The pen reaches every corner of
+            the monitor you work on, and it changes the monitor with you.
+    Do:     leave the pen lying on the tablet and use the mouse.
+    Expect: the pointer stays with the mouse until you pick the pen up.
+
 A break
     Do:     `bachctl crab` in a terminal, then space.
     Expect: a crab walks along the beach to Bach's crab canon, turns round

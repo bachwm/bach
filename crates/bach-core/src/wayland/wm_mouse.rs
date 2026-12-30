@@ -10,6 +10,7 @@ use super::managers::{
 };
 use super::menus::{drawn, grabbed};
 use super::paneled::{Asks, BACKGROUND, BAR, Shelf, clicked};
+use super::penned::{draws, hovers, lifts, tablet_comes, touches};
 use super::toplevels::{Win, lit};
 use super::wire::{error, word, words};
 use super::wm_screens::plugged;
@@ -460,6 +461,51 @@ fn a_move_and_a_press_before_a_bound_button_are_told_before_it_and_the_release_t
     heard.extend(desk.rounds_end());
     assert_eq!(of(&heard, binding, RELEASED).len(), 1);
     assert!(desk.seat_said(&heard, POINTER_MOVED).is_empty());
+}
+
+#[test]
+fn a_pen_over_a_window_is_no_move_of_the_hand_and_its_touch_is_a_click() {
+    let mut desk = desk();
+    tablet_comes(&mut desk.server);
+    desk.server.pointer_to(DESKTOP.0, DESKTOP.1);
+    desk.all_rounds_end();
+    hovers(&mut desk.server, (0.5, 0.5));
+    hovers(&mut desk.server, (0.53125, 0.5));
+    let heard = desk.all_rounds_end();
+    assert_eq!(desk.seat_said(&heard, POINTER_ENTER).len(), 1);
+    assert!(desk.seat_said(&heard, POINTER_MOVED).is_empty());
+    assert!(desk.seat_said(&heard, WINDOW_INTERACTION).is_empty());
+    touches(&mut desk.server, (0.53125, 0.5));
+    let heard = desk.all_rounds_end();
+    assert_eq!(desk.seat_said(&heard, WINDOW_INTERACTION).len(), 1);
+    lifts(&mut desk.server, (0.53125, 0.5));
+    let heard = desk.all_rounds_end();
+    assert!(desk.seat_said(&heard, POINTER_MOVED).is_empty());
+    assert_eq!(desk.app_buttons(), [(LEFT, 1), (LEFT, 0)]);
+}
+
+#[test]
+fn a_pen_moves_a_window_as_the_mouse_does() {
+    let mut desk = desk();
+    tablet_comes(&mut desk.server);
+    hovers(&mut desk.server, (0.5, 0.5));
+    desk.all_rounds_end();
+    let binding = desk.super_left_bound();
+    desk.server.key_from(BOARD, SUPER, true);
+    touches(&mut desk.server, (0.5, 0.5));
+    let heard = desk.wm_heard();
+    assert_eq!(of(&heard, binding, PRESSED).len(), 1);
+    desk.wm.wire.send(desk.seat, OP_START_POINTER, &[]);
+    desk.rounds_end();
+    draws(&mut desk.server, (0.53125, 0.5));
+    let heard = desk.rounds_end();
+    let told = desk.seat_said(&heard, OP_DELTA);
+    assert_eq!(delta(told.last().unwrap()), (60, 0));
+    lifts(&mut desk.server, (0.53125, 0.5));
+    let mut heard = desk.wm_heard();
+    heard.extend(desk.rounds_end());
+    assert_eq!(desk.seat_said(&heard, OP_RELEASE).len(), 1);
+    assert!(desk.app_buttons().is_empty());
 }
 
 #[test]

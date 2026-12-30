@@ -8,12 +8,14 @@ use super::hands::{BUTTON, FOCUSED, Hand, Heard, KEY, LEFT, MOTION, MOUSE};
 use super::keeping::moved;
 use super::locking::{LOCKED, Locker, locking};
 use super::paneled::{LAUNCHER, Shelf};
+use super::penned::{LOWER, Pens, TABLET, draws, hovers, lifts, stroke, tablet_comes, touches};
 use super::wire::{hears_all, words};
 use super::*;
 
 const PAD: DeviceId = DeviceId(5);
 const A: u32 = 30;
 const MIDDLE: (f64, f64) = (640.0, 360.0);
+const NEAR: (f64, f64) = (0.53125, 0.5);
 const AXIS: u32 = 4;
 const CAPABILITIES: u32 = 0;
 const POINTER_AND_KEYBOARD: u32 = 3;
@@ -21,7 +23,7 @@ const FOR_NO_APP: [&str; 3] = ["DeviceAdded", "DeviceRemoved", "SwitchToggle"];
 
 type Does = fn(&mut Server);
 
-const KINDS: [(&str, Does); 13] = [
+const KINDS: [(&str, Does); 17] = [
     ("Keyboard", |server| {
         server.key(A, true);
         server.key(A, false);
@@ -67,6 +69,17 @@ const KINDS: [(&str, Does); 13] = [
     ("GestureHoldEnd", |server| {
         server.gesture_ended(PAD, Gesture::Hold, false);
     }),
+    ("TabletToolProximity", |server| hovers(server, NEAR)),
+    ("TabletToolAxis", |server| draws(server, NEAR)),
+    ("TabletToolTip", |server| {
+        touches(server, NEAR);
+        lifts(server, NEAR);
+    }),
+    ("TabletToolButton", |server| {
+        server.pen_pressed(TABLET, stroke(NEAR, 0.0), LOWER, true);
+        server.pen_pressed(TABLET, stroke(NEAR, 0.0), LOWER, false);
+        server.pen_left(TABLET);
+    }),
 ];
 
 #[derive(Clone, Copy)]
@@ -77,9 +90,22 @@ struct Ears {
     swipe: u32,
     pinch: u32,
     hold: u32,
+    pen: Option<u32>,
 }
 
 impl Ears {
+    fn with_a_pen(server: &mut Server, hand: &mut Hand) -> Ears {
+        tablet_comes(server);
+        let mut pens = Pens::of(server, hand);
+        hovers(server, NEAR);
+        server.pen_left(TABLET);
+        pens.heard(server, hand);
+        Ears {
+            pen: Some(pens.tools[0]),
+            ..Ears::of(server, hand)
+        }
+    }
+
     fn of(server: &mut Server, hand: &mut Hand) -> Ears {
         let (pointer, keyboard) = (hand.pointer, hand.keyboard);
         let desk = &mut hand.app.easel.desk;
@@ -100,15 +126,17 @@ impl Ears {
             swipe,
             pinch,
             hold,
+            pen: None,
         }
     }
 
     fn wanted(&self, kind: &str) -> Vec<(u32, u32)> {
+        let (moves, clicks) = ((self.pointer, MOTION), (self.pointer, BUTTON));
         match kind {
             "Keyboard" => vec![(self.keyboard, KEY)],
-            "PointerMotion" => vec![(self.relative, 0), (self.pointer, MOTION)],
-            "PointerMotionAbsolute" => vec![(self.pointer, MOTION)],
-            "PointerButton" => vec![(self.pointer, BUTTON)],
+            "PointerMotion" => vec![(self.relative, 0), moves],
+            "PointerMotionAbsolute" => vec![moves],
+            "PointerButton" => vec![clicks],
             "PointerAxis" => vec![(self.pointer, AXIS)],
             "GestureSwipeBegin" => vec![(self.swipe, 0)],
             "GestureSwipeUpdate" => vec![(self.swipe, 1)],
@@ -118,6 +146,10 @@ impl Ears {
             "GesturePinchEnd" => vec![(self.pinch, 2)],
             "GestureHoldBegin" => vec![(self.hold, 0)],
             "GestureHoldEnd" => vec![(self.hold, 1)],
+            "TabletToolProximity" => vec![self.pen.map_or(moves, |pen| (pen, 6))],
+            "TabletToolAxis" => vec![self.pen.map_or(moves, |pen| (pen, 11))],
+            "TabletToolTip" => vec![self.pen.map_or(clicks, |pen| (pen, 8))],
+            "TabletToolButton" => vec![self.pen.map_or(clicks, |pen| (pen, 17))],
             other => panic!("nobody said how an app hears {other}"),
         }
     }
@@ -205,7 +237,7 @@ fn stays_silent_through_a_lock(server: &mut Server, hand: &mut Hand, ears: Ears,
 fn no_kind_of_input_reaches_a_window_while_the_session_is_locked() {
     let mut server = locking();
     let mut app = Hand::new(&mut server, "unheard-window");
-    let ears = Ears::of(&mut server, &mut app);
+    let ears = Ears::with_a_pen(&mut server, &mut app);
     app.shows(&mut server, 300, 200);
     stays_silent_through_a_lock(&mut server, &mut app, ears, "unheard-window-lock");
 }
@@ -214,7 +246,7 @@ fn no_kind_of_input_reaches_a_window_while_the_session_is_locked() {
 fn no_kind_of_input_reaches_a_launcher_while_the_session_is_locked() {
     let mut server = locking();
     let mut shelf = Shelf::new(&mut server, "unheard-launcher");
-    let ears = Ears::of(&mut server, &mut shelf.hand);
+    let ears = Ears::with_a_pen(&mut server, &mut shelf.hand);
     shelf.shows(&mut server, LAUNCHER);
     stays_silent_through_a_lock(&mut server, &mut shelf.hand, ears, "unheard-launcher-lock");
 }
