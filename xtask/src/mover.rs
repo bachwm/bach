@@ -9,11 +9,16 @@ use wayland_client::protocol::{
     wl_callback::{self, WlCallback},
     wl_compositor::WlCompositor,
     wl_registry::{self, WlRegistry},
+    wl_seat::WlSeat,
     wl_shm::{Format, WlShm},
     wl_shm_pool::WlShmPool,
     wl_surface::WlSurface,
 };
 use wayland_client::{Connection, Dispatch, Proxy, QueueHandle, delegate_noop};
+use wayland_protocols::ext::idle_notify::v1::client::{
+    ext_idle_notification_v1::{self, ExtIdleNotificationV1},
+    ext_idle_notifier_v1::ExtIdleNotifierV1,
+};
 use wayland_protocols::wp::idle_inhibit::zv1::client::{
     zwp_idle_inhibit_manager_v1::ZwpIdleInhibitManagerV1, zwp_idle_inhibitor_v1::ZwpIdleInhibitorV1,
 };
@@ -29,13 +34,16 @@ use wayland_protocols::xdg::shell::client::{
 
 use crate::client::{connected, picture, say};
 
-const USAGE: &str = "usage: cargo xtask wayland-mover --still [--asked | --awake] | --part|--whole [--seconds N | --told]";
+const USAGE: &str = "usage: cargo xtask wayland-mover --still [--asked | --awake | --idle] | --part|--whole [--seconds N | --told]";
 pub const APP_ID: &str = "wayland-mover";
 const START: &str = "start";
 const STOP: &str = "stop";
 pub const ASK: &str = "ask";
 pub const SEEN: &str = "seen";
 pub const NOT_SEEN: &str = "not seen";
+pub const UNUSED: &str = "nobody uses the machine";
+pub const IN_USE: &str = "the machine is in use again";
+const UNUSED_AFTER_MS: u32 = 5_000;
 pub(crate) const OWN_SIZE: (u32, u32) = (800, 600);
 pub(crate) const SQUARE: u32 = 64;
 const PICTURES: usize = 4;
@@ -61,6 +69,7 @@ pub enum Lasts {
     AsTold,
     WhileAsked,
     AwakeUntilClosed,
+    TellsOfUse,
 }
 
 pub fn asked(words: &[String]) -> Result<(Moves, Lasts), String> {
@@ -76,6 +85,7 @@ pub fn asked(words: &[String]) -> Result<(Moves, Lasts), String> {
         (None, None, None) => Lasts::UntilClosed,
         (Some("--asked"), None, None) if moves == Moves::Nothing => Lasts::WhileAsked,
         (Some("--awake"), None, None) if moves == Moves::Nothing => Lasts::AwakeUntilClosed,
+        (Some("--idle"), None, None) if moves == Moves::Nothing => Lasts::TellsOfUse,
         (Some("--told"), None, None) if moves != Moves::Nothing => Lasts::AsTold,
         (Some("--seconds"), Some(told), None) if moves != Moves::Nothing => {
             let told = told
@@ -116,7 +126,7 @@ fn listens(lasts: Lasts, connection: &Connection, handle: &QueueHandle<Mover>) -
     let (connection, handle) = (connection.clone(), handle.clone());
     spawn(move || {
         match lasts {
-            Lasts::UntilClosed | Lasts::AwakeUntilClosed => return,
+            Lasts::UntilClosed | Lasts::AwakeUntilClosed | Lasts::TellsOfUse => return,
             Lasts::For(time) => {
                 let _ = heard.send(Heard::Start(Instant::now()));
                 sleep(time);
@@ -220,6 +230,8 @@ struct Mover {
     shell: Option<XdgWmBase>,
     presentation: Option<WpPresentation>,
     keeps_awake: Option<ZwpIdleInhibitManagerV1>,
+    tells_of_use: Option<ExtIdleNotifierV1>,
+    seat: Option<WlSeat>,
     told: Option<(u32, u32)>,
     size: Option<(u32, u32)>,
     configured: bool,
@@ -245,6 +257,8 @@ pub fn run(words: &[String]) -> Result<(), String> {
         shell: None,
         presentation: None,
         keeps_awake: None,
+        tells_of_use: None,
+        seat: None,
         told: None,
         size: None,
         configured: false,
@@ -283,7 +297,14 @@ pub fn run(words: &[String]) -> Result<(), String> {
             keeps_awake.ok_or("the compositor offers no zwp_idle_inhibit_manager_v1")?;
         keeps_awake.create_inhibitor(&surface, &handle, ());
     }
-    surface.commit();
+    if lasts == Lasts::TellsOfUse {
+        let (Some(tells), Some(seat)) = (&mover.tells_of_use, &mover.seat) else {
+            return Err("the compositor offers no ext_idle_notifier_v1 or wl_seat".to_string());
+        };
+        tells.get_idle_notification(UNUSED_AFTER_MS, seat, &handle, ());
+    } else {
+        surface.commit();
+    }
     let hears = listens(lasts, &connection, &handle);
     let (mut begun, mut ended) = (None, None);
     while ended.is_none() && !mover.closed {
@@ -313,7 +334,10 @@ pub fn run(words: &[String]) -> Result<(), String> {
     }
     let (Some(begun), Some(ended)) = (begun, ended) else {
         return match lasts {
-            Lasts::UntilClosed | Lasts::WhileAsked | Lasts::AwakeUntilClosed => Ok(()),
+            Lasts::UntilClosed
+            | Lasts::WhileAsked
+            | Lasts::AwakeUntilClosed
+            | Lasts::TellsOfUse => Ok(()),
             _ if mover.closed => Err("the window was closed too early".to_string()),
             _ => Err(format!("it was told to stop before it was told {START:?}")),
         };
@@ -447,6 +471,10 @@ impl Dispatch<WlRegistry, ()> for Mover {
             "zwp_idle_inhibit_manager_v1" => {
                 mover.keeps_awake = Some(registry.bind(name, 1, handle, ()));
             }
+            "ext_idle_notifier_v1" => {
+                mover.tells_of_use = Some(registry.bind(name, 1, handle, ()));
+            }
+            "wl_seat" => mover.seat = Some(registry.bind(name, 1, handle, ())),
             _ => {}
         }
     }
@@ -570,6 +598,25 @@ impl Dispatch<WpPresentationFeedback, ()> for Mover {
     }
 }
 
+impl Dispatch<ExtIdleNotificationV1, ()> for Mover {
+    fn event(
+        _: &mut Self,
+        _: &ExtIdleNotificationV1,
+        event: ext_idle_notification_v1::Event,
+        (): &(),
+        _: &Connection,
+        _: &QueueHandle<Self>,
+    ) {
+        match event {
+            ext_idle_notification_v1::Event::Idled => say(UNUSED),
+            ext_idle_notification_v1::Event::Resumed => say(IN_USE),
+            _ => {}
+        }
+    }
+}
+
+delegate_noop!(Mover: ignore ExtIdleNotifierV1);
+delegate_noop!(Mover: ignore WlSeat);
 delegate_noop!(Mover: ignore WpPresentation);
 delegate_noop!(Mover: ignore ZwpIdleInhibitManagerV1);
 delegate_noop!(Mover: ignore ZwpIdleInhibitorV1);
@@ -593,6 +640,7 @@ mod tests {
             ("--still", (Moves::Nothing, Lasts::UntilClosed)),
             ("--still --asked", (Moves::Nothing, Lasts::WhileAsked)),
             ("--still --awake", (Moves::Nothing, Lasts::AwakeUntilClosed)),
+            ("--still --idle", (Moves::Nothing, Lasts::TellsOfUse)),
             ("--whole", (Moves::Whole, Lasts::UntilClosed)),
             ("--part --seconds 60", (Moves::Part, minute)),
             ("--part --told", (Moves::Part, Lasts::AsTold)),

@@ -2638,16 +2638,18 @@ impl State {
         self.looks_at_the_clocks(now);
         let by_bach = self.life.as_ref().is_some_and(Life::holds_the_lock);
         self.in_use.locked(by_bach, self.locked(), moment(now));
-        if self.card.seat_active {
-            let shown = self.shown_spots();
-            if let Some(server) = self.server.as_mut()
-                && server.idle_check(now, &shown)
-            {
-                self.in_use.held_on(moment(now));
-            }
-            if self.in_use.screens_are_due(now) {
-                self.goes_dark(now, IDLE);
-            }
+        let here = self.card.seat_active;
+        let shown = if here { self.shown_spots() } else { Vec::new() };
+        let server = self.server.as_mut();
+        let held = server.is_some_and(|server| server.idle_check(now, &shown));
+        if !here {
+            return;
+        }
+        if held {
+            self.in_use.held_on(moment(now));
+        }
+        if self.in_use.screens_are_due(now) {
+            self.goes_dark(now, IDLE);
         }
     }
 
@@ -3442,6 +3444,9 @@ impl State {
         let now = Instant::now();
         self.looks_at_the_clocks(now);
         self.in_use.screens_begin_anew(now);
+        if let Some(server) = self.server.as_mut() {
+            server.stirred(now);
+        }
         self.lid_and_button_rest();
         let _ = self.hands_back();
         self.card.seat_active = true;
