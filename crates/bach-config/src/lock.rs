@@ -4,7 +4,7 @@ use std::ops::RangeInclusive;
 
 use crate::syntax::{Node, Value, in_quotes};
 use crate::wm::{self, ALT, CTRL, Chord, SHIFT, SUPER};
-use crate::{Command, Errors, FLIPS, command, flip, leaf, whole};
+use crate::{Command, Errors, FLIPS, command, leaf, whole, word};
 
 pub const RESTARTS_RANGE: RangeInclusive<u64> = 0..=100;
 pub const LOCK_AFTER_MINUTES_RANGE: RangeInclusive<u64> = 0..=1_440;
@@ -214,7 +214,7 @@ fn lock(node: &Node, errors: &mut Errors<'_>) -> Option<Lock> {
                     found.map(|(_, contract)| *contract)
                 });
             }
-            "fallback" => fallback = leaf(child, FALLBACK, errors, flip),
+            "fallback" => fallback = leaf(child, FALLBACK, errors, word(&FLIPS)),
             "key" => key = lock_key(child, errors).unwrap_or(LOCK_KEY),
             "after-minutes" => {
                 let expects = format!(
@@ -233,8 +233,8 @@ fn lock(node: &Node, errors: &mut Errors<'_>) -> Option<Lock> {
                 );
                 restarts = whole(child, &RESTARTS_RANGE, &expects, errors);
             }
-            "console-keys" => console_keys = leaf(child, CONSOLE_KEYS, errors, flip),
-            "show-on-login" => show_on_login = leaf(child, SHOW_ON_LOGIN, errors, flip),
+            "console-keys" => console_keys = leaf(child, CONSOLE_KEYS, errors, word(&FLIPS)),
+            "show-on-login" => show_on_login = leaf(child, SHOW_ON_LOGIN, errors, word(&FLIPS)),
             _ if LATER.contains(&name) => {
                 errors.add(
                     child.at,

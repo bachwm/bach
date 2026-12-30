@@ -287,6 +287,8 @@ mod tests {
             ("emergency-terminal", "emergency-terminal \"kitty\""),
             ("lock", "lock {\n}"),
             ("x11-apps", "x11-apps sharp"),
+            ("lid-closed-on-battery", "lid-closed-on-battery sleep"),
+            ("power-button", "power-button sleep"),
             ("profile", "profile \"Desk\" {\n}"),
             ("grace-period-ms", "grace-period-ms 0"),
         ] {

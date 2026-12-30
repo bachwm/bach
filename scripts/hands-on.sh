@@ -170,11 +170,13 @@ if [ "$tty_mode" = 1 ]; then
     mkdir -p "$(dirname "$icons")" && ln -sfnT "$root/share/bach/icons" "$icons" ||
       echo "could not link $icons to Bach's icons; the bar shows only its drawn ones"
   fi
-  entry="$(absolute "${XDG_DATA_HOME:-}" "$HOME/.local/share")/applications/bach-settings.desktop"
-  if [ -L "$entry" ] || [ ! -e "$entry" ]; then
-    mkdir -p "$(dirname "$entry")" && ln -sfnT "$root/share/applications/bach-settings.desktop" "$entry" ||
-      echo "could not link $entry; no launcher shows the settings window, but \`bach-settings\` starts it"
-  fi
+  for piece in applications/bach-settings.desktop icons/hicolor/scalable/apps/bach-settings.svg; do
+    entry="$(absolute "${XDG_DATA_HOME:-}" "$HOME/.local/share")/$piece"
+    if [ -L "$entry" ] || [ ! -e "$entry" ]; then
+      mkdir -p "$(dirname "$entry")" && ln -sfnT "$root/share/$piece" "$entry" ||
+        echo "could not link $entry; a launcher may not show the settings window, but \`bach-settings\` starts it"
+    fi
+  done
   portals="$(absolute "${XDG_DATA_HOME:-}" "$HOME/.local/share")/xdg-desktop-portal"
   ours="$root/share/xdg-desktop-portal/bach-portals.conf"
   if ! cmp -s "$ours" "$portals/bach-portals.conf"; then

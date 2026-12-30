@@ -119,7 +119,8 @@ needs_what_it_says() {
 everything() {
   find / -xdev \( -path /proc -o -path /sys -o -path /run -o -path /tmp -o -path /packages -o -path /recipe \
     -o -path /var/lib/pacman -o -path /var/cache -o -path /var/log -o -path /etc/ld.so.cache \
-    -o -path '/usr/share/applications/*.cache' -o -path '*/schemas/gschemas.compiled' \) -prune \
+    -o -path '/usr/share/applications/*.cache' -o -path '*/hicolor/icon-theme.cache' \
+    -o -path '*/schemas/gschemas.compiled' \) -prune \
     -o \( -type d -printf '%p/\t%m %U:%G\n' \) -o \( -type l -printf '%p\t-> %l\n' \) \
     -o -printf '%p\t%y %m %U:%G %s %T@\n' | sort
 }

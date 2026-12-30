@@ -1,6 +1,6 @@
 # 0500: A closed lid makes the laptop's panel dark, and beside a monitor the lid is Bach's
 
-Status: Accepted
+Status: Accepted, partly superseded by 0713 (rules 7 to 9: with a setting for the closed lid Bach holds the lock also without a monitor and asks for the sleep itself, and the thread has another name)
 
 ## Context
 

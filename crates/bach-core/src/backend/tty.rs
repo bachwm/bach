@@ -61,6 +61,7 @@ use crate::adapter::driver::{Display, Driver, LIT, UNSURE};
 use crate::adapter::{self, Answer, Clocks, Copied, Look, Picture, Request, Unlit};
 use crate::backend::alarms::{Alarm, Alarms};
 use crate::backend::beneath::Beneath;
+use crate::backend::button::{Button, Deed, Press};
 use crate::backend::capture;
 use crate::backend::dumb::{self, DumbSurface, GbmSurface, Kms, Label, Memory, Offer, Unshown};
 use crate::backend::falling::{Falling, GivenAway, Step, hears_a_notice};
@@ -68,10 +69,10 @@ use crate::backend::gpu;
 use crate::backend::idle::{self, InUse};
 use crate::backend::inputs::Inputs;
 use crate::backend::kms;
-use crate::backend::lid::{self, Docked, Lid};
+use crate::backend::lid::{self, Lid, Wishes};
 use crate::backend::logind::{self, Notice};
 use crate::backend::logins::{self, Logins};
-use crate::backend::power;
+use crate::backend::power::{self, Supply};
 use crate::backend::remode::{self, Lit, Outcome};
 use crate::backend::rights::{self, MemoryFiles};
 use crate::backend::scan;
@@ -125,6 +126,8 @@ const NO_CARD: &str = "there is no graphics card to drive";
 const ASKED_BY_BACHCTL: &str = "asked by bachctl";
 const IDLE: &str = "nobody used a key, a button or the pointer for the idle time";
 const STIRRED: &str = "a key, a button or the pointer was used";
+const PRESSED: &str = "the power button was pressed";
+const NOT_DONE: &str = "what the lid or the power button asked for did not happen";
 const NOT_QUIET: &str = "Bach cannot keep the text console beneath it from taking keys; where the system allows the SysRq keys, what is typed at the lock could stand there";
 const IDLE_TICK: Duration = Duration::from_secs(1);
 
@@ -582,6 +585,7 @@ struct State {
     logins: Logins,
     told_locked: Option<bool>,
     lid: Lid,
+    button: Button,
     reason: Option<Reason>,
     server: Option<Server>,
     wayland_name: String,
@@ -603,7 +607,8 @@ struct State {
     watchdog: Option<Watchdog>,
     life: Option<Life<Starter>>,
     greeting: Option<Greeting<Starter>>,
-    powers: Option<calloop::channel::SyncSender<PowerAnswer>>,
+    powers: calloop::channel::SyncSender<PowerAnswer>,
+    power_trouble: Option<String>,
     sleeping: bool,
     falls: Option<Falling>,
     given_away: GivenAway,
@@ -723,6 +728,14 @@ pub fn run(
             }
         })
         .map_err(|e| format!("cannot hear what logind announces: {e}"))?;
+    let (powers, answers) = calloop::channel::sync_channel::<PowerAnswer>(1);
+    handle
+        .insert_source(answers, |told, (), state| {
+            if let Told::Msg(answer) = told {
+                state.power_answered(answer);
+            }
+        })
+        .map_err(|e| format!("cannot hear what logind answers: {e}"))?;
     let logins = Logins::default();
     if matches!(serves, Serves::Session { .. }) {
         hears_about_logins(&handle, &logins)?;
@@ -790,7 +803,7 @@ pub fn run(
                 UdevEvent::Changed { device_id } => {
                     if state.card.drives(device_id) {
                         state.card.heard_a_change();
-                        state.driver.hotplug(Instant::now());
+                        state.hears_of_a_plug();
                     }
                 }
                 UdevEvent::Added { device_id, path } => state.device_added(device_id, &path),
@@ -907,6 +920,7 @@ pub fn run(
         logins,
         told_locked: None,
         lid: Lid::default(),
+        button: Button::default(),
         reason: None,
         server: None,
         wayland_name: String::new(),
@@ -928,7 +942,8 @@ pub fn run(
         watchdog: None,
         life: None,
         greeting: None,
-        powers: None,
+        powers,
+        power_trouble: None,
         sleeping: false,
         falls: None,
         given_away: GivenAway::default(),
@@ -947,6 +962,8 @@ pub fn run(
         .driver
         .keeps_the_panel_lit_when_alone(safe_mode || lit_when_alone(settings));
     state.driver.restore(&mut state.card, changes);
+    state.takes_the_lid_and_the_button(settings);
+    state.lid_and_button_rest();
     state.card.pulse.beat();
     if !state.take_a_card() {
         state
@@ -2083,18 +2100,6 @@ impl State {
         self.server = Some(server);
     }
 
-    fn hears_of_powers(&self) -> Result<calloop::channel::SyncSender<PowerAnswer>, String> {
-        let (tell, answers) = calloop::channel::sync_channel::<PowerAnswer>(1);
-        self.handle
-            .insert_source(answers, |told, (), state| {
-                if let Told::Msg(answer) = told {
-                    state.greeting_with(|greeting, _, _| greeting.power_answered(answer));
-                }
-            })
-            .map(|_| tell)
-            .map_err(|error| format!("cannot hear what logind answers: {error}"))
-    }
-
     fn begin_login(
         &mut self,
         server: Server,
@@ -2104,7 +2109,6 @@ impl State {
     ) -> Result<(), String> {
         self.card.plain = true;
         self.serves_with(server, &login.settings);
-        self.powers = Some(self.hears_of_powers()?);
         self.listens_to(starter.as_ref())
             .map_err(|error| format!("cannot hear the starter: {error}"))?;
         let Some(server) = self.server.as_mut() else {
@@ -2138,7 +2142,7 @@ impl State {
         if let Some(end) = end {
             self.finish(Reason::Login(end));
         } else if let Some(power) = power {
-            self.passes_on(power);
+            self.passes_on(power, Supply::Any, || true);
         }
     }
 
@@ -2160,17 +2164,30 @@ impl State {
         );
     }
 
-    fn passes_on(&mut self, power: Power) {
-        let Some(tell) = self.powers.clone() else {
-            return;
-        };
-        let asked = power::asks(None, power, move |answer| {
+    fn passes_on(&mut self, power: Power, on: Supply, still: impl Fn() -> bool + Send + 'static) {
+        let tell = self.powers.clone();
+        let asked = power::asks(None, power, on, still, move |answer| {
             let _ = tell.send(answer);
         });
         if let Err(why) = asked {
-            let answer = Err(Undone::Refused(why));
-            self.greeting_with(|greeting, _, _| greeting.power_answered(answer));
+            self.power_answered(Err(Undone::Refused(why)));
         }
+    }
+
+    fn power_answered(&mut self, answer: PowerAnswer) {
+        if self.greeting.is_some() {
+            self.greeting_with(|greeting, _, _| greeting.power_answered(answer));
+            return;
+        }
+        let trouble = match answer {
+            Ok(()) => None,
+            Err(Undone::Refused(why) | Undone::Unsure(why)) => Some(why),
+        };
+        if let Some(why) = trouble.as_ref().filter(|_| trouble != self.power_trouble) {
+            let shown = format!("{NOT_DONE}: {why}");
+            self.card.remark_shown_as(NOT_DONE, &shown);
+        }
+        self.power_trouble = trouble;
     }
 
     fn greeting_told(&mut self) {
@@ -2344,6 +2361,7 @@ impl State {
         self.sleep_follows();
         let now = Instant::now();
         self.looks_at_the_clocks(now);
+        let lit = self.driver.power() == control::Power::On;
         if let Some(by) = stirs(&event) {
             self.stirred(by, now);
         }
@@ -2352,7 +2370,9 @@ impl State {
                 let code = event.key_code().raw().saturating_sub(8);
                 let pressed = event.state() == KeyState::Pressed;
                 let device = event.device().id();
-                if !self.escape(device.clone(), code, pressed) {
+                if !self.power_button(code, pressed, lit, now)
+                    && !self.escape(device.clone(), code, pressed)
+                {
                     self.hands(&device, event.time(), |server, id| {
                         server.key_from(id, code, pressed)
                     });
@@ -2683,6 +2703,23 @@ impl State {
         true
     }
 
+    fn power_button(&mut self, code: u32, pressed: bool, lit: bool, now: Instant) -> bool {
+        let lit = lit && !self.sleeping;
+        let press = self.button.key(code, pressed, lit, self.locked(), now);
+        let Press::Does(deed) = press else {
+            return press == Press::Swallowed;
+        };
+        self.card.remark(PRESSED);
+        match deed {
+            Deed::Menu => self.life_with(|life, _, _| life.opens_the_menu()),
+            Deed::Power(power) => self.passes_on(power, Supply::Any, || true),
+            Deed::Dark => {
+                self.goes_dark(now, PRESSED);
+            }
+        }
+        true
+    }
+
     fn leaves_the_console_keys(&self) -> bool {
         let life = self.life.as_ref();
         life.is_none_or(Life::leaves_the_console_keys)
@@ -2745,6 +2782,7 @@ impl State {
             .screens_wait(idle::after(settings.screens_off_after_minutes), now);
         self.driver
             .keeps_the_panel_lit_when_alone(lit_when_alone(settings));
+        self.takes_the_lid_and_the_button(settings);
         self.driver.settings_changed(
             &mut self.card,
             settings::wishes(settings),
@@ -2852,31 +2890,51 @@ impl State {
         }
     }
 
+    fn takes_the_lid_and_the_button(&mut self, settings: &Settings) {
+        self.lid.takes(settings);
+        self.button.takes(settings.power_button);
+    }
+
+    fn lid_and_button_rest(&mut self) {
+        let now = Instant::now();
+        self.lid.rests(now);
+        self.button.rests(now);
+    }
+
     fn lid_follows(&mut self) {
         let now = Instant::now();
-        if let Some(closed) = self.lid.said() {
+        if let Some(closed) = self.lid.said(now) {
             self.driver.lid(&mut self.card, closed, now);
         }
-        if let Some(docked) = self.lid.first_docked(self.driver.docked())
-            && let Err(error) = self.asks_about_the_lid(docked)
-        {
-            self.card.remark(&error);
+        let docked = self.driver.docked();
+        let asks = [self.lid.asks_logind(docked), self.button.asks_logind()];
+        for wishes in asks.into_iter().flatten() {
+            if let Err(error) = self.asks_logind(wishes) {
+                self.card.remark(&error);
+            }
         }
         if self.lid.goes_dark(self.driver.dark_under_the_lid()) {
             self.life_with(Life::goes_dark);
         }
+        let closed_alone = self.driver.lid_is_closed() && !docked;
+        let here = self.card.seat_active && !self.sleeping;
+        if let Some(on) = self.lid.wants_sleep(closed_alone && here, now) {
+            self.passes_on(Power::Sleep, on, self.lid.still_wants_it());
+        }
     }
 
-    fn asks_about_the_lid(&self, docked: Docked) -> Result<(), String> {
+    fn asks_logind(&self, wishes: Wishes) -> Result<(), String> {
         let (tell, words) = calloop::channel::sync_channel::<lid::Notice>(NOTICES_QUEUED);
         self.handle
             .insert_source(words, |told, (), state| {
                 if let Told::Msg(word) = told {
-                    state.card.remark(&word.shown());
+                    state.card.remark_shown_as(&word.recorded(), &word.shown());
                 }
             })
-            .map_err(|e| format!("cannot hear what logind says about the lid: {e}"))?;
-        lid::start(None, docked, move |notice| tell.send(notice).is_ok())
+            .map_err(|e| {
+                format!("cannot hear what logind says about the lid or the power button: {e}")
+            })?;
+        lid::start(None, wishes, move |notice| tell.send(notice).is_ok())
     }
 
     fn ends_a_turn(&mut self) {
@@ -3384,6 +3442,7 @@ impl State {
         let now = Instant::now();
         self.looks_at_the_clocks(now);
         self.in_use.screens_begin_anew(now);
+        self.lid_and_button_rest();
         let _ = self.hands_back();
         self.card.seat_active = true;
         self.life_with(Life::display_back);
@@ -3503,7 +3562,13 @@ impl State {
         self.card.frames = Frames::default();
         let now = Instant::now();
         self.driver.card_replaced(&mut self.card, now);
+        self.hears_of_a_plug();
+    }
+
+    fn hears_of_a_plug(&mut self) {
+        let now = Instant::now();
         self.driver.hotplug(now);
+        self.lid.waits_for_a_monitor(now);
     }
 
     fn heard(&mut self, notice: Notice) {
@@ -3520,7 +3585,7 @@ impl State {
                 self.hears_of_a_wake_up(Driver::woke, now);
                 if self.sleeping {
                     let _ = self.driver.found_a_sleep();
-                    self.wakes();
+                    self.wakes(Life::woke);
                 }
                 self.sleep_follows();
             }
@@ -3541,7 +3606,7 @@ impl State {
         self.card.remark(why);
         self.hears_of_a_wake_up(Driver::deaf, Instant::now());
         if self.sleeping {
-            self.wakes();
+            self.wakes(Life::woke);
         }
     }
 
@@ -3596,12 +3661,10 @@ impl State {
         let overtaken = self.sleep_overtakes(dark);
         if self.sleeping {
             if found || (self.falls.is_none() && !self.driver.is_asleep()) {
-                self.wakes();
+                self.wakes(Life::woke);
             }
         } else if found {
-            self.life_with(Life::slept);
-            self.greeting_with(Greeting::woke);
-            self.heard = true;
+            self.wakes(Life::slept);
         }
         if bared || overtaken {
             self.life_with(|life, _, now| life.sleep_bared(now));
@@ -3647,10 +3710,12 @@ impl State {
         unshown && self.card.active()
     }
 
-    fn wakes(&mut self) {
-        self.sleeping = false;
-        self.fell();
-        self.life_with(Life::woke);
+    fn wakes(&mut self, hears: fn(&mut Life<Starter>, &mut Server, Instant)) {
+        if std::mem::take(&mut self.sleeping) {
+            self.fell();
+        }
+        self.lid_and_button_rest();
+        self.life_with(hears);
         self.greeting_with(Greeting::woke);
         self.heard = true;
     }

@@ -97,12 +97,23 @@ B3. Plugging and unplugging
     Expect: every screen lights again, the others keep counting, and the
             terminals stay. After the short one the place number is the same.
 
-B4. The lid (with a monitor plugged in)
+B4. The lid (with a monitor plugged in) and the power button
     Do:     close the lid, then open it.
     Expect: closed, the windows are on the monitor and the mouse stops at its
             edge. Open, the laptop's screen is lit where it was.
     Know:   pull the monitor out with the lid closed, and the laptop goes to
             sleep some seconds later.
+    Do:     unplug every monitor, play music, write this into the settings
+            file and save it:
+                lid-closed-on-battery sleep
+                lid-closed-on-charger stay-awake
+            Close the lid with the charger in, then pull the charger out.
+    Expect: with the charger the music plays on. Without it the laptop goes to
+            sleep within half a minute.
+    Do:     write `power-button ask`, save, and press the power button briefly.
+            Then `bachctl screens off`, and press it again.
+    Expect: the menu to lock, log out, sleep, restart or shut down opens. The
+            second press only lights the screens.
 
 B5. The lock with your own password
     Do:     once, before the first lock, tell the system how Bach checks it:

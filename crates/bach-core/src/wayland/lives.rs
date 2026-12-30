@@ -656,6 +656,31 @@ fn without_a_terminal_line_the_emergency_key_tries_each_known_terminal_in_turn()
 }
 
 #[test]
+fn the_power_button_opens_the_menu_and_bach_says_when_it_cannot() {
+    let mut bench = Bench::new(None, None);
+    bench.life.opens_the_menu();
+    {
+        let seen = bench.fake.0.borrow();
+        let menu = &seen.started[0];
+        assert_eq!((menu.program.as_str(), menu.args.len()), ("bach-logout", 0));
+        assert!(!menu.bound && menu.handed.is_none());
+    }
+    let why = "No such file".to_string();
+    bench.told(Told::Failed { id: 1, why }, bench.later(10));
+    let cannot = "the menu of the power button cannot open";
+    assert_eq!(bench.said, [format!("{cannot}: No such file")]);
+    assert_eq!(bench.noted, [cannot]);
+    bench.fake.0.borrow_mut().refuse = true;
+    bench.life.opens_the_menu();
+    bench.follow(bench.later(20));
+    assert!(
+        bench.says(&format!("{cannot}: the starter refused it (not now)")),
+        "{:?}",
+        bench.said
+    );
+}
+
+#[test]
 fn an_end_the_busy_starter_refuses_is_asked_again_before_anything_new_starts() {
     let mut bench = Bench::new(line("bach-wm"), None);
     let _wm = in_control(&mut bench);
