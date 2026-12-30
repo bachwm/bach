@@ -41,13 +41,13 @@ From the beta on, Bach will speak an old version of a stable interface for at le
 | `bachctl logout` and `bachctl logout --anyway` (ADR 0670). See [Logging out](#logging-out) | Menus, keys and scripts | the words of the command and its success or failure are stable, what it prints is private |
 | `bachctl crab` and the game `bach-crab` it starts | People. It never talks to Bach | private |
 | `bach-wm msg`, `wm.kdl` and the other files and sockets of `bach-wm` | `bach-wm` alone. No other window manager has to offer them | set by `bach-wm`, not by Bach |
-| `bach/wm.kdl` in the folders of `XDG_CONFIG_DIRS`, usually `/etc/xdg`: the default settings for everybody without a `wm.kdl` of their own (ADR 0556) | Packages and administrators; `bach-wm` alone reads it | set by `bach-wm`, not by Bach |
+| `bach/wm.kdl` in the folders of `XDG_CONFIG_DIRS`, usually `/etc/xdg`: the default settings for everybody without a `wm.kdl` of their own (ADR 0556) | Packages and administrators; `bach-wm` reads it, and `bach-settings` looks in it for `bach-power` (ADR 0715) | set by `bach-wm`, not by Bach |
 | The files in `/usr/share/bach/desktop`, the settings of `bach-desktop` for other people's programs (ADR 0559) | `bach-desktop`, and people who start the same bar from a `wm.kdl` of their own | `bar.jsonc` and `bar.css` keep their names; what they say can change |
 | `$XDG_RUNTIME_DIR/bach-theme`, where `bach-theme` puts `bar.css`, `mako.conf`, `fuzzel.ini` and `kitty.conf` in the colours of the theme (ADR 0648). Each but the last begins by naming the file of the same name in `/usr/share/bach/desktop` | `bach-desktop`, and people who want the colours in settings of their own | changing |
 | `NAME-dark.jpg` and `NAME-light.jpg` in `~/.config/bach/themes`, else in `/usr/share/bach/desktop/wallpapers`: the wallpaper that `bach-theme wallpaper` shows with swaybg for the theme `NAME`. Without one it is `/usr/share/bach/desktop/wallpaper.jpg` (ADR 0682) | `bach-desktop`, and people who make a theme | changing |
 | `lock.kdl` | `bach-lock` alone. No other lock program has to read it | set by `bach-lock`, not by Bach |
 | `power.kdl` | `bach-power` alone, which puts an unused computer to sleep and warns about the battery (ADR 0501). It uses `ext_idle_notifier_v1` and nothing else of Bach's | set by `bach-power`, not by Bach |
-| `bach-power works`: what of sleep, battery, lid and power button works on this computer, a name and its answer in each line (ADR 0714) | `bachctl doctor` | changing |
+| `bach-power works`: what of sleep, battery, lid and power button works on this computer, a name and its answer in each line (ADR 0714, 0715) | `bachctl doctor` and `bach-settings` | changing |
 | How Bach starts `xwayland-satellite` | Bach's own build of it, or the installed one | private |
 | Bach's black box, kept changes and remembered layouts in `$XDG_STATE_HOME/bach` | Bach | private |
 
@@ -189,7 +189,7 @@ Another program can answer to `org.freedesktop.ScreenSaver` in Bach's place, as 
 
 A laptop's own screen is dark while its lid is closed, and nothing but the lid or the setting `lid-closed-panel` lights it then (ADR 0500). While another monitor is plugged in, Bach holds logind's lock `handle-lid-switch`, unless logind's setting `HandleLidSwitchDocked` is something other than `ignore`; a program that puts the machine to sleep when the lid closes has to look at the lid itself. With `lid-closed-on-battery` or `lid-closed-on-charger` in `config.kdl` Bach holds that lock also without a monitor and asks logind for the sleep itself. With `power-button` it holds `handle-power-key` (ADR 0713). Another menu than ours gets the button with `power-button nothing` and a line for the key `XF86PowerOff` in `wm.kdl`.
 
-Bach's own settings window is `bach-settings` (ADR 0482). For the monitors it uses `bach-control 1` alone. A theme or a mode picked there is written into `theme.kdl` (ADR 0683). So another window can do all that it does.
+Bach's own settings window is `bach-settings` (ADR 0482). For the monitors it uses `bach-control 1` alone. A theme or a mode picked there is written into `theme.kdl` (ADR 0683), and a choice for power into `power.kdl` or `config.kdl`; what works on the computer it asks `bach-power works` (ADR 0715). So another window can do all that it does.
 
 ## The control socket: `bach-control`
 

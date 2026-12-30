@@ -1,10 +1,15 @@
+use std::ffi::OsStr;
+use std::os::unix::ffi::OsStrExt;
+use std::os::unix::fs::MetadataExt;
 use std::path::Path;
 
 use crate::buses::{Buses, Inhibitor};
 use crate::supplies::{self, word};
 
 pub const CLASSES: &str = "/sys/class";
+pub const PROCESSES: &str = "/proc";
 const MOST: usize = 1024;
+const MOST_BYTES: usize = 4096;
 const LID: u64 = 1;
 const BACH: &str = "Bach";
 const BLOCKS: &str = "block";
@@ -50,19 +55,41 @@ fn has_a_lid(inputs: &Path) -> bool {
     inputs.take(MOST).any(|input| is_a_lid(&input.path()))
 }
 
-pub fn told(classes: &Path, buses: &Buses, uid: u32) -> String {
+fn is_the_program(process: &Path) -> bool {
+    let line = bach_file::whole(&process.join("cmdline"), MOST_BYTES).unwrap_or_default();
+    let alone = line.strip_suffix(&[0]).filter(|word| !word.contains(&0));
+    let program = alone.map(|word| Path::new(OsStr::from_bytes(word)));
+    program.and_then(Path::file_name) == Some("bach-power".as_ref())
+}
+
+fn runs(processes: &Path, uid: u32) -> bool {
+    let processes = std::fs::read_dir(processes).into_iter().flatten().flatten();
+    processes
+        .filter(|process| process.metadata().is_ok_and(|about| about.uid() == uid))
+        .any(|process| is_the_program(&process.path()))
+}
+
+pub fn told(classes: &Path, processes: &Path, buses: &Buses, uid: u32) -> String {
     let asked = buses.asks_about_sleep().ok();
     let held = asked.as_ref().map(|(_, held)| held.as_slice());
     let sleep = (asked.as_ref()).map_or("no logind", |(can, held)| sleeps(can, held));
-    let battery = supplies::read(&classes.join("power_supply")).percent;
-    let battery = battery.map_or("none".to_string(), |percent| percent.to_string());
+    let supplies = classes.join("power_supply");
+    let reading = supplies::read(&supplies);
+    let or_none = |number: Option<u64>| number.map_or("none".to_string(), |is| is.to_string());
+    let battery = or_none(reading.percent.map(u64::from));
+    let watts = or_none(supplies::watts(&supplies));
+    let yes_no = |is: bool| if is { "yes" } else { "no" };
+    let charger = yes_no(reading.charger);
     let lid = if has_a_lid(&classes.join("input")) {
         decides("handle-lid-switch", held, uid)
     } else {
         "none"
     };
     let button = decides("handle-power-key", held, uid);
-    format!("sleep {sleep}\nbattery {battery}\nlid {lid}\nbutton {button}")
+    let runs = yes_no(runs(processes, uid));
+    format!(
+        "sleep {sleep}\nbattery {battery}\ncharger {charger}\nwatts {watts}\nlid {lid}\nbutton {button}\nruns {runs}"
+    )
 }
 
 #[cfg(test)]

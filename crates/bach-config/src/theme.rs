@@ -1,7 +1,6 @@
-use std::cmp::Reverse;
 use std::collections::BTreeMap;
 
-use crate::syntax::{Entry, Node, Value, after_the_value};
+use crate::syntax::{Entry, Node, Value};
 use crate::{Error, Errors, MAX_ERRORS, examine_as, leaf, version_first, wm};
 
 pub const USUAL: &str = "aurora";
@@ -241,39 +240,6 @@ pub fn read(bytes: &[u8]) -> Result<Theme, Vec<Error>> {
 
 pub fn read_choice(bytes: &[u8]) -> Result<Choice, Vec<Error>> {
     examine_as(bytes, choice).0
-}
-
-pub fn chosen_in(bytes: &[u8], theme: &str, mode: Shade) -> Result<String, Vec<Error>> {
-    let values = |nodes: &[Node], errors: &mut Errors<'_>| {
-        choice(nodes, errors);
-        ["theme", "mode"].map(|name| {
-            let node = nodes.iter().find(|node| node.name == name)?;
-            node.entries.first().map(|entry| entry.at)
-        })
-    };
-    let [theme_at, mode_at] = examine_as(bytes, values).0?;
-    let mut text = String::from_utf8_lossy(bytes).into_owned();
-    let word = SHADES.iter().find(|(_, shade)| *shade == mode);
-    let mut news = [
-        ("theme", format!("\"{theme}\""), theme_at),
-        (
-            "mode",
-            word.map_or_else(String::new, |(word, _)| (*word).to_owned()),
-            mode_at,
-        ),
-    ];
-    news.sort_by_key(|(.., at)| Reverse(*at));
-    for (setting, value, at) in news {
-        if let Some(at) = at {
-            text.replace_range(at..after_the_value(&text, at), &value);
-        } else {
-            if !text.ends_with('\n') {
-                text.push('\n');
-            }
-            text.push_str(&format!("{setting} {value}\n"));
-        }
-    }
-    read_choice(text.as_bytes()).map(|_| text)
 }
 
 fn colour(value: &Value) -> Option<Colour> {
@@ -711,37 +677,5 @@ mod tests {
         assert_eq!(dark.on_accent, [0; 3]);
         let light = BUILT_IN.colours(Shade::Light, Some(accent));
         assert_ne!(light.accent_text, accent);
-    }
-
-    #[test]
-    fn a_choice_changes_two_values_and_nothing_else_in_the_file() {
-        let changed = |text: &str| chosen_in(text.as_bytes(), "gilt", Shade::Light);
-        for (before, after) in [
-            ("version 1", "version 1\ntheme \"gilt\"\nmode light\n"),
-            (
-                "version 1 // first\n\n/-theme \"reef\"\nmode dark // at night\naccent \"#ff8800\"\n// end",
-                "version 1 // first\n\n/-theme \"reef\"\nmode light // at night\naccent \"#ff8800\"\n// end\ntheme \"gilt\"\n",
-            ),
-            (
-                "version 1; mode dark; theme #\"my.one\"#\nalways-dark \"bar\"\n",
-                "version 1; mode light; theme \"gilt\"\nalways-dark \"bar\"\n",
-            ),
-            (
-                "version 1\r\n/* theme \"a\" */\r\ntheme /-\"b\" \"aur\\u{6f}ra\"/* c */\r\nmode light\r\n",
-                "version 1\r\n/* theme \"a\" */\r\ntheme /-\"b\" \"gilt\"/* c */\r\nmode light\r\n",
-            ),
-        ] {
-            assert_eq!(changed(before).as_deref(), Ok(after));
-            assert_eq!(changed(after).as_deref(), Ok(after));
-        }
-        for wrong in [
-            "",
-            "theme \"gilt\"\n",
-            "version 1\nmode grey\n",
-            "version 1\nmode dark {",
-        ] {
-            assert!(changed(wrong).is_err(), "{wrong}");
-        }
-        assert!(chosen_in(b"version 1", "a\" b", Shade::Dark).is_err());
     }
 }
