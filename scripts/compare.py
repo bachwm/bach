@@ -4,6 +4,7 @@ import json
 import math
 import os
 import pathlib
+import re
 import shutil
 import signal
 import socket
@@ -19,7 +20,7 @@ import measure
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 MOVER = ROOT / "target/release/xtask"
-FORMAT = 3
+FORMAT = 4
 SETTLES = 5
 SAID_AT_MOST = 500
 FEWEST_SECONDS = 2
@@ -123,6 +124,10 @@ class App:
                 pipe.close()
 
 
+def busy():
+    return App("a busy program", sys.executable, "-c", "while True: pass")
+
+
 def still():
     return App("a still window", MOVER, "wayland-mover", "--still")
 
@@ -151,11 +156,36 @@ SITUATIONS = {
     "a small part moves": ([lambda: mover("--part"), still], None),
     "a whole window changes": ([lambda: mover("--whole"), still], None),
     "a terminal scrolls": ([scrolling], None),
+    "a whole window changes, processor busy": (
+        [lambda: mover("--whole"), still] + [busy] * (os.cpu_count() or 1),
+        None,
+    ),
     "windows open and close": ([lambda: mover("--part")], opens_and_closes),
 }
 
 
-def plays(title, pid, seconds):
+def counted(status):
+    sizes = {place: size for size, place in re.findall(r": (\d+x\d+), place (\d+),", status)}
+    counts = {}
+    for place, missed, every in re.findall(r"^  place (\d+): (\d+) of (\d+) refreshes", status, re.M):
+        screen = f"screen {place} ({sizes.get(place, '?')})"
+        counts[f"{screen}, refreshes"] = int(every)
+        counts[f"{screen}, missed"] = int(missed)
+    for line in re.findall(r"^  work of 8 ms or longer: (.*)$", status, re.M):
+        for doing, times in re.findall(r"([A-Za-z' ]+) (\d+) times", line):
+            counts[f"8 ms or longer {doing.strip()}"] = int(times)
+    return counts
+
+
+def bach_says():
+    try:
+        told = subprocess.run(["bachctl", "status"], capture_output=True, text=True, timeout=5)
+    except (OSError, subprocess.TimeoutExpired):
+        return {}
+    return counted(told.stdout)
+
+
+def plays(title, pid, seconds, asks=dict):
     starts, turn = SITUATIONS[title]
     apps = []
     try:
@@ -164,16 +194,23 @@ def plays(title, pid, seconds):
         first = apps[0]
         time.sleep(SETTLES)
         moves = first.name == MOVING
+        said = {}
 
         def edge(word):
             for one in apps:
                 one.runs()
+            said[word] = asks()
             if moves:
                 first.told(word)
 
         seen = measure.measure(
             lambda: measure.family(pid), seconds, turn and (lambda: turn(apps)), edge
         )
+        if said.get("start") and said.get("stop"):
+            before = said["start"]
+            seen["bach"] = {name: count - before.get(name, 0) for name, count in said["stop"].items()}
+        elif asks is bach_says:
+            seen["missing"] = [*seen["missing"], "bachctl status did not tell what Bach counts"]
         if moves:
             seen["app"] = first.paces()
         return seen
@@ -202,7 +239,9 @@ def run(seconds, wanted, into):
     }
     for title in wanted:
         time.sleep(SETTLES)
-        result["situations"][title] = plays(title, pid, seconds)
+        result["situations"][title] = plays(
+            title, pid, seconds, bach_says if name == "bach" else dict
+        )
     with open(into, "x") as file:
         json.dump(result, file, indent=1)
     print(f"{name}: written to {into}")
@@ -223,8 +262,15 @@ def summed(seen):
     told = {
         "measured for, s": seen["seconds"],
         "processor, % of a core": total(one["cpu_percent_of_one_core"] for one in own),
+        "main threads wait for a CPU, %": total(
+            one["main_thread_waits_for_a_cpu_percent"] for one in own
+        ),
+        "whole laptop's processor, %": seen["machine"]["cpu_percent_of_all_cores"],
         "waits a second": total(one["waits_per_second"] for one in own),
         "graphics card, % (all engines)": None if busy is None or not own else sum(busy.values()),
+        "card, all programs, %": None
+        if seen["card_percent_of_all_programs"] is None
+        else sum(seen["card_percent_of_all_programs"].values()),
         "own memory, MB": total(one["own_mb"] for one in memory),
     }
     if held is None:
@@ -234,6 +280,7 @@ def summed(seen):
     for part, share in sorted(seen["machine"]["card_asleep_percent"].items()):
         told[f"{part} asleep, %"] = share
     told["whole laptop, watts"] = seen["machine"]["battery_watts"]
+    told |= seen.get("bach", {})
     if "app" in seen:
         paces = seen["app"]
         told["test app, asked a second"] = paces["asked"] / paces["seconds"]
@@ -270,10 +317,10 @@ def show(files):
             summed(one["situations"][title]) if title in one["situations"] else {}
             for one in results
         ]
-        print(f"  {'':34}" + "".join(f"{one['compositor'][:14]:>16}" for one in results))
+        print(f"  {'':44}" + "".join(f"{one['compositor'][:14]:>16}" for one in results))
         for row in dict.fromkeys(row for column in columns for row in column):
             told = (cell(column[row]) if row in column else "-" for column in columns)
-            print(f"  {row:34}" + "".join(f"{value:>16}" for value in told))
+            print(f"  {row:44}" + "".join(f"{value:>16}" for value in told))
         for remark in (remark for one in results for remark in remarks(one, title)):
             print(f"  not whole: {remark}")
 
