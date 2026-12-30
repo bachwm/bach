@@ -297,7 +297,9 @@ impl Choosing {
     }
 
     fn saves(&mut self) {
-        self.says("tablet keep");
+        if self.ended.is_none() {
+            self.says("tablet keep");
+        }
         self.ended.get_or_insert(Ok(()));
     }
 

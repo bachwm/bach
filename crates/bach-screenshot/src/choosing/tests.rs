@@ -211,10 +211,14 @@ fn the_mouse_shows_what_a_drag_would_do() {
 }
 
 #[test]
-fn a_refusal_ends_it_with_what_bach_said() {
+fn a_refusal_ends_it_with_what_bach_said_and_nothing_is_kept() {
     let refuses = |_: &str| "{\"refused\":{\"code\":\"setting\",\"text\":\"not there\"}}";
     let mut picker = picker_with(TABLET, "null", refuses);
     picker.clicks((50.0, 50.0));
+    picker.clicks(ON_THE_SAVE_BUTTON);
+    assert_eq!(picker.heard(), ["tablet area 3"]);
+    picker.choosing.gives_up();
+    assert_eq!(picker.heard(), ["tablet revert"]);
     assert!(matches!(picker.goes_on(Instant::now()), Goes::Over));
     assert_eq!(picker.choosing.ended(), Err("not there".to_owned()));
 }
