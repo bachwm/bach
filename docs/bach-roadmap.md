@@ -448,7 +448,7 @@ The GPU rendering context of the table above: Bach draws with the GPU through a 
 
 Looked at on December 23, 2026, by reading the code. The lid comes first and the rest after it.
 
-- **The lid.** Built on December 24, 2026 (ADR 0500): a closed lid makes the laptop's panel dark, `lid-closed-panel lit-when-alone` keeps it lit when it is the only screen, and Bach keeps logind from the closed lid while another monitor is plugged in. Not tried on a real laptop yet.
+- **The lid.** Built on December 24, 2026 (ADR 0500): a closed lid makes the laptop's panel dark, `lid-closed-panel lit-when-alone` keeps it lit when it is the only screen, and Bach keeps logind from the closed lid while another monitor is plugged in. What a closed lid does on battery and on the charger, and what the power button does, can be set since December 30, 2026 (ADR 0713). Not tried on a real laptop yet.
 - **Locking before a sleep.** Built (ADR 0394). A closed lid also locks a laptop that stays awake with no other monitor (ADR 0500).
 - **Sleeping after a long idle time, and warnings about a low battery.** Built as a program of its own, `bach-power` (ADR 0501): it puts a laptop on battery to sleep after 15 minutes without use, warns at 15% and 5% and lets it sleep at 3%, all of it set in `power.kdl`. It runs when `wm.kdl` starts it. Not tried on a real laptop yet.
 - **Brightness and power profiles.** Bach has no part in them. A brightness key bound in `wm.kdl` runs its command, and also while the session is locked when its line says `while-locked=yes` (ADR 0510).

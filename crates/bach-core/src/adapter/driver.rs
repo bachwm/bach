@@ -331,8 +331,13 @@ impl<D: Display> Driver<D> {
         self.all_shut
     }
 
+    pub fn lid_is_closed(&self) -> bool {
+        self.lid == Some(true)
+    }
+
     pub fn lid_told(&self) -> Option<Vec<u64>> {
-        (self.lid == Some(true)).then(|| self.shut.iter().map(|place| place.0).collect())
+        self.lid_is_closed()
+            .then(|| self.shut.iter().map(|place| place.0).collect())
     }
 
     pub fn restore(&mut self, display: &mut D, kept: Kept) {

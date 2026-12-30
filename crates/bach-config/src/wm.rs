@@ -3,7 +3,9 @@ use std::fmt;
 use std::ops::RangeInclusive;
 
 use crate::syntax::{Entry, Node, Value};
-use crate::{Command, Error, Errors, command, examine_as, examine_partly, leaf, version_first};
+use crate::{
+    Command, Error, Errors, command, examine_as, examine_partly, leaf, version_first, word,
+};
 
 pub const SHIFT: u32 = 1;
 pub const CTRL: u32 = 4;
@@ -106,7 +108,7 @@ const CHORD_MODIFIERS: [(&str, Option<u32>); 5] = [
     ("Ctrl", Some(CTRL)),
     ("Alt", Some(ALT)),
 ];
-const NAMED_KEYS: [(&str, u32); 51] = [
+const NAMED_KEYS: [(&str, u32); 52] = [
     ("space", 0x20),
     ("apostrophe", 0x27),
     ("comma", 0x2c),
@@ -152,6 +154,7 @@ const NAMED_KEYS: [(&str, u32); 51] = [
     ("XF86Mail", 0x1008_ff19),
     ("XF86Search", 0x1008_ff1b),
     ("XF86Calculator", 0x1008_ff1d),
+    ("XF86PowerOff", 0x1008_ff2a),
     ("XF86ScreenSaver", 0x1008_ff2d),
     ("XF86Explorer", 0x1008_ff5d),
     ("XF86AudioPause", 0x1008_ff31),
@@ -831,16 +834,6 @@ pub fn keysym(name: &str) -> Option<u32> {
         .iter()
         .find(|(written, _)| *written == name)
         .map(|(_, keysym)| *keysym)
-}
-
-fn word<T: Copy>(table: &[(&str, T)]) -> impl Fn(&Value) -> Option<T> {
-    move |value| match value {
-        Value::Word(word) => table
-            .iter()
-            .find(|(written, _)| written == word)
-            .map(|(_, found)| *found),
-        _ => None,
-    }
 }
 
 fn written<T: PartialEq>(table: &[(&'static str, T)], wanted: T) -> &'static str {

@@ -1500,8 +1500,24 @@ name = "the lid is never given back to logind"
 file = "crates/bach-core/src/backend/lid.rs"
 says = "the only monitor is gone for good and bach did not give the lid back to logind"
 first = "--unused"
-find = "        self.told.is(docked);"
-replace = "        self.told.is(true);"
+find = "        self.told.is(wish);"
+replace = "        self.told.is(wish.or(Some(Wish::Docked)));"
+
+[[bug]]
+name = "a closed lid never puts the machine to sleep"
+file = "crates/bach-core/src/backend/tty.rs"
+says = "the lid is closed and no monitor is left beside it: bach told logind [] and not [Suspend]"
+first = "--unused"
+find = "        if let Some(on) = self.lid.wants_sleep(closed_alone && here, now) {"
+replace = "        if let Some(on) = self.lid.wants_sleep(closed_alone && !here, now) {"
+
+[[bug]]
+name = "the power button does nothing"
+file = "crates/bach-core/src/backend/tty.rs"
+says = "nobody heard the keys [\"116\"] of the test's keyboard"
+first = "--unused"
+find = "            Deed::Power(power) => self.passes_on(power, Supply::Any, || true),"
+replace = "            Deed::Power(_) => {}"
 
 [[bug]]
 name = "opening the lid is no use of the machine"
