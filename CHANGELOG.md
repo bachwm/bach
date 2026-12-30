@@ -6,6 +6,7 @@ Newest version first. New settings are named, because an older Bach does not kno
 
 - You can say what closing the lid does, sleep or stay awake, for battery and charger each, and what the power button does: open the menu to log out or shut down, sleep, make the screens dark, shut down or nothing. The new settings in `config.kdl` are `lid-closed-on-battery`, `lid-closed-on-charger` and `power-button`. Without them everything stays as it was.
 - The settings window has an icon of its own: Bach's logo with a gear.
+- Bach uses a fixed version of the library through which it talks to the power and login service. With the old one, another program could cut that link, or make Bach use much memory, by sending certain messages.
 - The lock screen, the login screen and Bach's other programs no longer end at once when a keyboard layout of your own has no name.
 - Waybar, kitty, file dialogs and X11 apps no longer disappear after the monitors slept and woke, or you switched between two users, a number of times. Bach counted the monitors that a program had opened before and never closed, and threw the program out when too many had come together.
 - Programs made with the library GLFW, such as some games, no longer crash when the monitors go to sleep, are unplugged or are left for another user.
