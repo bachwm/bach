@@ -798,7 +798,7 @@ pub fn run(
                 UdevEvent::Changed { device_id } => {
                     if state.card.drives(device_id) {
                         state.card.heard_a_change();
-                        state.driver.hotplug(Instant::now());
+                        state.hears_of_a_plug();
                     }
                 }
                 UdevEvent::Added { device_id, path } => state.device_added(device_id, &path),
@@ -2851,7 +2851,7 @@ impl State {
         let closed_alone = self.driver.lid_is_closed() && !docked;
         let here = self.card.seat_active && !self.sleeping;
         if let Some(on) = self.lid.wants_sleep(closed_alone && here, now) {
-            self.passes_on(Power::Sleep, on, self.lid.still_closed_alone());
+            self.passes_on(Power::Sleep, on, self.lid.still_wants_it());
         }
     }
 
@@ -3494,7 +3494,13 @@ impl State {
         self.card.frames = Frames::default();
         let now = Instant::now();
         self.driver.card_replaced(&mut self.card, now);
+        self.hears_of_a_plug();
+    }
+
+    fn hears_of_a_plug(&mut self) {
+        let now = Instant::now();
         self.driver.hotplug(now);
+        self.lid.waits_for_a_monitor(now);
     }
 
     fn heard(&mut self, notice: Notice) {

@@ -89,7 +89,7 @@ pub struct Lid {
     dark: bool,
     does: Option<(LidClosed, LidClosed)>,
     rests_until: Option<Instant>,
-    closed_alone: Arc<AtomicBool>,
+    asked: Arc<AtomicBool>,
     asks: Asks,
 }
 
@@ -99,7 +99,7 @@ impl Lid {
             settings.lid_closed_on_battery,
             settings.lid_closed_on_charger,
         );
-        std::mem::take(&mut self.closed_alone).store(false, Ordering::Relaxed);
+        self.calls_off();
         let sleeps = LidClosed::Sleep;
         self.does = (battery.is_some() || charger.is_some())
             .then(|| (battery.unwrap_or(sleeps), charger.unwrap_or(sleeps)));
@@ -117,9 +117,14 @@ impl Lid {
 
     pub fn said(&mut self, now: Instant) -> Option<bool> {
         if self.said == Some(true) {
-            self.waits_until(now + A_MONITOR_IS_FOUND_WITHIN);
+            self.waits_for_a_monitor(now);
         }
         self.said.take()
+    }
+
+    pub fn waits_for_a_monitor(&mut self, now: Instant) {
+        self.calls_off();
+        self.waits_until(now + A_MONITOR_IS_FOUND_WITHIN);
     }
 
     pub fn asks_logind(&mut self, docked: bool) -> Option<Wishes> {
@@ -144,13 +149,19 @@ impl Lid {
         self.rests_until = self.rests_until.max(Some(until));
     }
 
-    pub fn still_closed_alone(&self) -> impl Fn() -> bool + Send + 'static {
-        let closed_alone = self.closed_alone.clone();
-        move || closed_alone.load(Ordering::Relaxed)
+    fn calls_off(&self) {
+        self.asked.store(false, Ordering::Relaxed);
+    }
+
+    pub fn still_wants_it(&self) -> impl Fn() -> bool + Send + 'static {
+        let asked = self.asked.clone();
+        move || asked.load(Ordering::Relaxed)
     }
 
     pub fn wants_sleep(&mut self, closed_alone: bool, now: Instant) -> Option<Supply> {
-        self.closed_alone.store(closed_alone, Ordering::Relaxed);
+        if !closed_alone {
+            self.calls_off();
+        }
         let supply = match self.does? {
             (LidClosed::Sleep, LidClosed::Sleep) => Supply::Any,
             (LidClosed::Sleep, LidClosed::StayAwake) => Supply::Battery,
@@ -161,6 +172,8 @@ impl Lid {
             return None;
         }
         self.rests(now);
+        self.calls_off();
+        self.asked = Arc::new(AtomicBool::new(true));
         Some(supply)
     }
 }
@@ -688,9 +701,19 @@ mod tests {
     fn a_lid_that_opens_calls_off_the_sleep_that_was_not_asked_for_yet() {
         let mut lid = lid(Some(LidClosed::Sleep), None);
         assert!(lid.wants_sleep(true, Instant::now()).is_some());
-        let still = lid.still_closed_alone();
+        let still = lid.still_wants_it();
         assert!(still());
         assert_eq!(lid.wants_sleep(false, Instant::now()), None);
+        assert_eq!(lid.wants_sleep(true, Instant::now()), None);
+        assert!(!still());
+    }
+
+    #[test]
+    fn a_monitor_that_may_be_on_its_way_calls_off_the_sleep_too() {
+        let mut lid = lid(Some(LidClosed::Sleep), None);
+        assert!(lid.wants_sleep(true, Instant::now()).is_some());
+        let still = lid.still_wants_it();
+        lid.waits_for_a_monitor(Instant::now());
         assert!(!still());
     }
 
@@ -698,24 +721,29 @@ mod tests {
     fn a_setting_that_changes_calls_off_the_sleep_that_the_one_before_wanted() {
         let mut lid = lid(Some(LidClosed::Sleep), None);
         assert!(lid.wants_sleep(true, Instant::now()).is_some());
-        let still = lid.still_closed_alone();
+        let still = lid.still_wants_it();
         lid.takes(&bach_config::Settings::default());
         assert_eq!(lid.wants_sleep(true, Instant::now()), None);
         assert!(!still());
     }
 
     #[test]
-    fn a_lid_that_was_just_closed_waits_for_a_monitor_that_was_just_plugged_in() {
-        let mut lid = lid(Some(LidClosed::Sleep), None);
-        let begun = Instant::now();
-        lid.is(true);
-        assert_eq!(lid.said(begun), Some(true));
-        let asks = |second: &u64| {
-            let now = begun + Duration::from_secs(*second);
-            lid.wants_sleep(true, now).is_some()
-        };
-        let asked: Vec<u64> = (0..10).filter(asks).collect();
-        assert_eq!(asked, [5]);
+    fn a_closed_lid_waits_for_a_monitor_that_is_plugged_in_right_before_or_after() {
+        for (plugged_at, asks_at) in [(None, 5), (Some(4), 9)] {
+            let mut lid = lid(Some(LidClosed::Sleep), None);
+            let begun = Instant::now();
+            lid.is(true);
+            assert_eq!(lid.said(begun), Some(true));
+            let asks = |second: &u64| {
+                let now = begun + Duration::from_secs(*second);
+                if plugged_at == Some(*second) {
+                    lid.waits_for_a_monitor(now);
+                }
+                lid.wants_sleep(true, now).is_some()
+            };
+            let asked: Vec<u64> = (0..20).filter(asks).collect();
+            assert_eq!(asked, [asks_at]);
+        }
     }
 
     #[test]

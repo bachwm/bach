@@ -194,13 +194,12 @@ fn sleeps_by_the_settings(
     save_settings(&settings)?;
     let _button = leaves(logind, THE_BUTTON, SETTLE, STEADY, when)?;
     let mut keyboard = Keyboard::plugged()?;
-    let mut told = Vec::new();
     keyboard.press_until(&[POWER_BUTTON], PRESSED_AGAIN_AFTER, || {
-        told.extend(logind.heard(1, POLL));
-        Ok(!told.is_empty())
+        Ok(!logind.heard(1, POLL).is_empty())
     })?;
-    sleep(PRESSED_AGAIN_AFTER);
-    told.extend(logind.heard(0, POLL));
+    logind.heard(usize::MAX, PRESSED_AGAIN_AFTER);
+    keyboard.press(&[POWER_BUTTON])?;
+    let told = logind.heard(usize::MAX, PRESSED_AGAIN_AFTER);
     if told != [Told::Suspend] {
         return Err(format!("{when}: bach told logind {told:?} after one press"));
     }
