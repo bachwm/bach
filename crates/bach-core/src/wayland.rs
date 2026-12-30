@@ -1801,7 +1801,7 @@ forward! {
         zwp_tablet_manager_v2::Request::GetTabletSeat { .. } => Some(Kind::Device),
         _ => None,
     }, Some(Kind::Door);
-    ZwpTabletSeatV2, TabletSeatUserData<Server>, |_| None, Some(Kind::Device);
+    ZwpTabletSeatV2, TabletSeatUserData<Server>, |_| None, None;
     ZwpTabletV2, TabletUserData, |_| None, None;
     ZwpTabletToolV2, TabletToolUserData<Server>, |_| None, None;
     ZwpIdleInhibitManagerV1, GlobalData, |request| match request {

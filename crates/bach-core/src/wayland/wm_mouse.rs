@@ -25,6 +25,7 @@ const LOGO: u32 = 64;
 const GET_KEY_BINDING: u32 = 3;
 const GET_POINTER_BINDING: u32 = 6;
 const OP_START_POINTER: u32 = 7;
+const SET_DEFAULT: u32 = 1;
 const OP_END: u32 = 8;
 
 const POINTER_ENTER: u32 = 1;
@@ -506,6 +507,26 @@ fn a_pen_moves_a_window_as_the_mouse_does() {
     heard.extend(desk.rounds_end());
     assert_eq!(desk.seat_said(&heard, OP_RELEASE).len(), 1);
     assert!(desk.app_buttons().is_empty());
+}
+
+#[test]
+fn a_pen_that_moves_a_window_stays_on_its_monitor_whichever_one_is_in_use() {
+    let (mut desk, second) = beside_another();
+    tablet_comes(&mut desk.server);
+    desk.super_left_bound();
+    desk.server.key_from(BOARD, SUPER, true);
+    touches(&mut desk.server, (0.5, 0.5));
+    desk.wm_heard();
+    desk.wm.wire.send(desk.seat, OP_START_POINTER, &[]);
+    desk.wm.wire.send(second, SET_DEFAULT, &[]);
+    desk.rounds_end();
+    draws(&mut desk.server, (0.53125, 0.5));
+    assert_eq!(stands(&desk), (1020.0, 540.0));
+    lifts(&mut desk.server, (0.53125, 0.5));
+    let heard = desk.rounds_end();
+    desk.until_quiet(heard);
+    hovers(&mut desk.server, (0.5, 0.5));
+    assert_eq!(stands(&desk), (2560.0, 360.0));
 }
 
 #[test]

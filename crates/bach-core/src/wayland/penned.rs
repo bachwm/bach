@@ -28,6 +28,7 @@ pub(super) const LOWER: u32 = 0x14b;
 const UPPER: u32 = 0x14c;
 const MIDDLE: u32 = 0x112;
 const GET_TABLET_SEAT: u32 = 0;
+const SEAT_DESTROY: u32 = 0;
 const TABLET_ADDED: u32 = 0;
 const TOOL_ADDED: u32 = 1;
 const TABLET_REMOVED: u32 = 4;
@@ -136,6 +137,13 @@ struct Artist {
 }
 
 impl Artist {
+    fn opens(server: &mut Server, name: &str, width: u32, height: u32) -> (Artist, Win) {
+        let mut hand = Hand::new(server, name);
+        let pens = Pens::of(server, &mut hand);
+        let win = hand.shows(server, width, height);
+        (Artist { hand, pens }, win)
+    }
+
     fn heard(&mut self, server: &mut Server) -> Heard {
         self.pens.heard(server, &mut self.hand)
     }
@@ -204,10 +212,8 @@ fn comes(surface: u32, x: f64, y: f64, pressure: u32) -> [Says; 5] {
 fn started(name: &str) -> (Server, Artist, Win) {
     let mut server = locking();
     tablet_comes(&mut server);
-    let mut hand = Hand::new(&mut server, name);
-    let pens = Pens::of(&mut server, &mut hand);
-    let win = hand.shows(&mut server, 400, 300);
-    (server, Artist { hand, pens }, win)
+    let (artist, win) = Artist::opens(&mut server, name, 400, 300);
+    (server, artist, win)
 }
 
 fn stands(server: &Server) -> (f64, f64) {
@@ -269,8 +275,8 @@ fn an_app_that_knows_pens_hears_the_pen_and_no_mouse_until_the_pen_leaves() {
         &at(360.0, 150.0, FULL),
         &[Touches, Frame],
         &at(40.0, 150.0, FULL / 2),
-        &lifted(40.0, 150.0),
         &at(40.0, 150.0, 0),
+        &lifted(40.0, 150.0),
         &[Leaves, Frame],
     ];
     assert_eq!(artist.pens.said(&heard), wanted.concat());
@@ -357,11 +363,31 @@ fn a_stroke_belongs_to_the_window_it_began_on_to_its_end() {
     draws(&mut server, (0.0, 0.5));
     assert_eq!(artist.told(&mut server), at(-440.0, 150.0, FULL));
     lifts(&mut server, (0.0, 0.5));
-    let said = artist.told(&mut server);
-    assert_eq!(
-        said,
-        [&lifted(-440.0, 150.0)[..], &[Leaves, Frame]].concat()
-    );
+    let wanted = [
+        &at(-440.0, 150.0, 0)[..],
+        &lifted(-440.0, 150.0),
+        &[Leaves, Frame],
+    ];
+    assert_eq!(artist.told(&mut server), wanted.concat());
+}
+
+#[test]
+fn a_stroke_that_ends_over_another_app_is_told_to_its_own_and_leaves_no_trace_on_the_other() {
+    let (mut server, mut other, win) = started("pen-ends-over");
+    let (mut artist, _) = Artist::opens(&mut server, "pen-ends", 100, 80);
+    touches(&mut server, (0.5, 0.5));
+    draws(&mut server, (0.625, 0.5));
+    artist.heard(&mut server);
+    assert_eq!(other.told(&mut server), []);
+    lifts(&mut server, (0.640625, 0.5));
+    let wanted = [
+        &at(230.0, 40.0, 0)[..],
+        &lifted(230.0, 40.0),
+        &[Leaves, Frame],
+    ];
+    assert_eq!(artist.told(&mut server), wanted.concat());
+    let said = other.told(&mut server);
+    assert_eq!(said, comes(win.surface, 380.0, 150.0, 0));
 }
 
 #[test]
@@ -623,7 +649,8 @@ fn a_window_that_goes_in_the_middle_of_a_stroke_ends_it_there() {
     touches(&mut server, (0.5, 0.5));
     artist.heard(&mut server);
     artist.hand.app.easel.gives(win.surface, 0);
-    artist.told(&mut server);
+    let wanted = [&lifted(200.0, 150.0)[..], &[Leaves, Frame]];
+    assert_eq!(artist.told(&mut server), wanted.concat());
     draws(&mut server, (0.625, 0.5));
     lifts(&mut server, (0.625, 0.5));
     assert!(!server.buttons_held());
@@ -701,19 +728,21 @@ fn strokes_that_wait_for_the_window_manager_are_told_after_it_as_one() {
 }
 
 #[test]
-fn an_app_holds_only_so_many_seats_for_tablets() {
+fn an_app_gets_only_so_many_seats_for_tablets_even_when_it_gives_them_back() {
     let (mut server, mut artist, _) = started("pen-many-seats");
     let seat = artist.hand.seat;
     let desk = &mut artist.hand.app.easel.desk;
     let manager = desk.door(&mut server, "zwp_tablet_manager_v2", 1);
-    for _ in 3..DEVICES {
-        let id = desk.wire.id();
-        desk.wire
-            .send(manager, GET_TABLET_SEAT, &words(&[id, seat]));
-    }
-    stay(&mut server, 1, "with as many devices as an app may hold");
-    let id = desk.wire.id();
-    desk.wire
-        .send(manager, GET_TABLET_SEAT, &words(&[id, seat]));
+    let mut asks = |times| {
+        for _ in 0..times {
+            let id = desk.wire.id();
+            desk.wire
+                .send(manager, GET_TABLET_SEAT, &words(&[id, seat]));
+            desk.wire.send(id, SEAT_DESTROY, &[]);
+        }
+    };
+    asks(DEVICES - 3);
+    stay(&mut server, 1, "with as many seats as an app may ask for");
+    asks(1);
     stay(&mut server, 0, "after one too many");
 }

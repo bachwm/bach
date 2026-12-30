@@ -46,6 +46,10 @@ impl Server {
         panels.any(|panel| panel.id == id && panel.wish.layer != Layer::Background)
     }
 
+    pub(in crate::wayland) fn wm_or_app_holds(&self) -> bool {
+        self.wm.bindings.clicking() || self.buttons_held()
+    }
+
     pub(in crate::wayland) fn wm_points(&mut self) {
         if !self.wm.in_control() {
             return;
@@ -57,7 +61,7 @@ impl Server {
             .pointer_on()
             .filter(|place| beneath.is_none() && self.wm_sees(*place).is_some());
         let kept = self.hands.input.is_held() || !self.hands.input.menus().is_empty();
-        let held = self.wm.bindings.clicking() || self.buttons_held();
+        let held = self.wm_or_app_holds();
         let at = self.pointer_at();
         let pointing = &mut self.wm.pointing;
         pointing.holds_moves_back(self.hands.input.is_held());
@@ -206,7 +210,7 @@ impl Server {
     }
 
     pub(super) fn wm_drags(&mut self) {
-        let held = self.wm.bindings.clicking() || self.buttons_held();
+        let held = self.wm_or_app_holds();
         let at = self.pointer_at();
         match self.wm.pointing.land(at, held) {
             Some(Op::Started) => self.pointer_away(true),

@@ -106,20 +106,14 @@ impl Server {
     }
 
     pub fn pen_pressed(&mut self, device: DeviceId, stroke: Stroke, button: u32, down: bool) {
+        let touches = Stroke {
+            touches: true,
+            ..stroke
+        };
+        self.pen_moved(device, touches);
         let mut pairs = BUTTONS.iter();
         let mouse = pairs.find(|(pen, _)| *pen == button);
-        let button = mouse.map_or(button, |(_, mouse)| *mouse);
-        if down {
-            let touches = Stroke {
-                touches: true,
-                ..stroke
-            };
-            self.pen_moved(device, touches);
-            self.button(device, button, true);
-        } else {
-            self.button(device, button, false);
-            self.pen_moved(device, stroke);
-        }
+        self.button(device, mouse.map_or(button, |(_, mouse)| *mouse), down);
     }
 
     pub fn pen_left(&mut self, device: DeviceId) {
@@ -137,7 +131,7 @@ impl Server {
             self.pen_goes(None);
             self.pen_comes(device, &stroke);
         }
-        let (near, pressed) = (self.pointer_on(), self.buttons_held());
+        let (near, pressed) = (self.pointer_on(), self.wm_or_app_holds());
         let windows = &self.shell.windows;
         let sides = self.hands.tablets.get(&device).and_then(|board| board.1);
         let Some(pen) = &mut self.hands.pen else {

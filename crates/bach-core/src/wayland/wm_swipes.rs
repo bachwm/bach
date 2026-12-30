@@ -1,9 +1,10 @@
-use super::hands::{Hand, LEFT, MOUSE};
+use super::hands::{BUTTON, Hand, LEFT, MOUSE};
 use super::lifecycle::server;
 use super::managers::{
     FOCUS, Heard, MANAGE_DIRTY, MANAGE_FINISH, MANAGE_START, RENDER_FINISH, SEAT, SEQUENCE, WINDOW,
     Wm,
 };
+use super::penned::{Pens, Says, lifts, tablet_comes, touches};
 use super::toplevels::lit;
 use super::wire::{error, hears_all, word, words};
 use super::*;
@@ -105,6 +106,17 @@ impl Pad {
         for _ in 0..count {
             heard.extend(self.wm.finish(&mut self.server, MANAGE_FINISH));
             heard.extend(self.wm.finish(&mut self.server, RENDER_FINISH));
+        }
+        heard
+    }
+
+    fn until_quiet(&mut self) -> Heard {
+        let mut heard = self.heard();
+        let mut open = self.wm.says(&heard, MANAGE_START);
+        while open > 0 {
+            let more = self.rounds_end();
+            open = self.wm.says(&more, MANAGE_START);
+            heard.extend(more);
         }
         heard
     }
@@ -288,6 +300,41 @@ fn no_swipe_starts_during_a_drag_and_none_reaches_an_app() {
     heard.extend(pad.rounds_end());
     assert!(told(&heard, binding).is_empty());
     assert!(pad.hand.heard(&mut pad.server).is_empty());
+}
+
+#[test]
+fn no_swipe_starts_during_a_stroke_and_a_stroke_ends_the_one_that_runs() {
+    let mut pad = pad();
+    tablet_comes(&mut pad.server);
+    let mut pens = Pens::of(&mut pad.server, &mut pad.hand);
+    let binding = pad.bound(3);
+    let swipes = |pad: &mut Pad| {
+        pad.server.swipe_began(PAD, 3, 0);
+        pad.server.swipe_moved(PAD, (9.0, 0.0), 8);
+        pad.server.swipe_ended(PAD, false, 16);
+    };
+    touches(&mut pad.server, (0.5, 0.5));
+    swipes(&mut pad);
+    assert!(told(&pad.until_quiet(), binding).is_empty());
+    lifts(&mut pad.server, (0.5, 0.5));
+    pad.server.swipe_began(PAD, 3, 0);
+    assert_eq!(told(&pad.until_quiet(), binding), [(BEGAN, vec![])]);
+    touches(&mut pad.server, (0.5, 0.5));
+    pad.server.swipe_moved(PAD, (9.0, 0.0), 8);
+    pad.server.swipe_ended(PAD, false, 16);
+    assert_eq!(told(&pad.until_quiet(), binding), [(ENDED, vec![1])]);
+    lifts(&mut pad.server, (0.5, 0.5));
+    pad.binds_a_button();
+    pad.server.button(MOUSE, LEFT, true);
+    pad.server.button(MOUSE, LEFT, false);
+    pad.server.key(SUPER, false);
+    pens.heard(&mut pad.server, &mut pad.hand);
+    touches(&mut pad.server, (0.5, 0.5));
+    swipes(&mut pad);
+    assert!(told(&pad.until_quiet(), binding).is_empty());
+    let heard = pens.heard(&mut pad.server, &mut pad.hand);
+    assert!(pens.said(&heard).contains(&Says::Touches));
+    assert!(pad.hand.pointer_heard(&heard, BUTTON).is_empty());
 }
 
 #[test]

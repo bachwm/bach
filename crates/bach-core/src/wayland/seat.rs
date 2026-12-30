@@ -590,6 +590,9 @@ impl Server {
             self.pass(button, ButtonState::Pressed);
             self.let_menus_lead();
             self.wm_interacted();
+            if self.pen_presses() {
+                self.wm_swipe_ends();
+            }
         }
         self.aim();
     }
