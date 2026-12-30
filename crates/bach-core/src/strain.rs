@@ -1,7 +1,7 @@
 use std::time::{Duration, Instant};
 
 use bach_config::UnderLoad;
-use bach_status::LeftOut;
+use bach_status::{CARD_IS_LATE, LeftOut};
 
 const WINDOW: Duration = Duration::from_secs(1);
 const FEWEST: u32 = 3;
@@ -12,10 +12,7 @@ const TRUSTED_WINDOWS: u32 = 60;
 pub fn said(left_out: Option<LeftOut>) -> String {
     match left_out {
         None => "the graphics card keeps up again; every effect is drawn".to_string(),
-        Some(left_out) => format!(
-            "the graphics card is late with its frames; {} are left out",
-            left_out.said()
-        ),
+        Some(left_out) => format!("{CARD_IS_LATE}; {} are left out", left_out.said()),
     }
 }
 
