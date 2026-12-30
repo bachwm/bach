@@ -21,6 +21,7 @@ mod lock;
 mod login_screens;
 mod machine;
 mod pam;
+mod performance;
 mod power;
 mod report;
 mod session;
@@ -35,6 +36,7 @@ mod weaker;
 mod x11;
 
 use std::path::PathBuf;
+use std::time::Duration;
 
 use bach_status::Line;
 
@@ -350,8 +352,8 @@ pub fn run(given: Option<PathBuf>) -> Report {
     examined(&Machine::this_one(given))
 }
 
-pub fn reports(given: Option<PathBuf>) -> Written {
-    Written::on(&Machine::this_one(given))
+pub fn reports(given: Option<PathBuf>, waits: impl FnOnce() -> Duration) -> Written {
+    Written::on(&Machine::this_one(given), waits)
 }
 
 pub fn checks_the_lock(given: Option<PathBuf>) -> Checked {

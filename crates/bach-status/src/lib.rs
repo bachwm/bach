@@ -27,6 +27,7 @@ pub use settings::{Commanded, Source, Standing, Trouble, standing};
 pub use smooth::{Doing, Frames, Loaded, Refreshes, SLOW, Slow, Smoothness};
 
 pub const END: &str = "end of status\n";
+pub const CARD_IS_LATE: &str = "the graphics card is late with its frames";
 pub const NO_LOCK_LINE: &str = "no line";
 
 const MONITORS_TOLD: usize = 32;

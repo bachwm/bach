@@ -10,7 +10,7 @@ mod map;
 
 use std::ffi::OsString;
 use std::fs::OpenOptions;
-use std::io::{BufRead, BufReader, IoSliceMut, Read, Write};
+use std::io::{BufRead, BufReader, IoSliceMut, IsTerminal, Read, Write};
 use std::mem::MaybeUninit;
 use std::os::fd::{AsFd, AsRawFd, OwnedFd};
 use std::os::unix::fs::{FileTypeExt, OpenOptionsExt};
@@ -19,7 +19,7 @@ use std::os::unix::process::{CommandExt, ExitStatusExt};
 use std::path::{Path, PathBuf};
 use std::process::{Command, ExitCode, ExitStatus, Stdio};
 use std::sync::mpsc::{Receiver, sync_channel};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use bach_status::{END, Status};
 use doctor::shown;
@@ -114,6 +114,8 @@ const SHOOTING: Handing = Handing {
     within: SHOT_WAIT,
 };
 const FIRST_READ: usize = 4096;
+const MEASURED_FOR: Duration = Duration::from_secs(5);
+const STEPS: u32 = 10;
 const NEW_ISSUE: &str = "https://github.com/bachwm/bach/issues/new?template=bug.md";
 
 #[derive(Debug, PartialEq, Eq)]
@@ -1093,8 +1095,34 @@ fn opens_a_new_issue() -> bool {
             .is_ok()
 }
 
+fn bar(done: u32, marks: [&str; 2]) -> String {
+    let [full, empty] = marks.map(|mark| mark.repeat(2));
+    let full = full.repeat(usize::try_from(done).unwrap_or_default());
+    let empty = empty.repeat(usize::try_from(STEPS.saturating_sub(done)).unwrap_or_default());
+    format!("\rMeasuring performance {full}{empty}")
+}
+
+fn measures() -> Duration {
+    let since = Instant::now();
+    let mut out = std::io::stderr();
+    let is_seen = out.is_terminal();
+    let look = Look::of(&out, |name| std::env::var_os(name));
+    let marks = look.map_or(["#", "-"], |_| ["█", "░"]);
+    for done in 0..STEPS {
+        if is_seen {
+            let _ = out.write_all(bar(done, marks).as_bytes());
+        }
+        std::thread::sleep(MEASURED_FOR / STEPS);
+    }
+    if is_seen {
+        let blank = " ".repeat(bar(STEPS, marks).chars().count());
+        let _ = out.write_all(format!("\r{blank}\r").as_bytes());
+    }
+    since.elapsed()
+}
+
 fn report(given: Option<PathBuf>) -> ExitCode {
-    let written = doctor::reports(given);
+    let written = doctor::reports(given, measures);
     let (place, put) = match &written.file {
         Ok(path) => (
             format!("This report is in {}", path.display()),
@@ -1242,6 +1270,13 @@ mod tests {
 
     fn words(text: &str) -> Vec<String> {
         text.split(' ').map(str::to_string).collect()
+    }
+
+    #[test]
+    fn the_bar_fills_up_and_keeps_its_length() {
+        let bars = [0, 5, STEPS].map(|done| bar(done, ["#", "-"]));
+        assert_eq!(bars[1], "\rMeasuring performance ##########----------");
+        assert!(bars.iter().all(|bar| bar.len() == bars[1].len()));
     }
 
     #[test]
