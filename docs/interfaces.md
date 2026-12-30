@@ -74,6 +74,7 @@ Bach tells an app these globals. A test compares the table with what Bach really
 | `zwp_relative_pointer_manager_v1` | 1 | always | yes | Each movement of the mouse, for games |
 | `zwp_pointer_constraints_v1` | 1 | always | yes | Holding the pointer still or inside an area |
 | `zwp_pointer_gestures_v1` | 3 | always | yes | Pinches, resting fingers and swipes on a touchpad; a swipe that the window manager bound goes only to it |
+| `zwp_tablet_manager_v2` | 1 | always | yes | Pens on a drawing tablet: pressure, tilt, the eraser and the buttons on the pen; the tablet's own buttons are not passed on |
 | `wl_data_device_manager` | 3 | always | yes | Clipboard, and dragging things between apps |
 | `zwp_primary_selection_device_manager_v1` | 1 | always | yes | Paste with the middle button |
 | `ext_background_effect_manager_v1` | 1 | always | yes | A blur behind part of a window |

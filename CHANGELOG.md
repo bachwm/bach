@@ -13,6 +13,7 @@ Newest version first. New settings are named, because an older Bach does not kno
 - X11 apps no longer all close at once after a while. The program that runs them left a small request open at Bach each time a window opened beside another one or asked to come to the front, and Bach threw it out at about the thirtieth.
 - Windows still glide when the computer is very busy. Before, Bach left out animations together with blurs, shadows and glows. The new setting `under-load` in `config.kdl` chooses: `keep-animations`, `drop-effects` for what Bach did before, or `keep-all`.
 - `bachctl doctor report` also says how much of the processor, the graphics card and the memory Bach uses. It measures for five seconds and shows a bar meanwhile, so run it while Bach feels slow.
+- Pens on drawing tablets work. A drawing app hears how hard the pen presses, how it leans and which end of it you use; every other app takes the pen for a mouse. The tablet covers the monitor you are working on. The buttons on the tablet itself do nothing yet.
 
 ## 0.2.0
 

@@ -21,6 +21,7 @@ use super::lockers::{Bench, Hired, block, keyed};
 use super::locking::lit;
 use super::outputs::Lit;
 use super::paneled::{LAUNCHER, Shelf};
+use super::penned::{Pens, Says, TABLET, hovers, lifts, tablet_comes, touches};
 use super::toplevels::{ACTIVATED, Win, heard_by};
 use super::wire::{hears_all, word};
 use super::*;
@@ -83,13 +84,14 @@ const NO_WORDS: [&str; 8] = [
     "yes finger 1 0",
     "open",
 ];
-const HERE: [(u32, Act); 31] = [
+const HERE: [(u32, Act); 32] = [
     (4, Restless::types),
     (1, Restless::mutes),
     (2, Restless::grips),
     (1, Restless::lets_go),
     (1, Restless::a_keyboard_goes),
     (2, Restless::points),
+    (2, Restless::uses_the_pen),
     (3, Restless::plugs),
     (1, Restless::a_screen_takes_the_place_of_another),
     (1, Restless::all_go_dark),
@@ -204,6 +206,7 @@ struct Restless {
     well_at: u64,
     greeted: usize,
     windows: Vec<Win>,
+    pens: Pens,
     manager: Option<Manager>,
     shelf: Option<Shelf>,
     screens: Vec<Lit>,
@@ -282,13 +285,16 @@ fn hears_of_the_hands(hand: &Hand, heard: &Heard) -> bool {
 impl Restless {
     fn new(seed: u64) -> Restless {
         let settings = Some(block("my-lock", None));
+        let mut bench = Bench::new(settings.clone());
+        let pens = Pens::of(&mut bench.server, &mut bench.app);
         let mut restless = Restless {
-            bench: Bench::new(settings.clone()),
+            bench,
             dice: Dice(seed),
             ms: 0,
             well_at: 0,
             greeted: 0,
             windows: Vec::new(),
+            pens,
             manager: None,
             shelf: None,
             screens: vec![a_screen(0, SIZES[0])],
@@ -322,6 +328,8 @@ impl Restless {
         restless.arranges();
         restless.opens_a_window();
         assert!(restless.bench.app_hears_keys());
+        let said = restless.the_pen_touches();
+        assert!(!said.is_empty(), "the app does not hear the pen");
         if restless.chance(2) {
             restless.does("a window manager is in control".to_string());
             let manager = Manager::new(&mut restless.bench.server);

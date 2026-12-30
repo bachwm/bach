@@ -2328,10 +2328,12 @@ file = "crates/bach-model/src/windows.rs"
 caught_by = "scenarios"
 find = '''
             .find(|place| self.lights(*place))
-            .or(self.first_lit());'''
+            .or(self.first_lit())
+    }'''
 replace = '''
             .find(|place| self.lights(*place))
-            .or(self.home());'''
+            .or(self.home())
+    }'''
 
 [[bug]]
 name = "a menu of a bar is never drawn"

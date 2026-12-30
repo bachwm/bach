@@ -33,7 +33,9 @@ use smithay::backend::drm::{DrmDevice, DrmDeviceFd, DrmError, DrmEvent, DrmEvent
 use smithay::backend::input::{
     AbsolutePositionEvent, ButtonState, Device, Event as _, GestureBeginEvent, GestureEndEvent,
     GesturePinchUpdateEvent, GestureSwipeUpdateEvent, InputEvent, InputTime, KeyState,
-    KeyboardKeyEvent, PointerButtonEvent, PointerMotionEvent, SwitchState, SwitchToggleEvent,
+    KeyboardKeyEvent, PointerButtonEvent, PointerMotionEvent, ProximityState, SwitchState,
+    SwitchToggleEvent, TabletToolButtonEvent, TabletToolEvent, TabletToolProximityEvent,
+    TabletToolTipEvent, TabletToolTipState,
 };
 use smithay::backend::libinput::LibinputInputBackend;
 use smithay::backend::renderer::gles::{GlesRenderer, GlesTexture};
@@ -43,13 +45,14 @@ use smithay::backend::renderer::{Bind, Color32F, ExportMem, Frame, Renderer};
 use smithay::backend::session::libseat::LibSeatSession;
 use smithay::backend::session::{Event as SessionEvent, Session};
 use smithay::backend::udev::{self, UdevBackend, UdevEvent};
+use smithay::input::tablet::TabletDescriptor;
 use smithay::reexports::drm::control::atomic::AtomicModeReq;
 use smithay::reexports::drm::control::{
     AtomicCommitFlags, Device as ControlDevice, Event as DrmControlEvent, Mode as DrmMode,
     RawResourceHandle, connector, crtc, property,
 };
-use smithay::reexports::input::Device as Used;
 use smithay::reexports::input::event::switch::Switch;
+use smithay::reexports::input::{Device as Used, DeviceCapability};
 use smithay::reexports::rustix::fs::{Dev, MemfdFlags, OFlags, memfd_create};
 use smithay::reexports::rustix::time::{ClockId, clock_gettime};
 use smithay::utils::{DeviceFd, Physical, Rectangle, Size, Transform};
@@ -93,7 +96,9 @@ use crate::starter::Starter;
 use crate::strain::{self, Strain};
 use crate::watchdog::{self, Doing, Named, Pace, Pulse, Watchdog};
 use crate::wayland::{self, Server, x11};
-use crate::wayland::{AskOthers, Gesture, Given, Greeting, LOOKS, Life, Power, Spread, Undone};
+use crate::wayland::{
+    AskOthers, Gesture, Given, Greeting, LOOKS, Life, Power, Spread, Stroke, Undone,
+};
 use smithay::reexports::wayland_server::ListeningSocket;
 use smithay::reexports::wayland_server::backend::ObjectId;
 
@@ -1939,6 +1944,14 @@ fn lit_when_alone(settings: &bach_config::Settings) -> bool {
     settings.lid_closed_panel == Some(bach_config::LidClosedPanel::LitWhenAlone)
 }
 
+fn touches(event: &impl TabletToolTipEvent<LibinputInputBackend>) -> bool {
+    event.tip_state() == TabletToolTipState::Down
+}
+
+fn presses(event: &impl TabletToolButtonEvent<LibinputInputBackend>) -> bool {
+    event.button_state() == ButtonState::Pressed
+}
+
 fn stirs(event: &InputEvent<LibinputInputBackend>) -> Option<(Touch, Used)> {
     let (touch, device) = match event {
         InputEvent::Keyboard { event } => {
@@ -1965,6 +1978,22 @@ fn stirs(event: &InputEvent<LibinputInputBackend>) -> Option<(Touch, Used)> {
         InputEvent::GesturePinchEnd { event } => (Some(Touch::Gesture), event.device()),
         InputEvent::GestureHoldBegin { event } => (Some(Touch::Gesture), event.device()),
         InputEvent::GestureHoldEnd { event } => (Some(Touch::Gesture), event.device()),
+        InputEvent::TabletToolProximity { event } => {
+            let near = event.state() == ProximityState::In;
+            (near.then_some(Touch::Motion), event.device())
+        }
+        InputEvent::TabletToolAxis { event } => {
+            let draws = event.pressure() > 0.0;
+            (draws.then_some(Touch::Motion), event.device())
+        }
+        InputEvent::TabletToolTip { event } => {
+            let down = touches(event);
+            (down.then_some(Touch::Button), event.device())
+        }
+        InputEvent::TabletToolButton { event } => {
+            let pressed = presses(event);
+            (pressed.then_some(Touch::Button), event.device())
+        }
         _ => return None,
     };
     Some((touch?, device))
@@ -2433,12 +2462,33 @@ impl State {
                     server.gesture_ended(device, Gesture::Hold, cancelled);
                 });
             }
+            InputEvent::TabletToolProximity { event } => match event.state() {
+                ProximityState::In => self.pen(&event, None),
+                ProximityState::Out => {
+                    self.hands(&event.device().id(), event.time(), |server, device| {
+                        server.pen_left(device);
+                    });
+                }
+            },
+            InputEvent::TabletToolAxis { event } => self.pen(&event, None),
+            InputEvent::TabletToolTip { event } => {
+                self.pen(&event, Some((wayland::TIP, touches(&event))));
+            }
+            InputEvent::TabletToolButton { event } => {
+                self.pen(&event, Some((event.button(), presses(&event))));
+            }
             InputEvent::SwitchToggle { event } if event.switch() == Some(Switch::Lid) => {
                 self.lid.is(event.state() == SwitchState::On);
             }
             InputEvent::DeviceAdded { device } => {
                 if device.switch_has_switch(Switch::Lid) == Ok(true) {
                     self.lid.is_there();
+                }
+                if device.has_capability(DeviceCapability::TabletTool) {
+                    let (about, sides) = (TabletDescriptor::from(&device), device.size());
+                    self.hands(&device.id(), InputTime::now(), |server, device| {
+                        server.tablet_added(device, &about, sides);
+                    });
                 }
                 self.inputs.added(device);
             }
@@ -2451,6 +2501,24 @@ impl State {
             }
             _ => {}
         }
+    }
+
+    fn pen(
+        &mut self,
+        event: &impl TabletToolEvent<LibinputInputBackend>,
+        pressed: Option<(u32, bool)>,
+    ) {
+        let Some(stroke) = Stroke::of(event) else {
+            return;
+        };
+        self.hands(
+            &event.device().id(),
+            event.time(),
+            |server, device| match pressed {
+                Some((button, down)) => server.pen_pressed(device, stroke, button, down),
+                None => server.pen_moved(device, stroke),
+            },
+        );
     }
 
     fn hands(&mut self, device: &str, at: InputTime, then: impl FnOnce(&mut Server, DeviceId)) {

@@ -164,7 +164,8 @@ impl Server {
     }
 
     pub(super) fn keeping_starts(&mut self) {
-        if self.hands.kept.is_some() || self.locked() || self.keyboard_focus().is_none() {
+        let elsewhere = self.keyboard_focus().is_none() || self.pen_on().is_some();
+        if self.hands.kept.is_some() || self.locked() || elsewhere {
             return;
         }
         let Some((surface, _)) = self.hands.aimed.clone() else {

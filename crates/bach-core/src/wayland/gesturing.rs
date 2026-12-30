@@ -428,7 +428,7 @@ fn a_drag_of_the_window_manager_ends_a_pinch_and_none_begins_during_it() {
     browser.hears_nothing(&mut server);
 }
 
-fn binds_a_key(server: &mut Server) -> (Wm, u32) {
+pub(super) fn binds_a_key(server: &mut Server) -> (Wm, u32) {
     let (mut wm, heard) = Wm::binds(server);
     let seat = wm.made(&heard, SEAT)[0];
     let window = wm.made(&heard, WINDOW)[0];

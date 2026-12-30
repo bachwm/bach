@@ -92,7 +92,10 @@ impl Server {
     }
 
     fn wm_hears_swipes(&self) -> bool {
-        self.wm.in_control() && !self.locked() && !self.wm.pointing.dragging()
+        self.wm.in_control()
+            && !self.locked()
+            && !self.wm.pointing.dragging()
+            && !self.pen_presses()
     }
 
     pub(super) fn swipe_now(&mut self, device: DeviceId, binding: BindingId, swiping: Swiping) {

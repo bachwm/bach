@@ -7,7 +7,7 @@ use super::lock::LockedBy;
 use super::locking::{LOCKED, Locker};
 use super::wire::{Wire, bind, error, globals, hears_all, words};
 
-const TYPES_AND_POINTS_FOR_NOBODY: [(&str, u32); 36] = [
+const TYPES_AND_POINTS_FOR_NOBODY: [(&str, u32); 37] = [
     ("bach_wm_v1", 5),
     ("ext_background_effect_manager_v1", 1),
     ("ext_data_control_manager_v1", 1),
@@ -42,6 +42,7 @@ const TYPES_AND_POINTS_FOR_NOBODY: [(&str, u32); 36] = [
     ("zwp_pointer_gestures_v1", 3),
     ("zwp_primary_selection_device_manager_v1", 1),
     ("zwp_relative_pointer_manager_v1", 1),
+    ("zwp_tablet_manager_v2", 1),
     ("zxdg_decoration_manager_v1", 2),
     ("zxdg_output_manager_v1", 3),
 ];

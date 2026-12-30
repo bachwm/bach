@@ -139,4 +139,4 @@ The design talks found things only Bach can do. Those not already in a milestone
 | X11 apps on scaled screens: right size and blurry by default, a per-monitor setting for sharp | M8's XWayland |
 | A setting that hands where screens sit to screen tools such as kanshi, their changes kept at once, blips hidden from them, maker, model and serial told; `bachctl status` says when a tool's change was put back | Not scheduled yet |
 | `profile` blocks in `config.kdl` for a named set of monitors (on or off, mode, scale, position, matched by name or serial), also saved and switched with `bachctl` | Built, ADR 0560, 0561 |
-| A pen tablet mapped to one monitor | Not scheduled yet |
+| A pen tablet mapped to one monitor | Built for the monitor in use, ADR 0730 |

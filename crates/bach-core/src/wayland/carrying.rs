@@ -13,6 +13,7 @@ use super::managers::{
 };
 use super::menus::{drawn, grabbed};
 use super::paneled::{BAR, Shelf};
+use super::penned::{Pens, Says, TOUCHES, draws, lifts, tablet_comes, touches};
 use super::toplevels::{Win, lit};
 use super::wire::{error, text, word, words};
 use super::*;
@@ -294,6 +295,35 @@ fn a_file_dragged_from_one_app_is_offered_to_the_one_under_the_pointer_and_hande
     desk.asks(offer, DESTROY, &[]);
     assert!(desk.ended(source).is_empty());
     assert_eq!(desk.server.said(), Vec::<String>::new());
+}
+
+#[test]
+fn a_pen_drags_a_file_from_an_app_that_knows_pens_to_one_that_does_not() {
+    let mut desk = desk("carry-pen");
+    tablet_comes(&mut desk.server);
+    let mut pens = Pens::of(&mut desk.server, &mut desk.from);
+    touches(&mut desk.server, (0.5, 0.5));
+    let heard = pens.heard(&mut desk.server, &mut desk.from);
+    let serial = pens.serial(&heard, TOUCHES);
+    let source = desk.source();
+    desk.starts(source, 0, serial);
+    let heard = pens.heard(&mut desk.server, &mut desk.from);
+    assert!(desk.server.hands.input().is_carrying());
+    let told = pens.said(&heard);
+    assert!(told.contains(&Says::Lifts), "{told:?}");
+    assert_eq!(told[told.len() - 2..], [Says::Leaves, Says::Frame]);
+    draws(&mut desk.server, (0.34375, 0.34375));
+    let heard = desk.to.heard(&mut desk.server);
+    let entered = said(&heard, desk.taking.device, OVER);
+    assert_eq!(entered.len(), 1);
+    assert_eq!(word(&entered[0], 4), desk.target_win.surface);
+    desk.accepts(word(&entered[0], 16));
+    lifts(&mut desk.server, (0.34375, 0.34375));
+    let heard = desk.to.heard(&mut desk.server);
+    assert_eq!(said(&heard, desk.taking.device, DROPPED).len(), 1);
+    assert!(desk.to.pointer_heard(&heard, BUTTON).is_empty());
+    assert_eq!(desk.to.pointer_heard(&heard, ENTER).len(), 1);
+    assert_eq!(desk.ended(source), [DROP_PERFORMED]);
 }
 
 #[test]
