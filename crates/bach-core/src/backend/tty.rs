@@ -3045,9 +3045,11 @@ impl State {
         let monitors = self.monitors_now(&lit);
         let changed = (lit != self.card.outputs).then_some(lit);
         let wanted = self.driver.main_wanted();
+        let draws_on = self.driver.draws_on();
         let Some(server) = self.server.as_mut() else {
             return;
         };
+        server.draws_on(draws_on);
         let mut named = monitors != self.card.monitors;
         if named {
             server.monitors(&monitors.0, &monitors.1);
@@ -5022,6 +5024,8 @@ impl State {
 
     fn state_told(&mut self, now: Instant) -> control::state::State {
         let keyboard = self.server.as_mut().and_then(wayland::Server::layouts_told);
+        let tablets = self.server.as_ref().map(wayland::Server::tablets_told);
+        let (area, kept) = self.driver.area_told();
         let card = &self.card;
         let heads = self.heads_now(&self.lit_outputs());
         let mut monitors = self.driver.monitors_told();
@@ -5065,6 +5069,11 @@ impl State {
             settings: self.standing,
             locked: self.server.as_ref().is_some_and(Server::locked),
             keyboard,
+            tablets: control::tablets::Tablets {
+                all: tablets.unwrap_or_default(),
+                area,
+                kept,
+            },
             captured,
             captured_windows: card.captured_windows.count(),
             commit: bach_version::COMMIT,

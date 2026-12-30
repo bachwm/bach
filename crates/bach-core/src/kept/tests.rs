@@ -243,8 +243,7 @@ fn the_longest_record_can_be_read_again() {
         within: (0..MAX_PROFILES)
             .map(|n| (format!("{n:02}{}", "ש".repeat(30)), changes(COMMANDED)))
             .collect(),
-        saved: Vec::new(),
-        picks: Vec::new(),
+        ..Kept::default()
     };
     let record = encode(&kept);
     assert!(record.len() <= RECORD_BYTES, "{}", record.len());
@@ -352,6 +351,57 @@ fn chosen_main_screens_come_back_in_their_order_under_a_heading_of_their_own() {
         assert_eq!(decode(&record), Some(kept));
     }
     assert!(encode(&with_saved()).starts_with(HEADING_WITH_SAVED.as_bytes()));
+}
+
+#[test]
+fn the_drawing_area_of_a_tablet_comes_back_as_it_was_written() {
+    let rect = Rect {
+        at: Point { x: 320, y: 0 },
+        size: Size {
+            width: 640,
+            height: 400,
+        },
+    };
+    let of = Size {
+        width: 1707,
+        height: 1067,
+    };
+    for area in [None, DrawingArea::new(rect, of)] {
+        let kept = Kept {
+            draws_on: Some(DrawsOn {
+                monitor: "Bäcker monitor".to_string(),
+                area,
+            }),
+            ..with_saved()
+        };
+        let record = encode(&kept);
+        assert!(record.starts_with(HEADING_WITH_TABLET.as_bytes()));
+        assert_eq!(decode(&record), Some(kept));
+    }
+}
+
+#[test]
+fn a_line_of_a_tablet_that_is_not_as_written_is_refused() {
+    let written = |body: &str| {
+        let length = body.len().to_string();
+        let sum = checked(&length, body.as_bytes());
+        decode(format!("{HEADING_WITH_TABLET}\n{length} {sum:016x}\n{body}").as_bytes())
+    };
+    assert!(written("tablet 6162 0 0 100 50 200 100\n").is_some());
+    for broken in [
+        "tablet\n",
+        "tablet active\n",
+        "tablet 6162 0 0 100 50\n",
+        "tablet 6162 0 0 100 50 200 100 7\n",
+        "tablet 6162 +0 0 100 50 200 100\n",
+        "tablet 6162 -1 0 100 50 200 100\n",
+        "tablet 6162 101 0 100 50 200 100\n",
+        "tablet 6162 0 0 0 0 200 100\n",
+        "tablet 6162\ntablet 6162\n",
+        "saved 6162\n",
+    ] {
+        assert_eq!(written(broken), None, "{broken}");
+    }
 }
 
 #[test]

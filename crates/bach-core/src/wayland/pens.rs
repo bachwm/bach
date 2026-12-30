@@ -1,4 +1,4 @@
-use bach_model::{DeviceId, PlaceId, under_the_pen};
+use bach_model::{DeviceId, DrawingArea, PlaceId, under_the_pen};
 use smithay::backend::input::{
     ButtonState, InputBackend, TabletToolCapabilities, TabletToolDescriptor, TabletToolEvent,
     TabletToolType,
@@ -23,6 +23,13 @@ const TOOLS: usize = 16;
 const RESTS: f64 = 0.02;
 
 type Aimed = (WlSurface, Spot);
+pub(super) type DrawsOn = (PlaceId, Option<DrawingArea>);
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TabletTold {
+    pub name: String,
+    pub sides_um: Option<(u32, u32)>,
+}
 
 #[derive(Clone, Debug)]
 pub struct Stroke {
@@ -38,7 +45,7 @@ pub(super) struct Pen {
     device: DeviceId,
     tool: TabletToolHandle<Server>,
     tablet: Tablet,
-    screen: Option<PlaceId>,
+    draws_on: Option<DrawsOn>,
     at: (f64, f64),
     axes: AxisFrame,
     leads: bool,
@@ -100,6 +107,22 @@ impl Server {
         self.hands.tablets.insert(device, (tablet, sides));
     }
 
+    pub fn draws_on(&mut self, draws_on: Option<DrawsOn>) {
+        self.hands.draws_on = draws_on;
+    }
+
+    pub fn tablets_told(&self) -> Vec<TabletTold> {
+        let um = |mm: f64| (mm * 1000.0).round() as u32;
+        let tablets = self.hands.tablets.values();
+        let told = tablets.map(|(tablet, sides)| TabletTold {
+            name: tablet.descriptor().name.clone(),
+            sides_um: sides
+                .map(|(wide, high)| (um(wide), um(high)))
+                .filter(|(wide, high)| *wide > 0 && *high > 0),
+        });
+        told.collect()
+    }
+
     pub fn pen_moved(&mut self, device: DeviceId, stroke: Stroke) {
         self.wm_used();
         self.hold(Held::Pen(device, Some(stroke)));
@@ -138,13 +161,23 @@ impl Server {
         if !pen.leads && !stroke.touches && apart < RESTS {
             return;
         }
-        let lit = |place: PlaceId| windows.lit().iter().find(|spot| spot.place == place);
-        let kept = pen.screen.filter(|_| pressed).and_then(lit);
-        let Some(screen) = kept.or_else(|| windows.active_screen(near).and_then(lit)) else {
+        let lit = |draws_on: &DrawsOn| {
+            let mut lit = windows.lit().iter();
+            lit.find(|spot| spot.place == draws_on.0).copied()
+        };
+        let held = pen
+            .draws_on
+            .filter(|_| pressed)
+            .filter(|on| lit(on).is_some());
+        let chosen = self.hands.draws_on.filter(|on| windows.lights(on.0));
+        let active = || windows.active_screen(near).map(|place| (place, None));
+        let draws_on = held.or(chosen).or_else(active);
+        let Some((on, screen)) = draws_on.and_then(|on| Some((on, lit(&on)?))) else {
             return;
         };
-        let target = under_the_pen(screen, sides, stroke.at);
-        pen.screen = Some(screen.place);
+        let area = on.1.map_or(screen, |area| area.on(&screen));
+        let target = under_the_pen(&area, sides, stroke.at);
+        pen.draws_on = Some(on);
         pen.at = stroke.at;
         pen.axes = stroke.axes;
         pen.leads = true;
@@ -169,7 +202,7 @@ impl Server {
             device,
             tool,
             tablet,
-            screen: None,
+            draws_on: None,
             at: stroke.at,
             axes: AxisFrame::default(),
             leads: true,

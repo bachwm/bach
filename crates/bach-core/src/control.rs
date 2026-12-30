@@ -23,6 +23,7 @@ mod reading;
 mod speaking;
 pub mod spoken;
 pub mod state;
+pub mod tablets;
 pub mod windows;
 
 pub use bach_status::*;

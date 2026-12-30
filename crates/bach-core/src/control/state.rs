@@ -4,6 +4,7 @@ use bach_model::{OnTrial, Setting, Turn};
 
 use super::json::{self, Object};
 use super::profiles::Profiles;
+use super::tablets::Tablets;
 use super::{ModeSeen, Power, Standing, WHY_CAP, WmState};
 use crate::adapter::driver::{setting_as_written, turn_as_written};
 use crate::settings::{Source, Trouble};
@@ -228,6 +229,7 @@ pub struct State {
     pub settings: Standing,
     pub locked: bool,
     pub keyboard: Option<LayoutsTold>,
+    pub tablets: Tablets,
     pub captured: Vec<u64>,
     pub captured_windows: usize,
     pub commit: Option<&'static str>,
@@ -349,6 +351,7 @@ impl State {
                     });
                     object.number("active", Some(keyboard.active));
                 });
+                object.object("tablets", |object| self.tablets.told(object));
                 object.list("captured", |list| {
                     for id in &self.captured {
                         list.number(*id);

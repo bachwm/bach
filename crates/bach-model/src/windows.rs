@@ -709,7 +709,7 @@ impl Windows {
             .or(self.lit.first())
     }
 
-    pub(crate) fn lights(&self, place: PlaceId) -> bool {
+    pub fn lights(&self, place: PlaceId) -> bool {
         self.screen(place).is_some() && !self.dark.contains(&place)
     }
 

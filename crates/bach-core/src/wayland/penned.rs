@@ -1,4 +1,4 @@
-use bach_model::{DeviceId, PlaceId, Point, Size};
+use bach_model::{DeviceId, DrawingArea, PlaceId, Point, Rect, Size};
 use smithay::backend::input::{
     Axis, AxisSource, InputTime, TabletToolCapabilities, TabletToolDescriptor, TabletToolType,
 };
@@ -607,6 +607,106 @@ fn a_monitor_that_goes_under_a_stroke_leaves_the_pen_on_another() {
     assert_eq!(stands(&server), (800.0, 360.0));
     lifts(&mut server, (0.625, 0.5));
     assert!(!server.buttons_held());
+}
+
+fn half(monitor: u64) -> Option<(PlaceId, Option<DrawingArea>)> {
+    let rect = Rect {
+        at: Point { x: 640, y: 180 },
+        size: Size {
+            width: 640,
+            height: 360,
+        },
+    };
+    let area = DrawingArea::new(rect, beside()[1].size);
+    Some((PlaceId(monitor), Some(area.unwrap())))
+}
+
+#[test]
+fn a_pen_draws_on_the_area_that_was_chosen_whichever_monitor_is_in_use() {
+    let mut server = server();
+    server.screens(&beside());
+    tablet_comes(&mut server);
+    server.draws_on(half(2));
+    for (at, stood) in [
+        ((0.0, 0.0), (1920.0, 180.0)),
+        ((0.5, 0.5), (2240.0, 360.0)),
+        ((0.75, 0.25), (2400.0, 270.0)),
+    ] {
+        hovers(&mut server, at);
+        assert_eq!(stands(&server), stood);
+    }
+    server.draws_on(Some((PlaceId(2), None)));
+    hovers(&mut server, (0.5, 0.5));
+    assert_eq!(stands(&server), (1920.0, 360.0));
+    server.draws_on(half(9));
+    server.pointer_to(20.0, 20.0);
+    hovers(&mut server, (0.0, 0.5));
+    assert_eq!(stands(&server), (0.0, 360.0));
+}
+
+#[test]
+fn another_area_counts_only_after_the_stroke() {
+    let mut server = server();
+    server.screens(&beside());
+    tablet_comes(&mut server);
+    server.draws_on(half(2));
+    touches(&mut server, (0.5, 0.5));
+    server.draws_on(half(1));
+    draws(&mut server, (0.75, 0.25));
+    assert_eq!(stands(&server), (2400.0, 270.0));
+    lifts(&mut server, (0.0, 0.0));
+    assert_eq!(stands(&server), (1920.0, 180.0));
+    hovers(&mut server, (0.5, 0.5));
+    assert_eq!(stands(&server), (960.0, 360.0));
+}
+
+#[test]
+fn a_chosen_area_waits_from_the_moment_its_monitor_is_unplugged() {
+    let mut server = server();
+    server.screens(&beside());
+    tablet_comes(&mut server);
+    server.draws_on(half(2));
+    for (unplugged, stood) in [
+        (&[][..], (2240.0, 360.0)),
+        (&[2], (640.0, 360.0)),
+        (&[], (2240.0, 360.0)),
+    ] {
+        server.monitors(&[], unplugged);
+        hovers(&mut server, (0.5, 0.5));
+        assert_eq!(stands(&server), stood);
+    }
+}
+
+#[test]
+fn bach_tells_the_tablets_that_are_plugged_in_with_their_sizes() {
+    let mut server = server();
+    assert_eq!(server.tablets_told(), []);
+    let about = |name: &str| TabletDescriptor {
+        name: name.into(),
+        usb_id: None,
+        syspath: None,
+    };
+    for (device, sides) in [
+        (5, Some((152.4, 95.25))),
+        (6, None),
+        (7, Some((0.0, 100.0))),
+    ] {
+        server.tablet_added(DeviceId(device), &about(&format!("Tablet {device}")), sides);
+    }
+    let told = |device, sides_um| TabletTold {
+        name: format!("Tablet {device}"),
+        sides_um,
+    };
+    assert_eq!(
+        server.tablets_told(),
+        [
+            told(5, Some((152_400, 95_250))),
+            told(6, None),
+            told(7, None)
+        ]
+    );
+    server.device_gone(DeviceId(5));
+    assert_eq!(server.tablets_told(), [told(6, None), told(7, None)]);
 }
 
 #[test]

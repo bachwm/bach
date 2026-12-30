@@ -193,7 +193,7 @@ Bach's own settings window is `bach-settings` (ADR 0482). For the monitors it us
 
 ## The control socket: `bach-control`
 
-With this interface a program asks Bach about the monitors and the session, hears about changes, and changes the monitors. It is **stable** [from the beta on](#what-the-promises-mean-from-the-beta-on). [`examples/bach-monitors.py`](../examples/bach-monitors.py) is a small settings program that uses nothing but what stands here.
+With this interface a program asks Bach about the monitors and the session, hears about changes, and changes the monitors and the area on which a drawing tablet draws. It is **stable** [from the beta on](#what-the-promises-mean-from-the-beta-on). [`examples/bach-monitors.py`](../examples/bach-monitors.py) is a small settings program that uses nothing but what stands here.
 
 **Where.** `BACH_SOCKET` holds the path of a Unix stream socket. It is there only with `bach --tty`. When it is unset or empty, there is no such socket. Only programs of the same user are answered.
 
@@ -224,6 +224,7 @@ A Bach from before this interface answers with text that is not JSON.
 | `change TRIAL`, lines, `apply` | See [Changing monitors](#changing-monitors) |
 | `keep TRIAL`, `revert TRIAL` | The same |
 | `profile` and more words | See [Screen profiles](#screen-profiles). An older Bach refuses it with `unknown` |
+| `tablet` and more words | See [Drawing tablets](#drawing-tablets). An older Bach refuses it with `unknown` |
 | `logout ask`, `logout open`, `logout end` | See [Logging out](#logging-out). An older Bach refuses it with `unknown` |
 
 **To hear about changes,** open a connection for that alone, send `watch`, and send `next` each time you are done with a line:
@@ -252,7 +253,7 @@ After these nothing was changed and the connection goes on. When one line of a c
 | `trial` | What is on trial now is not what the program named. Read the state again and show it |
 | `monitor` | No monitor that is plugged in now has that number, be it the one to change or the one to copy. The state can still list it as `unplugged` for a few seconds |
 | `ambiguous` | Two monitors have the same name, so Bach cannot tell them apart |
-| `setting` | Bach does not know this setting or value, the monitor does not have this mode, or one change gives a monitor the same setting twice |
+| `setting` | Bach does not know this setting or value, the monitor does not have this mode, one change gives a monitor the same setting twice, or a drawing area is not on its monitor |
 | `full` | Bach keeps changes of at most 64 monitors, those that are away included, and saves at most 32 profiles of at most 8 monitors |
 | `name` | This cannot be the name of a profile |
 | `taken` | There is a profile of that name |
@@ -286,6 +287,10 @@ A program that does not watch and says nothing for 10 seconds, or does not read 
   "keyboard":{"layouts":[{"layout":"us","variant":null,"name":"English (US)"},
                          {"layout":"ru","variant":"phonetic","name":"Russian (phonetic)"}],
               "active":0},
+  "tablets":{"all":[{"name":"Wacom Intuos S Pen","width_um":152000,"height_um":95000}],
+             "area":{"monitor":3,"name":"DEL-U2720Q-7XYZ",
+                     "part":{"x":320,"y":180,"width":640,"height":400}},
+             "kept":true},
   "captured":[],
   "captured_windows":0,
   "window_manager":"in control"}}
@@ -339,6 +344,7 @@ At least 32 monitors with a place are told, those with a setting on trial before
 | `settings` | `source` is where the settings come from: `file`, `copy` (the last ones that worked) or `built in`. `trouble` says what is wrong with the file: `unreadable`, `mistakes`, `not read`, `gone` or `null`. `mistakes` is how many it has |
 | `session` | `locked` is true from the moment a lock is asked for, and stays true when the lock program goes away. It does not say that every screen shows the lock already |
 | `keyboard` | The keyboard layouts, and `null` when apps get no keyboard. An older Bach does not tell it. `layouts` are those of the settings in their order, at most 4, or the usual one. `layout` and `variant` are the words of the settings, such as `us`, and `null` where the settings name none or could not be used. `name` is for people. `active` says which one is on, counted from 0, so it is `layouts[active]`. While the session is locked it is the one the password is typed in |
+| `tablets` | The [drawing tablets](#drawing-tablets). An older Bach does not tell it. `all` are those that are plugged in, each with its name, which is text from a device, and the size of the part that feels the pen, in thousandths of a millimetre, or `null` for both sides when the tablet does not say it. `area` is the drawing area: `null` is the active monitor. Otherwise `name` is what Bach calls the monitor by its hardware, `monitor` is its `id`, or `null` while it has none, and `part` is the part of it, or `null` for the whole monitor. `kept` says that this area is the one Bach remembers |
 | `captured` | The `id`s of the monitors that an app captures now or captured within the last second. A single picture taken by a screenshot tool counts too |
 | `captured_windows` | How many single windows an app captures now or captured within the last second |
 | `window_manager` | `in control`, `starting`, `waiting` (for its next start), `stopped`, `gave up`, `not configured`, `taken by hand`, `dropped` (one taken by hand went away) or `failed by hand` |
@@ -433,6 +439,25 @@ Names stand in quotes. A name has 1 to 32 letters or digits of any script, space
 - **`keep` and `revert`** work as for every trial. A change made during a switch joins it. `keep` then keeps both, and `revert` brings back the profile from before.
 - **What is kept while a profile is in use changes that profile.** A saved one is saved anew. For one of the file, the change holds on top of it until the file is saved or Bach starts again.
 - **The trial ends by itself when the monitors change** and Bach picks anew.
+
+### Drawing tablets
+
+A pen on a drawing tablet draws on one part of the screens, the drawing area. By itself this is the active monitor, the one on which a launcher opens (ADR 0730). These requests choose another one (ADR 0731):
+
+| Request | What it does |
+|---|---|
+| `tablet area 3` | The tablet draws on the whole monitor with this `id`, whichever one is active |
+| `tablet area 3 x=320 y=180 width=640 height=400` | The tablet draws on this part of the monitor, in the desktop's units, counted from the monitor's top left corner |
+| `tablet area active` | The tablet draws on the active monitor again |
+| `tablet keep` | Bach remembers the drawing area as it is now, also after a restart |
+| `tablet revert` | Goes back to the area that Bach remembers |
+
+All answer `{"done":{}}`. A part is refused with `setting` unless it lies wholly on its monitor and the monitor is on the desktop.
+
+- **An area counts at once,** so a person can try it before it is kept. Only a stroke that has begun goes on where it began. An area that nobody keeps or reverts stays until Bach ends.
+- **What a person draws keeps its proportions.** To use the whole tablet, give the area the proportions of `width_um` and `height_um`. With any other shape, a strip along two edges of the tablet does nothing.
+- **When the monitor is not there,** or another one has the same hardware name, the tablet draws on the active monitor until that is over. When the monitor's size on the desktop changes, the area keeps its share of it, and the state tells the new numbers.
+- There is one drawing area for all tablets.
 
 ### Logging out
 

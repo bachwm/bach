@@ -5,6 +5,7 @@ use bach_model::{Kind, Setting};
 use super::json;
 use super::profiles;
 use super::spoken::{Code, refused_at};
+use super::tablets;
 
 pub const LINES_MOST: usize = 256;
 const UNCLEAR_LINE: &str = "a line between `change` and `apply` is `monitor ID SETTING`";
@@ -45,6 +46,7 @@ pub enum Tried {
         saw: Option<u64>,
         asked: profiles::Asked,
     },
+    Tablet(tablets::Asked),
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -101,6 +103,9 @@ pub fn begins(line: &[u8], begun: Instant) -> Option<Begins> {
     if let Some(line) = line.strip_prefix("profile ") {
         let (asked, saw) = profiles::asked_of(line)?;
         return Some(Begins::Whole(Tried::Profile { saw, asked }));
+    }
+    if let Some(line) = line.strip_prefix("tablet ") {
+        return Some(Begins::Whole(Tried::Tablet(tablets::asked(line)?)));
     }
     let words: Vec<&str> = line.split(' ').collect();
     let saw = match words.as_slice() {

@@ -167,7 +167,7 @@ mod wm_swipes;
 mod wm_workspaces;
 pub use gestures::{Gesture, Spread};
 pub use kept::Moved;
-pub use pens::{Stroke, TIP};
+pub use pens::{Stroke, TIP, TabletTold};
 pub use presented::{Arrival, Awaited, counted_on};
 pub use seat::scrolled;
 #[cfg(test)]
