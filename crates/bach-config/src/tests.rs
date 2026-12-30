@@ -1,11 +1,11 @@
 use crate::Manager;
 use crate::referee::{Dice, damaged, random_document, rounds, seed, soup};
 use crate::{
-    Command, Error, LOCK_KEY, LidClosedPanel, MAX_BYTES, MAX_COMMAND_BYTES, MAX_COMMAND_WORD_BYTES,
-    MAX_COMMAND_WORDS, MAX_ERRORS, MAX_MAIN_SCREENS, MAX_OUTPUT_NAME_BYTES, MAX_OUTPUTS,
-    MAX_PROFILE_NAME_CHARACTERS, MAX_PROFILE_OUTPUTS, MAX_PROFILES, Mode, Output, Position,
-    Profile, SCALE_ONE, SCALES, SHOWN_MOST, Settings, Switch, TURNS, Turned, UnderLoad, X11Apps,
-    profile_name_fits, read,
+    Command, Error, LOCK_KEY, LidClosed, LidClosedPanel, MAX_BYTES, MAX_COMMAND_BYTES,
+    MAX_COMMAND_WORD_BYTES, MAX_COMMAND_WORDS, MAX_ERRORS, MAX_MAIN_SCREENS, MAX_OUTPUT_NAME_BYTES,
+    MAX_OUTPUTS, MAX_PROFILE_NAME_CHARACTERS, MAX_PROFILE_OUTPUTS, MAX_PROFILES, Mode, Output,
+    Position, PowerButton, Profile, SCALE_ONE, SCALES, SHOWN_MOST, Settings, Switch, TURNS, Turned,
+    UnderLoad, X11Apps, profile_name_fits, read, value_in, with_value,
 };
 
 fn refused(text: &str) -> Vec<String> {
@@ -1143,16 +1143,17 @@ fn a_picture_is_flipped_with_one_of_two_words_without_quotes() {
             },
         ]
     );
+    let takes = "`flipped` takes one of the words `yes` and `no`, without quotes";
     for wrong in ["\"yes\"", "1", "on", "yess", "y"] {
         assert_eq!(
             refused(&format!("version 1\noutput \"a\" {{ flipped {wrong} }}\n")),
-            [format!("2:22: {}", crate::FLIPPED_TAKES)],
+            [format!("2:22: {takes}")],
             "{wrong}"
         );
     }
     assert_eq!(
         refused("version 1\noutput \"a\" { flipped }\n"),
-        [format!("2:14: {}", crate::FLIPPED_TAKES)]
+        [format!("2:14: {takes}")]
     );
     assert_eq!(
         refused("version 1\noutput \"a\" { flipped yes; flipped no }\n"),
@@ -2782,6 +2783,58 @@ fn a_closed_lid_makes_the_panel_dark_or_leaves_it_lit_when_it_is_alone() {
     );
 }
 
+#[test]
+fn a_closed_lid_and_the_power_button_do_what_their_settings_say() {
+    let settings = |text: &str| read(format!("version 1\n{text}\n").as_bytes()).unwrap();
+    let none = settings("");
+    assert_eq!(
+        (none.lid_closed_on_battery, none.lid_closed_on_charger),
+        (None, None)
+    );
+    assert_eq!(none.power_button, None);
+    for (word, wanted) in [
+        ("sleep", LidClosed::Sleep),
+        ("stay-awake", LidClosed::StayAwake),
+    ] {
+        let battery = settings(&format!("lid-closed-on-battery {word}"));
+        assert_eq!(battery.lid_closed_on_battery, Some(wanted));
+        assert_eq!(battery.lid_closed_on_charger, None);
+        let charger = settings(&format!("lid-closed-on-charger {word}"));
+        assert_eq!(charger.lid_closed_on_charger, Some(wanted));
+        assert_eq!(charger.lid_closed_on_battery, None);
+    }
+    for (word, wanted) in [
+        ("ask", PowerButton::Ask),
+        ("sleep", PowerButton::Sleep),
+        ("screens-off", PowerButton::ScreensOff),
+        ("shut-down", PowerButton::ShutDown),
+        ("nothing", PowerButton::Nothing),
+    ] {
+        let button = settings(&format!("power-button {word}")).power_button;
+        assert_eq!(button, Some(wanted));
+    }
+    let lid = "takes one of the words `sleep` and `stay-awake`, without quotes";
+    let button = "takes one of the words `ask`, `sleep`, `screens-off`, `shut-down` and `nothing`, without quotes";
+    for (name, takes) in [
+        ("lid-closed-on-battery", lid),
+        ("lid-closed-on-charger", lid),
+        ("power-button", button),
+    ] {
+        let value = name.len() + 2;
+        for (text, column) in [
+            (name.to_string(), 1),
+            (format!("{name} \"sleep\""), value),
+            (format!("{name} hibernate"), value),
+        ] {
+            assert_eq!(
+                refused(&format!("version 1\n{text}\n")),
+                [format!("2:{column}: `{name}` {takes}")],
+                "{text}"
+            );
+        }
+    }
+}
+
 fn profiles(text: &str) -> Vec<Profile> {
     read(format!("version 1\n{text}").as_bytes())
         .unwrap()
@@ -3003,4 +3056,38 @@ fn the_main_screen_of_a_profile_is_one_of_its_monitors() {
         assert_eq!(errors.len(), 1, "{text}: {errors:?}");
         assert!(errors[0].contains(wanted), "{text}: {errors:?}");
     }
+}
+
+#[test]
+fn a_value_is_changed_and_nothing_else_in_the_file() {
+    let changed = |text: &str| {
+        let text = with_value(text, "theme", "\"gilt\"");
+        with_value(&text, "mode", "light")
+    };
+    for (before, after) in [
+        ("version 1", "version 1\ntheme \"gilt\"\nmode light\n"),
+        (
+            "version 1 // first\n\n/-theme \"reef\"\nmode dark // at night\naccent \"#ff8800\"\n// end",
+            "version 1 // first\n\n/-theme \"reef\"\nmode light // at night\naccent \"#ff8800\"\n// end\ntheme \"gilt\"\n",
+        ),
+        (
+            "version 1; mode dark; theme #\"my.one\"#\nalways-dark \"bar\"\n",
+            "version 1; mode light; theme \"gilt\"\nalways-dark \"bar\"\n",
+        ),
+        (
+            "version 1\r\n/* theme \"a\" */\r\ntheme /-\"b\" \"aur\\u{6f}ra\"/* c */\r\nmode light\r\n",
+            "version 1\r\n/* theme \"a\" */\r\ntheme /-\"b\" \"gilt\"/* c */\r\nmode light\r\n",
+        ),
+    ] {
+        assert_eq!(changed(before), after);
+        assert_eq!(changed(after), after);
+        assert_eq!(value_in(after, "theme").as_deref(), Some("gilt"));
+        assert_eq!(value_in(after, "mode").as_deref(), Some("light"));
+        assert_eq!(value_in(after, "accents"), None);
+    }
+    assert_eq!(value_in("mode {", "mode"), None);
+    assert_eq!(
+        value_in("/-battery-low 5\nbattery-low 20 // percent", "battery-low").as_deref(),
+        Some("20")
+    );
 }

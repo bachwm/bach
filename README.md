@@ -175,7 +175,7 @@ If something looks wrong, run `bachctl doctor` first.
 
 ## Configuration
 
-`bach-settings` arranges monitors and changes the theme. Everything else is in text files in `~/.config/bach`:
+`bach-settings` arranges monitors, changes the theme and says when the computer sleeps. Everything else is in text files in `~/.config/bach`:
 
 - [`config.kdl`](share/bach/templates/config.kdl): monitors, keyboard, mouse, touchpad, locking and the window manager to run.
 - [`wm.kdl`](share/bach/templates/wm.kdl): keys, layouts, workspaces, window rules and appearance.
@@ -220,7 +220,7 @@ Bach is in public alpha. This is what we work on, in this order. The order can c
 
 - **Virtual screens,** so that you can use your desktop from another device, for example with Sunshine.
 - **Packages for more distributions** than Arch, and a USB stick to try Bach without installing it.
-- **Touchscreens and pen tablets.**
+- **Touchscreens,** and a choice of where on a monitor a pen tablet draws.
 - **Typing Chinese and Japanese.**
 - **Accessibility:** a magnifier, sticky keys and colour filters.
 - **HDR and variable refresh rate.**

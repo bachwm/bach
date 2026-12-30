@@ -4,8 +4,8 @@ use bach_config::theme::{self, Choice, Theme, USUAL};
 use bach_config::wm::{Action, KeyLine, WmSettings};
 use bach_config::{Command, Error, Locking, Manager, Settings};
 
+use super::Finding;
 use super::machine::{Machine, last_part};
-use super::{Finding, power};
 
 pub const BACH_WM: &str = "bach-wm";
 const TERMINALS: [&str; 3] = ["kitty", "foot", "alacritty"];
@@ -137,6 +137,11 @@ pub fn read(machine: &Machine) -> Files {
 }
 
 impl Files {
+    pub fn settings(&self) -> Option<Settings> {
+        let found = self.bach.found.as_ref().ok()?;
+        Some(found.clone().unwrap_or_default())
+    }
+
     pub fn lock(&self) -> Option<&Locking> {
         match &self.bach.found {
             Ok(Some(settings)) => Some(&settings.lock),
@@ -446,7 +451,7 @@ pub fn findings(machine: &Machine, files: &Files) -> Vec<Finding> {
     findings.extend(files.theme.finding("bach-theme check"));
     findings.extend(files.worn.finding("bach-theme check"));
     findings.extend(bar(machine, files));
-    findings.extend(power::findings(machine, files));
+    findings.extend(files.power.finding("bach-power check"));
     findings.extend(named_programs(machine, files));
     findings
 }

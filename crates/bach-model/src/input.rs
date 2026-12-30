@@ -116,7 +116,7 @@ fn within(spot: &Spot, point: Position) -> bool {
         && (low(spot.at.y)..=high(spot.at.y, spot.size.height)).contains(&point.y)
 }
 
-fn clamped(spot: &Spot, point: Position) -> Position {
+pub(crate) fn clamped(spot: &Spot, point: Position) -> Position {
     Position {
         x: point
             .x

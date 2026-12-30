@@ -1,6 +1,6 @@
 # 0481: The settings window draws itself, with what the lock screen draws with
 
-Status: Accepted
+Status: Accepted, the size of the wide window in rule 4 superseded by 0715
 
 ## Context
 

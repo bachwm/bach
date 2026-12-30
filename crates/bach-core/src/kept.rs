@@ -3,7 +3,7 @@ use std::fmt::Write as _;
 use std::path::{Path, PathBuf};
 
 use bach_config::{MAX_MAIN_SCREENS, MAX_PROFILE_OUTPUTS, MAX_PROFILES, profile_name_fits};
-use bach_model::{COMMANDED, Setting};
+use bach_model::{COMMANDED, DrawingArea, Point, Rect, Setting, Size};
 
 use crate::adapter::driver::setting_as_written;
 use crate::adapter::{Saved, laid_over, wish_settings, wishing};
@@ -15,12 +15,14 @@ const HEADING: &str = "bach changes kept with bachctl, format 1";
 const HEADING_WITH_PROFILES: &str = "bach changes kept with bachctl, format 2";
 const HEADING_WITH_SAVED: &str = "bach changes kept with bachctl, format 3";
 const HEADING_WITH_MAIN: &str = "bach changes kept with bachctl, format 4";
+const HEADING_WITH_TABLET: &str = "bach changes kept with bachctl, format 5";
 const IN_PROFILE: &str = "in";
 const SAVED: &str = "saved";
 const MAIN: &str = "main";
 const MONITOR: &str = "monitor";
 const GIVES: &str = "gives";
 const PICKED: &str = "picked";
+const TABLET: &str = "tablet";
 const NO_PROFILE: &str = "-";
 pub const PICKS_KEPT: usize = 64;
 const PICKED_MONITORS: usize = 64;
@@ -36,6 +38,13 @@ pub struct Kept {
     pub within: BTreeMap<String, Changes>,
     pub saved: Vec<Saved>,
     pub picks: Vec<Pick>,
+    pub draws_on: Option<DrawsOn>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DrawsOn {
+    pub monitor: String,
+    pub area: Option<DrawingArea>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -84,6 +93,9 @@ fn names_a_main_screen(kept: &Kept) -> bool {
 }
 
 fn heading(kept: &Kept) -> &'static str {
+    if kept.draws_on.is_some() {
+        return HEADING_WITH_TABLET;
+    }
     if names_a_main_screen(kept) {
         return HEADING_WITH_MAIN;
     }
@@ -143,6 +155,17 @@ pub fn encode(kept: &Kept) -> Vec<u8> {
         }
         body.push('\n');
     }
+    if let Some(DrawsOn { monitor, area }) = &kept.draws_on {
+        let _ = write!(body, "{TABLET} {}", hex(monitor.as_bytes()));
+        if let Some(area) = area {
+            let (Rect { at, size }, of) = (area.rect(), area.of());
+            let _ = write!(body, " {} {}", at.x, at.y);
+            for size in [size, of] {
+                let _ = write!(body, " {} {}", size.width, size.height);
+            }
+        }
+        body.push('\n');
+    }
     let heading = heading(kept);
     let length = format!("{}", body.len());
     let mut record = format!(
@@ -164,7 +187,32 @@ fn named(word: &str) -> Option<String> {
         .filter(|name| !name.is_empty())
 }
 
-fn of_profiles(kept: &mut Kept, line: &str) -> Option<bool> {
+fn drawing_area(words: &[&str]) -> Option<DrawingArea> {
+    let numbers: Vec<u32> = words
+        .iter()
+        .map(|word| word.parse().ok())
+        .collect::<Option<_>>()?;
+    let [x, y, width, height, of_width, of_height] = numbers.as_slice() else {
+        return None;
+    };
+    let rect = Rect {
+        at: Point {
+            x: i32::try_from(*x).ok()?,
+            y: i32::try_from(*y).ok()?,
+        },
+        size: Size {
+            width: *width,
+            height: *height,
+        },
+    };
+    let of = Size {
+        width: *of_width,
+        height: *of_height,
+    };
+    DrawingArea::new(rect, of)
+}
+
+fn begins_with_a_word(kept: &mut Kept, line: &str) -> Option<bool> {
     let words: Vec<&str> = line.split(' ').collect();
     match words.as_slice() {
         [SAVED, name] => kept.saved.push(Saved {
@@ -198,6 +246,15 @@ fn of_profiles(kept: &mut Kept, line: &str) -> Option<bool> {
                 name => Some(named(name)?),
             },
         }),
+        [TABLET, monitor, area @ ..] => {
+            kept.draws_on = Some(DrawsOn {
+                monitor: named(monitor)?,
+                area: match area {
+                    [] => None,
+                    words => Some(drawing_area(words)?),
+                },
+            });
+        }
         _ => return Some(false),
     }
     Some(true)
@@ -228,6 +285,7 @@ pub fn decode(record: &[u8]) -> Option<Kept> {
         HEADING_WITH_PROFILES,
         HEADING_WITH_SAVED,
         HEADING_WITH_MAIN,
+        HEADING_WITH_TABLET,
     ];
     if !known.iter().any(|known| known.as_bytes() == heading) {
         return None;
@@ -240,7 +298,7 @@ pub fn decode(record: &[u8]) -> Option<Kept> {
     let body = std::str::from_utf8(body).ok()?;
     let mut kept = Kept::default();
     for text in body.split_terminator('\n') {
-        if of_profiles(&mut kept, text)? {
+        if begins_with_a_word(&mut kept, text)? {
             continue;
         }
         let (profile, change) = line(text)?;

@@ -39,7 +39,7 @@ This file is a map, the rules and the commands, and stays under 2,500 words (ADR
 
 **Programs for people**
 - `bachctl`: the command line tool, with the doctor. It never links `bach-core`.
-- `bach-settings`: the settings window, for the monitors and the theme.
+- `bach-settings`: the settings window, for the monitors, the theme and power.
 - `bach-screenshot`: takes a window, an area or a monitor, and draws on the picture.
 - `bach-logout`: the menu to lock, log out, sleep, restart or shut down.
 - `bach-power`: puts an unused computer to sleep and watches the battery.
@@ -47,7 +47,7 @@ This file is a map, the rules and the commands, and stays under 2,500 words (ADR
 - `bach-crab`: a small game in the terminal.
 
 **Shared by them**
-- `bach-look`: the font, text and shapes of our programs. `bach-theme`: finds the colours they draw with and notices when the person changes them; its program tells other people's apps to be dark or light. `bach-signs`: icons of apps. `bach-keys`: what a key types. `bach-locale`: times, dates, numbers and the texts in each language. `bach-version`: the version and the commit. `bach-window`: the pictures of a window and its wait for Bach. `bach-file`: where a settings file lies, how it is read and how a save is noticed. `bach-status`: what Bach tells `bachctl` about itself, with the sentences for people.
+- `bach-look`: the font, text and shapes of our programs. `bach-theme`: finds the colours they draw with and notices when the person changes them; its program tells other people's apps to be dark or light. `bach-signs`: icons of apps. `bach-keys`: what a key types. `bach-locale`: times, dates, numbers and the texts in each language. `bach-version`: the version and the commit. `bach-window`: the pictures of a window and its wait for Bach. `bach-file`: where a settings file lies, how it is read and changed, and how a save is noticed. `bach-status`: what Bach tells `bachctl` about itself, with the sentences for people.
 
 **For tests and tools**
 - `bach-test`: the fake backend, the test harness and the list of planted bugs. `bach-wlcs`: lets the conformance suite WLCS run Bach's server.

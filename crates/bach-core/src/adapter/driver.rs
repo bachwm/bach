@@ -15,7 +15,7 @@ use crate::control::changing::{self, Done, No, Tried, What};
 use crate::control::profiles::Asked as Asks;
 use crate::control::spoken::Code;
 use crate::control::state::{self, Origin};
-use crate::kept::Kept;
+use crate::kept::{DrawsOn, Kept};
 
 use super::repeats::{Looks, Repeats};
 use super::{
@@ -29,6 +29,7 @@ use super::{
 mod main_screen;
 mod profiles;
 mod saving;
+mod tablets;
 
 const STALLED: &str = "a frame did not complete within a second";
 pub const FAILING: &str = "its frames keep failing";
@@ -119,6 +120,7 @@ pub struct Driver<D: Display> {
     written_profiles: Vec<Profile>,
     file_main: Vec<String>,
     main: Option<PlaceId>,
+    draws_on: Option<DrawsOn>,
     trying: Option<saving::Trying>,
     untold_profile: Option<String>,
     spots_due: BTreeSet<String>,
@@ -204,6 +206,7 @@ impl<D: Display> Driver<D> {
             written_profiles: Vec::new(),
             file_main: Vec::new(),
             main: None,
+            draws_on: None,
             trying: None,
             untold_profile: None,
             spots_due: BTreeSet::new(),
@@ -331,13 +334,19 @@ impl<D: Display> Driver<D> {
         self.all_shut
     }
 
+    pub fn lid_is_closed(&self) -> bool {
+        self.lid == Some(true)
+    }
+
     pub fn lid_told(&self) -> Option<Vec<u64>> {
-        (self.lid == Some(true)).then(|| self.shut.iter().map(|place| place.0).collect())
+        self.lid_is_closed()
+            .then(|| self.shut.iter().map(|place| place.0).collect())
     }
 
     pub fn restore(&mut self, display: &mut D, kept: Kept) {
         self.shelve();
         self.written = kept.clone();
+        self.draws_on.clone_from(&kept.draws_on);
         self.shelves = kept;
         self.gather_profiles();
         self.drop_what_the_file_gives();
@@ -545,9 +554,13 @@ impl<D: Display> Driver<D> {
             Tried::Change { saw, .. } => *saw,
             Tried::Keep(trial) | Tried::Revert(trial) => Some(*trial),
             Tried::Profile { saw, .. } => *saw,
+            Tried::Tablet(_) => None,
         };
-        let names_none =
-            matches!(&tried, Tried::Profile { asked, .. } if !matches!(asked, Asks::Use(_)));
+        let names_none = match &tried {
+            Tried::Profile { asked, .. } => !matches!(asked, Asks::Use(_)),
+            Tried::Tablet(_) => true,
+            Tried::Change { .. } | Tried::Keep(_) | Tried::Revert(_) => false,
+        };
         let runs = self.trial(now).map(|trial| trial.number);
         if !names_none && saw != runs {
             return Err(no(Code::Trial, None, OTHER_TRIAL.to_string()));
@@ -559,6 +572,7 @@ impl<D: Display> Driver<D> {
                 Ok(Done::Changed(self.trial(now).map(|trial| trial.number)))
             }
             Tried::Profile { asked, .. } => self.profile_asked(display, now, asked),
+            Tried::Tablet(asked) => self.tablet_asked(display, asked),
             Tried::Keep(_) => {
                 self.keep_trial(display, now);
                 Ok(Done::Settled)
@@ -570,24 +584,26 @@ impl<D: Display> Driver<D> {
         }
     }
 
+    fn place_numbered(&self, number: u64, line: Option<usize>) -> Result<PlaceId, No> {
+        let place = self
+            .numbers
+            .iter()
+            .find(|numbered| numbered.number == number)
+            .map(|numbered| numbered.place)
+            .filter(|place| self.seats.iter().any(|(_, seat)| seat == place));
+        place.ok_or_else(|| {
+            let why = format!("there is no monitor with the number {number} any more");
+            no(Code::Monitor, line, why)
+        })
+    }
+
     fn numbered(&self, asked: &[changing::Asked]) -> Result<Vec<Wished>, No> {
-        let numbered = |number: u64, line: usize| {
-            let place = self
-                .numbers
-                .iter()
-                .find(|numbered| numbered.number == number)
-                .map(|numbered| numbered.place)
-                .filter(|place| self.seats.iter().any(|(_, seat)| seat == place));
-            place.ok_or_else(|| {
-                let why = format!("there is no monitor with the number {number} any more");
-                no(Code::Monitor, Some(line), why)
-            })
-        };
         let wished = asked.iter().zip(1..).map(|(asked, line)| {
-            let place = numbered(asked.monitor, line)?;
+            let line = Some(line);
+            let place = self.place_numbered(asked.monitor, line)?;
             let setting = match &asked.what {
                 What::Mirror(copied) => {
-                    let copied = self.only_name(numbered(*copied, line)?, Some(line))?;
+                    let copied = self.only_name(self.place_numbered(*copied, line)?, line)?;
                     Setting::Mirror(Some(copied.to_string()))
                 }
                 What::Setting(setting) => setting.clone(),

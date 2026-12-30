@@ -5,8 +5,9 @@ use crate::look::{self, Look};
 use crate::power::{self, Power};
 use crate::theme::{self, Choice, PARTS, SHADES, Shade};
 use crate::{
-    FLIPS, Keyboard, LID_CLOSED_PANELS, Manager, Mode, Mouse, NO_MANAGER, Name, Output, Profile,
-    SCALES, SCROLLS, SWITCHES, Settings, TURNS, Touchpad, UNDER_LOADS, X11_APPS, read,
+    FLIPS, Keyboard, LID_CLOSED_PANELS, LIDS_CLOSED, Manager, Mode, Mouse, NO_MANAGER, Name,
+    Output, POWER_BUTTONS, Profile, SCALES, SCROLLS, SWITCHES, Settings, TURNS, Touchpad,
+    UNDER_LOADS, X11_APPS, read,
 };
 
 const CONFIG: &str = include_str!("../../../share/bach/templates/config.kdl");
@@ -74,6 +75,9 @@ fn the_template_of_config_kdl_shows_every_setting() {
         mouse,
         x11_apps,
         lid_closed_panel,
+        lid_closed_on_battery,
+        lid_closed_on_charger,
+        power_button,
         under_load,
         window_manager,
         emergency_terminal,
@@ -91,6 +95,9 @@ fn the_template_of_config_kdl_shows_every_setting() {
         ("profile", !profiles.is_empty()),
         ("x11-apps", x11_apps.is_some()),
         ("lid-closed-panel", lid_closed_panel.is_some()),
+        ("lid-closed-on-battery", lid_closed_on_battery.is_some()),
+        ("lid-closed-on-charger", lid_closed_on_charger.is_some()),
+        ("power-button", power_button.is_some()),
         ("under-load", under_load.is_some()),
         ("window-manager", window_manager != Manager::Usual),
         ("emergency-terminal", emergency_terminal.is_some()),
@@ -231,6 +238,8 @@ fn the_template_of_config_kdl_shows_every_setting() {
 fn the_template_of_config_kdl_says_every_word_a_setting_can_have() {
     says(CONFIG, X11_APPS.map(|(word, _)| word));
     says(CONFIG, LID_CLOSED_PANELS.map(|(word, _)| word));
+    says(CONFIG, LIDS_CLOSED.map(|(word, _)| word));
+    says(CONFIG, POWER_BUTTONS.map(|(word, _)| word));
     says(CONFIG, UNDER_LOADS.map(|(word, _)| word));
     says(CONFIG, SCROLLS.map(|(word, _)| word));
     says(CONFIG, SCALES.map(|(word, _)| word));
@@ -342,12 +351,14 @@ fn the_template_of_power_kdl_shows_every_setting_as_it_is_without_the_file() {
     let on = all_on(POWER);
     assert_eq!(power::read(on.as_bytes()).unwrap(), Power::default());
     let Power {
+        manage,
         on_battery_after_minutes,
         on_the_charger_after_minutes,
         low,
         very_low,
         sleeps_at,
     } = Power::default();
+    shows(&[("manage", manage && on.contains("\nmanage yes\n"))]);
     for (name, value) in [
         ("sleep-on-battery-after-minutes", on_battery_after_minutes),
         (

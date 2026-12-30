@@ -662,12 +662,7 @@ impl Windows {
         self.panels.hears(id, at)
     }
 
-    pub fn open_panel(
-        &mut self,
-        id: PanelId,
-        on: Option<PlaceId>,
-        near: Option<PlaceId>,
-    ) -> Result<(), Refused> {
+    pub fn active_screen(&self, near: Option<PlaceId>) -> Option<PlaceId> {
         let typing = match self.typed() {
             Some(id) => self
                 .panels()
@@ -681,12 +676,21 @@ impl Windows {
                 .map(|(on, _)| on),
         };
         let chosen = self.laid.as_ref().and_then(|laid| laid.panels_on);
-        let here = [chosen, typing, near]
+        [chosen, typing, near]
             .into_iter()
             .flatten()
             .find(|place| self.lights(*place))
-            .or(self.first_lit());
-        self.panels.open(id, on.or(here), on.is_some())?;
+            .or(self.first_lit())
+    }
+
+    pub fn open_panel(
+        &mut self,
+        id: PanelId,
+        on: Option<PlaceId>,
+        near: Option<PlaceId>,
+    ) -> Result<(), Refused> {
+        let here = on.or_else(|| self.active_screen(near));
+        self.panels.open(id, here, on.is_some())?;
         self.arrange_panels();
         Ok(())
     }
@@ -705,7 +709,7 @@ impl Windows {
             .or(self.lit.first())
     }
 
-    pub(crate) fn lights(&self, place: PlaceId) -> bool {
+    pub fn lights(&self, place: PlaceId) -> bool {
         self.screen(place).is_some() && !self.dark.contains(&place)
     }
 

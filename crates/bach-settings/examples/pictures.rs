@@ -9,12 +9,15 @@ use bach_look::Faces;
 use bach_settings::page::{Key, List, Page, Spot, Tab, Worn, scrolling};
 use bach_settings::painter::Painter;
 use bach_settings::plan::{Fitted, plan};
+use bach_settings::power::{BUTTON, ON_BATTERY, Power, works};
 use bach_settings::told::{Refused, State};
 use bach_settings::words::Speech;
 use bach_theme::Followed;
 use serde_json::{Value, json};
 
-const WINDOW: (f32, f32) = (1100.0, 792.0);
+const WINDOW: (f32, f32) = (1316.0, 792.0);
+const NARROW: (f32, f32) = (620.0, 1026.0);
+const LAPTOP: &str = "sleep yes\nbattery 64\ncharger no\nwatts 9\nlid bach\nbutton bach\nruns yes";
 
 fn monitor(id: u64, name: &str, port: &str, modes: &[(u32, u32, u32)], shows: Value) -> Value {
     let modes: Vec<_> = modes
@@ -108,6 +111,18 @@ fn page(told: &Value, now: Instant) -> Result<Page, &'static str> {
         now,
     );
     Ok(page)
+}
+
+fn power(told: &str, set: &[(&'static str, &str)]) -> Page {
+    let mut page = spoken();
+    page.press(Spot::Tab(Tab::Power), Instant::now());
+    let set = set.iter().map(|(name, value)| (*name, (*value).to_owned()));
+    page.power = Power {
+        set: set.collect(),
+        works: works(told),
+        trouble: None,
+    };
+    page
 }
 
 fn written(picture: &tiny_skia::Pixmap, file: &Path) -> Result<(), Box<dyn error::Error>> {
@@ -235,14 +250,43 @@ fn main() -> Result<(), Box<dyn error::Error>> {
         name: theme.name().to_owned(),
         mode: theme.mode(),
     };
-    themes.saved = Some(Ok(()));
+    themes.saved = Some(Ok("theme.kdl"));
+    let chosen = [
+        ("lid-closed-on-battery", "sleep"),
+        ("lid-closed-on-charger", "stay-awake"),
+        ("power-button", "ask"),
+    ];
+    let mut laptop = power(LAPTOP, &chosen);
+    laptop.saved = Some(Ok("config.kdl"));
+    let mut button = power(LAPTOP, &chosen);
+    button.press(Spot::Opens(List::Power(&BUTTON)), now);
+    let mut sleep = power(LAPTOP, &chosen);
+    sleep.press(Spot::Opens(List::Power(&ON_BATTERY)), now);
+    let mut off = power(LAPTOP, &chosen);
+    off.power.set.insert("manage", "no".to_owned());
+    let desktop =
+        "sleep yes\nbattery none\ncharger yes\nwatts none\nlid none\nbutton system\nruns yes";
+    let desktop = power(desktop, &[]);
+    let lacks = "sleep no unsupported\nbattery 64\ncharger yes\nwatts none\nlid system\nbutton system\nruns yes";
+    let lacks = power(lacks, &chosen);
     let pages = [
+        ("power", &laptop, WINDOW),
+        ("power-narrow", &laptop, NARROW),
+        ("power-sleep", &sleep, WINDOW),
+        ("power-sleep-narrow", &sleep, NARROW),
+        ("power-button", &button, WINDOW),
+        ("power-button-narrow", &button, NARROW),
+        ("power-off", &off, WINDOW),
+        ("power-off-narrow", &off, NARROW),
+        ("power-desktop", &desktop, WINDOW),
+        ("power-lacks", &lacks, WINDOW),
+        ("power-lacks-narrow", &lacks, NARROW),
         ("themes", &themes, WINDOW),
-        ("themes-narrow", &themes, (620.0, 1026.0)),
+        ("themes-narrow", &themes, NARROW),
         ("main-this", &plain, WINDOW),
         ("main-for-now", &stand_in, WINDOW),
         ("main-other", &other, WINDOW),
-        ("main-other-narrow", &other, (620.0, 1026.0)),
+        ("main-other-narrow", &other, NARROW),
         ("main-asked", &main_asked, WINDOW),
         ("plain", &plain, WINDOW),
         ("list", &list, WINDOW),
@@ -252,15 +296,15 @@ fn main() -> Result<(), Box<dyn error::Error>> {
         ("lost", &lost, WINDOW),
         ("desk", &desk, WINDOW),
         ("profiles", &profiles, WINDOW),
-        ("profiles-narrow", &profiles, (620.0, 1026.0)),
+        ("profiles-narrow", &profiles, NARROW),
         ("new", &new, WINDOW),
         ("taken", &taken, WINDOW),
         ("delete", &delete, WINDOW),
         ("switched", &switched, WINDOW),
         ("kept", &kept, WINDOW),
         ("on-file", &on_file, WINDOW),
-        ("mistakes", &mistakes, (620.0, 1026.0)),
-        ("narrow", &plain, (620.0, 1026.0)),
+        ("mistakes", &mistakes, NARROW),
+        ("narrow", &plain, NARROW),
         ("small", &plain, (800.0, 520.0)),
     ];
     let scale = 2.0;

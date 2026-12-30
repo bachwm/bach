@@ -155,6 +155,7 @@ impl Restless {
         for button in std::mem::take(&mut self.buttons) {
             server.button(MOUSE, button, false);
         }
+        server.button(TABLET, LEFT, false);
         program.shield.hears(server);
         if program.shield.pointed.is_none() || server.hands.pointer.is_grabbed() {
             return;
@@ -195,6 +196,8 @@ impl Restless {
         let Bench { app, server, .. } = &mut self.bench;
         let heard = app.heard(server);
         assert!(!hears_of_the_hands(app, &heard), "an app hears the hands");
+        self.pens.learns(&heard);
+        assert_eq!(self.pens.said(&heard), [], "an app hears the pen");
         for win in &self.windows {
             let is_closing =
                 |(from, opcode, _): &(u32, u32, Vec<u8>)| (*from, *opcode) == (win.top, CLOSE);

@@ -13,7 +13,6 @@ use smithay::input::keyboard::{
 use smithay::input::pointer::{
     AxisFrame, ButtonEvent, CursorImageStatus, MotionEvent, PointerHandle,
 };
-use smithay::input::tablet::TabletSeatHandler;
 use smithay::input::{Seat, SeatHandler, SeatState};
 use smithay::reexports::wayland_server::backend::{ClientId, ObjectId};
 use smithay::reexports::wayland_server::protocol::wl_seat::WlSeat;
@@ -37,6 +36,7 @@ use super::gripped::Grip;
 use super::held::Kind;
 use super::kept::Moved;
 use super::layouts::Layouts;
+use super::pens::{Board, DrawsOn, Pen};
 use super::regions::hears;
 use super::wishes::Wish;
 use super::wm::{Caught, Held};
@@ -86,6 +86,9 @@ pub(super) struct Hands {
     lock_buttons: BTreeSet<(DeviceId, u32)>,
     pub(super) grip: Grip,
     pub(super) touching: Option<(DeviceId, Gesture)>,
+    pub(super) tablets: BTreeMap<DeviceId, Board>,
+    pub(super) draws_on: Option<DrawsOn>,
+    pub(super) pen: Option<Pen>,
     pub(super) at: Option<InputTime>,
 }
 
@@ -124,6 +127,9 @@ impl Hands {
             keys: BTreeMap::new(),
             grip: Grip::default(),
             touching: None,
+            tablets: BTreeMap::new(),
+            draws_on: None,
+            pen: None,
         };
         (hands, said)
     }
@@ -298,6 +304,7 @@ impl Server {
         let released = self.hands.input.paused(&self.shell.windows);
         self.lets_go(released);
         self.lock_buttons_go(None);
+        self.tablets_go(None);
         self.aim();
     }
 
@@ -473,6 +480,9 @@ impl Server {
     }
 
     pub(super) fn pointer_to_now(&mut self, (x, y): (f64, f64), moved: Option<Moved>) {
+        if !self.heard_beside_the_pen(None) {
+            return;
+        }
         self.aim();
         if let Some(moved) = moved {
             self.tells_movement(moved);
@@ -515,6 +525,9 @@ impl Server {
     }
 
     pub(super) fn pointer_by_now(&mut self, moved: Moved) {
+        if !self.heard_beside_the_pen(None) {
+            return;
+        }
         self.aim();
         self.tells_movement(moved);
         let from = self.hands.input.pointer();
@@ -530,6 +543,9 @@ impl Server {
     }
 
     pub(super) fn button_now(&mut self, device: DeviceId, button: u32, down: bool) {
+        if down && !self.heard_beside_the_pen(Some(device)) {
+            return;
+        }
         self.aim();
         if down {
             self.wm_pointer_clicked();
@@ -576,6 +592,9 @@ impl Server {
             self.pass(button, ButtonState::Pressed);
             self.let_menus_lead();
             self.wm_interacted();
+            if self.pen_presses() {
+                self.wm_swipe_ends();
+            }
         }
         self.aim();
     }
@@ -709,8 +728,9 @@ impl Server {
     }
 
     pub(super) fn scroll_now(&mut self, frame: AxisFrame) {
+        let heard = self.heard_beside_the_pen(None);
         self.aim();
-        if self.hands.aimed.is_none() {
+        if !heard || self.hands.aimed.is_none() {
             return;
         }
         let pointer = self.hands.pointer.clone();
@@ -736,6 +756,7 @@ impl Server {
         let released = self.hands.input.gone(device, &self.shell.windows);
         self.lets_go(released);
         self.lock_buttons_go(Some(device));
+        self.tablets_go(Some(device));
         self.aim();
     }
 
@@ -819,7 +840,10 @@ impl Server {
                 .keyboard
                 .as_ref()
                 .is_some_and(|keyboard| keyboard.client_keyboards(&client).next().is_some()),
-            Hears::Buttons => self.hands.pointer.client_pointers(&client).next().is_some(),
+            Hears::Buttons => {
+                self.pen_on().is_some()
+                    || self.hands.pointer.client_pointers(&client).next().is_some()
+            }
         };
         if !listens {
             return false;
@@ -845,7 +869,7 @@ impl Server {
         let surfaces = self.surfaces(location);
         let target = self.hit(&surfaces, location);
         let pointer = self.hands.pointer.clone();
-        let moved = location != self.hands.spot;
+        let moved = self.pen_news() || location != self.hands.spot;
         if self.hands.input.is_carrying() {
             if moved || target != self.hands.aimed {
                 self.hands.spot = location;
@@ -855,7 +879,7 @@ impl Server {
             }
             return;
         }
-        if pointer.is_grabbed() {
+        if pointer.is_grabbed() || self.pen_presses() {
             let held = self.hands.aimed.as_ref().and_then(|(held, _)| {
                 surfaces
                     .iter()
@@ -873,7 +897,7 @@ impl Server {
             self.motion(held.or(target), location);
             return;
         }
-        let focus = pointer.current_focus();
+        let focus = self.pen_on().cloned().or_else(|| pointer.current_focus());
         let wanted = target.as_ref().map(|(surface, _)| surface);
         let send =
             wanted != focus.as_ref() || target != self.hands.aimed || (target.is_some() && moved);
@@ -886,6 +910,7 @@ impl Server {
     }
 
     pub(super) fn motion(&mut self, target: Option<(WlSurface, Spot)>, location: Spot) {
+        let target = self.pen_over(target, location);
         let pointer = self.hands.pointer.clone();
         let event = MotionEvent {
             location,
@@ -901,11 +926,13 @@ impl Server {
         let Some(pointer) = self.hands.seat.get_pointer() else {
             return false;
         };
-        pointer.last_enter() == Some(Serial::from(serial))
-            && pointer
-                .current_focus()
-                .and_then(|surface| surface.client())
-                .is_some_and(|focused| focused.id() == client.id())
+        let its = |surface: &WlSurface| {
+            let focused = surface.client();
+            focused.is_some_and(|focused| focused.id() == client.id())
+        };
+        self.pen_on().is_some_and(its)
+            || pointer.last_enter() == Some(Serial::from(serial))
+                && pointer.current_focus().as_ref().is_some_and(its)
     }
 
     pub(super) fn surfaces(&self, location: Spot) -> Vec<(WlSurface, Spot)> {
@@ -993,7 +1020,7 @@ impl Server {
             state,
         };
         if state == ButtonState::Pressed {
-            let focus = pointer.current_focus();
+            let focus = self.pen_on().cloned().or_else(|| pointer.current_focus());
             if self.heard_by(event.serial, focus.clone(), Hears::Buttons)
                 && let Some(surface) = focus
             {
@@ -1002,8 +1029,10 @@ impl Server {
         } else {
             self.hands.down.remove(&button);
         }
-        pointer.button(self, &event);
-        pointer.frame(self);
+        if !self.pen_passes(button, state, event.serial) {
+            pointer.button(self, &event);
+            pointer.frame(self);
+        }
     }
 
     pub(super) fn pressed_surface(&self) -> Option<WlSurface> {
@@ -1061,10 +1090,6 @@ impl SeatHandler for Server {
 }
 
 impl PointerConstraintsHandler for Server {}
-
-impl TabletSeatHandler for Server {
-    type ToolFocus = WlSurface;
-}
 
 impl GlobalDispatch<WlSeat, SeatGlobalData<Server>> for Server {
     fn bind(

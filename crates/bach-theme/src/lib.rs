@@ -1,12 +1,10 @@
 use std::ffi::OsString;
-use std::fs::{self, File};
-use std::io::{self, Write};
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
-use bach_config::MAX_BYTES;
-use bach_config::theme::{Choice, PARTS, USUAL, chosen_in, read, read_choice};
-use bach_file::{full, told, whole};
+use bach_config::theme::{Choice, PARTS, USUAL, read, read_choice};
+use bach_config::{MAX_BYTES, with_value};
+use bach_file::{edits, full, told, whole};
 
 pub use bach_config::theme::{
     BUILT_IN, Colour, Colours, Part, SHADES, STEPS, Shade, Theme, between, contrast,
@@ -24,7 +22,6 @@ const THEMES: &str = "themes";
 const WALLPAPER: &str = "desktop/wallpaper.jpg";
 const WALLPAPERS: &str = "desktop/wallpapers";
 const SHARED: &str = "/usr/share/bach";
-const EMPTY: &[u8] = b"version 1\n";
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 struct Found {
@@ -111,10 +108,12 @@ impl Followed {
         let path = own
             .ok_or("neither XDG_CONFIG_HOME nor HOME is set to a full path")?
             .join(FILE);
-        let bytes = bach_file::read(&path)?.unwrap_or_else(|| EMPTY.to_vec());
-        let text = chosen_in(&bytes, name, mode)
-            .map_err(|errors| told(&path, &errors).into_iter().next().unwrap_or_default())?;
-        saves(&path, &text).map_err(|error| format!("{}: {error}", path.display()))
+        let word = SHADES.into_iter().find(|(_, shade)| *shade == mode);
+        let word = word.map_or("", |(word, _)| word);
+        edits(&path, read_choice, |text| {
+            let text = with_value(text, "theme", &format!("\"{name}\""));
+            with_value(&text, "mode", word)
+        })
     }
 
     pub fn wallpaper(&self) -> PathBuf {
@@ -203,25 +202,6 @@ impl Followed {
         }
         Some(found(self.shared.join(THEMES).join(&name)))
     }
-}
-
-fn saves(path: &Path, text: &str) -> io::Result<()> {
-    let path = match fs::canonicalize(path) {
-        Ok(path) => path,
-        Err(error) if path.is_symlink() => return Err(error),
-        Err(_) => path.to_owned(),
-    };
-    if let Some(folder) = path.parent() {
-        fs::create_dir_all(folder)?;
-    }
-    let new = path.with_extension(format!("kdl.{}", std::process::id()));
-    let mut file = File::create_new(&new)?;
-    let written = file.write_all(text.as_bytes());
-    let saved = written.and_then(|()| fs::rename(&new, &path));
-    if saved.is_err() {
-        let _ = fs::remove_file(&new);
-    }
-    saved
 }
 
 pub fn by_hand(named: impl Fn(&str) -> Option<OsString>) -> Option<PathBuf> {

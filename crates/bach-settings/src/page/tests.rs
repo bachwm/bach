@@ -3,6 +3,8 @@ use serde_json::{Value, json};
 use bach_theme::BUILT_IN;
 
 use super::*;
+use crate::power::tests::{LAPTOP, power};
+use crate::power::{BUTTON, ON_BATTERY};
 use crate::told::tests::{big, lap, read, side, told, with_profiles};
 
 fn page(told: &Value) -> (Page, Instant) {
@@ -494,4 +496,46 @@ fn the_colours_stay_when_bach_is_gone_and_make_way_for_a_question() {
     assert_eq!(page.focus, Some(Spot::Mode(Shade::Dark)));
     page.hears(read(&tried(7, 9_000)), now);
     assert_eq!((page.tab, page.focus), (Tab::Displays, Some(Spot::Back)));
+}
+
+#[test]
+fn a_value_of_the_power_page_is_picked_and_a_grey_one_is_not() {
+    let (mut page, now) = page(&told(vec![big()]));
+    page.press(Spot::Tab(Tab::Power), now);
+    page.power = power(LAPTOP);
+    let opens = Spot::Opens(List::Power(&BUTTON));
+    page.press(opens, now);
+    assert!(page.rows(List::Power(&BUTTON)).iter().all(|row| !row.on));
+    assert_eq!(page.press(Spot::Row(2), now), None);
+    assert_eq!(
+        (page.sets.take(), page.open),
+        (Some((&BUTTON, "screens-off")), None)
+    );
+    page.press(Spot::Manage(false), now);
+    assert_eq!(page.sets.take(), Some((&MANAGE, "no")));
+    page.power = power(&LAPTOP.replace("sleep yes", "sleep no unsupported"));
+    page.press(opens, now);
+    page.press(Spot::Row(1), now);
+    assert_eq!((page.sets, page.open), (None, Some(List::Power(&BUTTON))));
+    page.shuts();
+    page.press(Spot::Opens(List::Power(&ON_BATTERY)), now);
+    assert_eq!(page.open, None);
+}
+
+#[test]
+fn the_power_page_and_its_open_list_stay_when_bach_is_gone() {
+    let (mut page, now) = page(&told(vec![big()]));
+    page.press(Spot::Tab(Tab::Power), now);
+    page.power = power(LAPTOP);
+    page.focus = Some(Spot::Opens(List::Power(&BUTTON)));
+    page.press(Spot::Opens(List::Power(&BUTTON)), now);
+    page.is_lost("lost-silent");
+    assert_eq!(
+        (page.tab, page.open),
+        (Tab::Power, Some(List::Power(&BUTTON)))
+    );
+    assert_eq!(
+        (page.focus, &page.power),
+        (Some(Spot::Row(0)), &power(LAPTOP))
+    );
 }

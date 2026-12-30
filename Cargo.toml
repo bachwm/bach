@@ -33,7 +33,7 @@ harfrust = "0.16.2"
 libloading = "0.8.9"
 png = "0.18.1"
 kdl = { version = "6.7.1", default-features = false, features = ["span"] }
-rustix = { version = "1.1.6", features = ["event", "fs", "net", "pipe", "process", "termios", "thread", "time"] }
+rustix = { version = "1.1.6", features = ["event", "fs", "net", "param", "pipe", "process", "termios", "thread", "time"] }
 skrifa = { version = "0.50.0", default-features = false, features = ["std"] }
 serde = { version = "1.0.230", features = ["derive"] }
 serde_json = "1.0.157"
@@ -42,7 +42,7 @@ tiny-skia = { version = "0.12.0", default-features = false, features = ["std"] }
 wayland-scanner = "0.31.11"
 wayland-server = { version = "0.31.14", features = ["libwayland_1_23"] }
 xcursor = "0.3.12"
-zbus = { version = "6.9.0", default-features = false, features = ["default-rt"] }
+zbus = { version = "6.11.0", default-features = false, features = ["default-rt"] }
 zune-jpeg = { version = "0.5.19", default-features = false, features = ["std"] }
 
 [workspace.lints.rust]

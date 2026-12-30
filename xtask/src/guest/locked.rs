@@ -354,33 +354,42 @@ fn the_mouse_changes_hands(bach: &Path, pid: u32) -> Result<(), String> {
     let plain = with_the_test_program()?;
     read_anew(bach, &format!("{plain}{LEFT_HANDED}"))?;
     let mut mouse = Mouse::plugged()?;
-    hears_button(
+    hears_buttons(
         pid,
         &mut mouse,
-        RIGHT,
+        &[RIGHT],
         "with a left-handed mouse in the settings",
     )?;
     read_anew(bach, &plain)?;
-    hears_button(
+    hears_buttons(
         pid,
         &mut mouse,
-        LEFT,
+        &[LEFT],
         "after the `mouse` block was taken out of the settings",
     )
 }
 
-fn hears_button(pid: u32, mouse: &mut Mouse, button: &str, when: &str) -> Result<(), String> {
-    let wanted =
-        [locker::DOWN, locker::UP].map(|moved| format!("{}{button}{moved}", locker::BUTTON));
+fn a_pen_counts_as_a_mouse(pid: u32) -> Result<(), String> {
+    let mut pen = Mouse::as_a_pen()?;
+    let when = "after a pen tapped and its lower button was pressed";
+    hears_buttons(pid, &mut pen, &[LEFT, RIGHT], when)
+}
+
+fn hears_buttons(pid: u32, mouse: &mut Mouse, buttons: &[&str], when: &str) -> Result<(), String> {
+    let moves = |button: &&str| {
+        [locker::DOWN, locker::UP].map(|moved| format!("{}{button}{moved}", locker::BUTTON))
+    };
+    let wanted: Vec<String> = buttons.iter().flat_map(moves).collect();
     let heard = || {
         said().is_ok_and(|said| {
             let mut lines = lines_of(&said, pid);
             lines.retain(|line| line.starts_with(locker::BUTTON));
-            lines.ends_with(&wanted.each_ref().map(String::as_str))
+            let last = lines.iter().rev().take(wanted.len());
+            last.eq(wanted.iter().rev())
         })
     };
-    let or = format!("{when} the lock program did not hear the button {button}");
-    mouse.clicks_left_until(heard, &or)
+    let or = format!("{when} the lock program did not hear {buttons:?}");
+    mouse.clicks_until(heard, &or)
 }
 
 pub fn hears_only(pid: u32, wanted: &[String]) -> Result<(), String> {
@@ -718,6 +727,7 @@ fn lives(bach: &Path, child: &mut Child, last: &mut Option<u32>) -> Result<(), S
     let mut keyboard = Keyboard::heard_by(|| hears_keys(first))?;
     hears_what_is_typed(first, &mut keyboard)?;
     the_mouse_changes_hands(bach, first)?;
+    a_pen_counts_as_a_mouse(first)?;
     another_is_refused("while the lock program that Bach started holds the lock")?;
     read_anew(bach, NO_LOCK)?;
     another_is_refused("after the `lock` block was taken out of the settings")?;

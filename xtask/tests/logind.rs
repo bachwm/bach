@@ -8,7 +8,7 @@ use std::sync::{PoisonError, RwLock, RwLockReadGuard, RwLockWriteGuard};
 use std::time::{Duration, Instant};
 
 use xtask::logind::{
-    Bus, Lock, StandIn, config, leaves_the_lid, lets_sleep, no_more, waiting_after_wake,
+    Bus, Lock, StandIn, THE_LID, config, leaves, lets_sleep, no_more, waiting_after_wake,
     waiting_at_start,
 };
 use zbus::connection::Builder;
@@ -174,14 +174,14 @@ fn the_stand_in_tells_who_asks_for_the_lid_from_who_asks_for_something_else() {
     let docked: zbus::OwnedVariant = docked.body().deserialize().unwrap();
     assert_eq!(String::try_from(docked).unwrap(), "ignore");
     let lid = inhibit(&client, "handle-lid-switch", "block").unwrap();
-    let left = leaves_the_lid(&logind, SOON, A_MOMENT, "a test").unwrap();
+    let left = leaves(&logind, THE_LID, SOON, A_MOMENT, "a test").unwrap();
     drop(lid);
     assert!(matches!(left.lock(SOON), Lock::LetGo(_)));
     let sleep = inhibit(&client, "sleep", "delay").unwrap();
-    let why = leaves_the_lid(&logind, SOON, A_MOMENT, "a test").err();
+    let why = leaves(&logind, THE_LID, SOON, A_MOMENT, "a test").err();
     assert!(why.is_some_and(|why| why.contains("not to leave the lid to it")));
     drop(sleep);
-    let why = leaves_the_lid(&logind, A_MOMENT, A_MOMENT, "a test").err();
+    let why = leaves(&logind, THE_LID, A_MOMENT, A_MOMENT, "a test").err();
     assert!(why.is_some_and(|why| why.contains("did not ask")));
     bus.stop();
     std::fs::remove_dir_all(&folder).unwrap();

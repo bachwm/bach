@@ -104,7 +104,7 @@ impl Keyboard {
         &mut self,
         keys: &[&str],
         again_after: Duration,
-        heard: impl Fn() -> Result<bool, String>,
+        mut heard: impl FnMut() -> Result<bool, String>,
     ) -> Result<(), String> {
         let started = Instant::now();
         let mut next = started;

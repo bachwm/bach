@@ -118,7 +118,7 @@ Below stands what each part tries. The lines under a run follow one another.
 
 ## The lock program that Bach starts and keeps: `--locked`
 
-- For the first Bach a settings file names the test lock program in a `lock` block: `bachctl lock` must say that the session is locked and every lit screen draw only the lock, also after a change of its mode, the left button of a mouse that the test makes must reach the lock program as the right one while the file says `left-handed yes` and as the left one again after it (ADR 0530).
+- For the first Bach a settings file names the test lock program in a `lock` block: `bachctl lock` must say that the session is locked and every lit screen draw only the lock, also after a change of its mode, the left button of a mouse that the test makes must reach the lock program as the right one while the file says `left-handed yes` and as the left one again after it (ADR 0530). A pen that the test makes must reach the lock program as a mouse, its tap as the left button and its lower button as the right one (ADR 0730).
   - A lock program that Bach did not start must be refused, also after the block was taken out of the file, Ctrl+Alt+Shift+Return must start the lock program anew without a key for it, one that is killed must be started again, at once and then after a pause, until no restart is left, the padlock must then stand there with the lines that say what to do (ADR 0386) and `bachctl lock take` must bring the program back, whose yes alone opens the session, but not while another console is shown.
   - Once it is open, five keys are pressed in a window of `wayland-delay`, which must be told that its picture for each of them reached the screen (ADR 0413).
   - The lock key must then lock it too, and a lock program that listens must hear neither that key nor the emergency key (ADR 0384).
@@ -151,6 +151,8 @@ Below stands what each part tries. The lines under a run follow one another.
   - A stand-in logind announces two sleeps, one with the session open and one while a lock program has the lock, which must be gone after it: Bach must have locked and switched its screens off when it lets go of logind's lock, and a new lock program must hold the lock after the wake-up (ADR 0394).
   - It must be told of each lock and opening and asked to lock another login, which `bachctl status` must name, its `Lock` must lock and its `Unlock` open nothing (ADR 0395).
 - A lid switch is then plugged in beside a monitor, and Bach must hold logind's `handle-lid-switch` lock, also while the screens are off, light them when the lid opens, give the lock back only some seconds after the monitor is pulled out, and take it again for the next one (ADR 0500).
+  - With `lid-closed-on-battery` and `lid-closed-on-charger` saved as `sleep` Bach must hold that lock for the settings and let go of the one for the monitor, and ask logind for a sleep once that monitor is pulled out for good under the closed lid, not beside the monitor and not in the moment after it is pulled out (ADR 0713). The test waits until half a minute has passed since the last wake-up first, because Bach asks for no such sleep before.
+  - With `power-button sleep` it must also hold `handle-power-key`, and ask for a sleep when the power button of the test's keyboard is pressed.
 
 ## The login with the real greetd: `--login`
 

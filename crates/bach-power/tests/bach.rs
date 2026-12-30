@@ -16,6 +16,7 @@ mod bach {
     use bach_core::Server;
     use bach_power::buses::Buses;
     use bach_power::serve::{Pace, Surroundings, serve};
+    use bach_power::works;
     use wayland_client::Connection as Wayland;
     use zbus::connection::Builder;
     use zbus::export::futures_core::Stream;
@@ -157,6 +158,7 @@ mod bach {
                 let inhibitors = standing.lock().unwrap().inhibitors.clone();
                 connection.reply(&header, &inhibitors).await.unwrap();
             }
+            "CanSuspend" => connection.reply(&header, &"yes").await.unwrap(),
             "Suspend" => {
                 let interactive: bool = call.body().deserialize().unwrap();
                 assert!(!interactive);
@@ -509,6 +511,56 @@ mod bach {
         assert!(laptop.said.try_recv().is_err());
         laptop.standing.lock().unwrap().shows = true;
         assert_eq!(laptop.asked(), warns("Battery at 10%", 0, 1));
+    }
+
+    #[test]
+    fn what_works_on_this_computer_is_told_line_by_line() {
+        let me = rustix::process::getuid().as_raw();
+        let laptop = Laptop::with("sleep-on-battery-after-minutes 0", 80);
+        let folder = &laptop.folder;
+        let told = |bus: &str, uid: u32| {
+            let buses = Buses {
+                system: Some(format!("unix:path={}", folder.0.join(bus).display())),
+                session: None,
+            };
+            works::told(&folder.0, &folder.0.join("processes"), &buses, uid)
+        };
+        assert_eq!(
+            told("bus", me),
+            "sleep yes\nbattery none\ncharger yes\nwatts none\nlid none\nbutton system\nruns no"
+        );
+        for (name, word) in [
+            ("type", "Battery"),
+            ("status", "Discharging"),
+            ("capacity", "83"),
+            ("power_now", "9400000"),
+        ] {
+            folder.put(&format!("power_supply/BAT0/{name}"), word);
+        }
+        folder.put("input/input3/capabilities/sw", "0\n");
+        folder.put("input/input4/capabilities/sw", "1 21\n");
+        folder.put("processes/40/cmdline", "gdb\0/usr/bin/bach-power\0");
+        folder.put("processes/41/cmdline", "/usr/bin/bach-power\0works\0");
+        laptop.standing.lock().unwrap().inhibitors = ["handle-lid-switch", "handle-power-key"]
+            .map(|what| {
+                let [what, who, why, mode] = [what, "Bach", "", "block"].map(str::to_string);
+                (what, who, why, mode, me, 42)
+            })
+            .to_vec();
+        let whole = "battery 83\ncharger no\nwatts 9\nlid bach\nbutton bach\nruns";
+        assert_eq!(told("bus", me), format!("sleep yes\n{whole} no"));
+        folder.put("processes/42/cmdline", "/usr/bin/bach-power\0");
+        assert_eq!(told("bus", me), format!("sleep yes\n{whole} yes"));
+        let decided_by = |who: &str| whole.replace("bach\n", &format!("{who}\n"));
+        assert_eq!(
+            told("bus", me + 1),
+            format!("sleep yes\n{} no", decided_by("system")),
+            "somebody else"
+        );
+        assert_eq!(
+            told("no-bus", me),
+            format!("sleep no logind\n{} yes", decided_by("unknown"))
+        );
     }
 
     #[test]

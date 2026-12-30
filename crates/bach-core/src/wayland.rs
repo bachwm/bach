@@ -108,6 +108,9 @@ mod pacing;
 mod paneled;
 mod panels;
 #[cfg(test)]
+mod penned;
+mod pens;
+#[cfg(test)]
 mod pictures;
 #[cfg(test)]
 mod pointed;
@@ -164,6 +167,7 @@ mod wm_swipes;
 mod wm_workspaces;
 pub use gestures::{Gesture, Spread};
 pub use kept::Moved;
+pub use pens::{Stroke, TIP, TabletTold};
 pub use presented::{Arrival, Awaited, counted_on};
 pub use seat::scrolled;
 #[cfg(test)]
@@ -281,6 +285,15 @@ use smithay::reexports::wayland_protocols::wp::pointer_gestures::zv1::server::{
     zwp_pointer_gestures_v1::{self, ZwpPointerGesturesV1},
 };
 use smithay::wayland::pointer_gestures::{PointerGestureUserData, PointerGesturesState};
+use smithay::reexports::wayland_protocols::wp::tablet::zv2::server::{
+    zwp_tablet_manager_v2::{self, ZwpTabletManagerV2},
+    zwp_tablet_seat_v2::ZwpTabletSeatV2,
+    zwp_tablet_tool_v2::ZwpTabletToolV2,
+    zwp_tablet_v2::ZwpTabletV2,
+};
+use smithay::wayland::tablet_manager::{
+    TabletManagerState, TabletSeatUserData, TabletToolUserData, TabletUserData,
+};
 use smithay::wayland::relative_pointer::{RelativePointerManagerState, RelativePointerUserData};
 use smithay::reexports::wayland_protocols::wp::idle_inhibit::zv1::server::zwp_idle_inhibit_manager_v1::{
     self, ZwpIdleInhibitManagerV1,
@@ -716,6 +729,7 @@ impl Server {
         handle.create_global::<Server, ZwpPointerConstraintsV1, ()>(1, ());
         RelativePointerManagerState::new::<Server>(&handle);
         PointerGesturesState::new::<Server>(&handle);
+        TabletManagerState::new::<Server>(&handle);
         let clip = clip::Clip::new(&handle);
         handle
             .create_global::<Server, WpSecurityContextManagerV1, ()>(sandbox::MANAGER_VERSION, ());
@@ -1715,6 +1729,7 @@ macro_rules! forward_global {
 forward_global! {
     ZwpRelativePointerManagerV1, GlobalData;
     ZwpPointerGesturesV1, GlobalData;
+    ZwpTabletManagerV2, GlobalData;
     WpCursorShapeManagerV1, GlobalData;
     ZwpIdleInhibitManagerV1, GlobalData;
     WlCompositor, GlobalData;
@@ -1782,6 +1797,13 @@ forward! {
     ZwpPointerGestureSwipeV1, PointerGestureUserData<Server>, |_| None, Some(Kind::Device);
     ZwpPointerGesturePinchV1, PointerGestureUserData<Server>, |_| None, Some(Kind::Device);
     ZwpPointerGestureHoldV1, PointerGestureUserData<Server>, |_| None, Some(Kind::Device);
+    ZwpTabletManagerV2, GlobalData, |request| match request {
+        zwp_tablet_manager_v2::Request::GetTabletSeat { .. } => Some(Kind::Device),
+        _ => None,
+    }, Some(Kind::Door);
+    ZwpTabletSeatV2, TabletSeatUserData<Server>, |_| None, None;
+    ZwpTabletV2, TabletUserData, |_| None, None;
+    ZwpTabletToolV2, TabletToolUserData<Server>, |_| None, None;
     ZwpIdleInhibitManagerV1, GlobalData, |request| match request {
         zwp_idle_inhibit_manager_v1::Request::CreateInhibitor { .. } => Some(Kind::Device),
         _ => None,
@@ -2193,6 +2215,7 @@ mod tests {
                 "zwp_pointer_gestures_v1",
                 "zwp_primary_selection_device_manager_v1",
                 "zwp_relative_pointer_manager_v1",
+                "zwp_tablet_manager_v2",
                 "zxdg_decoration_manager_v1",
                 "zxdg_output_manager_v1"
             ]
@@ -2223,6 +2246,7 @@ mod tests {
                 "zwp_pointer_gestures_v1",
                 "zwp_primary_selection_device_manager_v1",
                 "zwp_relative_pointer_manager_v1",
+                "zwp_tablet_manager_v2",
                 "zxdg_decoration_manager_v1",
                 "zxdg_output_manager_v1"
             ]

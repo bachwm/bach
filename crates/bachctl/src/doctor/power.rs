@@ -1,27 +1,179 @@
+use bach_config::{PowerButton, Settings};
+
 use super::Finding;
 use super::machine::{Machine, last_part};
 use super::settings::{Files, program_of};
 
 const BACH_POWER: &str = "bach-power";
+const MENU: &str = "bach-logout";
+const AUTOSTART: &str = "add the line `autostart \"bach-power\"` to wm.kdl";
+const NO_LOGIND: &str = "logind does not answer";
+const WHO_DECIDES: &str = "who decides about the lid and the power button";
 
-pub fn findings(machine: &Machine, files: &Files) -> Vec<Finding> {
-    let mut findings: Vec<Finding> = files
-        .power
-        .finding("bach-power check")
-        .into_iter()
-        .collect();
+fn word<'a>(told: &'a str, name: &str) -> &'a str {
+    let mut lines = told.lines();
+    let found = lines.find_map(|line| line.strip_prefix(name)?.strip_prefix(' '));
+    found.unwrap_or_default()
+}
+
+fn sleep(told: &str) -> Finding {
+    match word(told, "sleep") {
+        "yes" => Finding::fine("the computer can sleep").in_short("sleep"),
+        "no unsupported" => {
+            Finding::warning("this computer cannot sleep: Linux finds no way to do it here")
+                .fixed_by("look for a setting about sleep in the computer's own setup (BIOS)")
+        }
+        "no forbidden" => {
+            Finding::warning("the computer cannot sleep: the system's settings forbid it").fixed_by(
+                "`systemd-analyze cat-config systemd/sleep.conf` shows them; a rule of polkit can forbid it too",
+            )
+        }
+        "no password" => Finding::warning(
+            "the computer does not go to sleep by itself: the system asks for an administrator's password first",
+        )
+        .fixed_by(
+            "end the other logins, which `loginctl` lists; when there is none, a rule of polkit asks for the password",
+        ),
+        _ => Finding::not_known("whether the computer can sleep", NO_LOGIND),
+    }
+}
+
+fn parts(told: &str) -> Vec<Finding> {
+    let (battery, lid) = (word(told, "battery"), word(told, "lid"));
+    let lacks = match (battery, lid) {
+        ("none", "none") => Some("this computer has no battery and no lid"),
+        ("none", _) => Some("this computer has no battery"),
+        (_, "none") => Some("this computer has no lid"),
+        _ => None,
+    };
+    let charge = (battery != "none")
+        .then(|| Finding::fine(told!("the battery is at {battery}%")).in_short("battery"));
+    let lacks = lacks.map(|lacks| Finding::fine(lacks).in_short(lacks));
+    charge.into_iter().chain(lacks).collect()
+}
+
+struct Handled {
+    brief: &'static str,
+    by_bach: &'static str,
+    by_the_system: &'static str,
+    not_by_bach: &'static str,
+}
+
+const LID: Handled = Handled {
+    brief: "lid",
+    by_bach: "closing the lid does what config.kdl says",
+    by_the_system: "the system decides what closing the lid does, on most laptops sleep, and nothing while another monitor is plugged in; `lid-closed-on-battery` in config.kdl lets Bach decide",
+    not_by_bach: "config.kdl says what closing the lid does, but the system still decides that",
+};
+const BUTTON: Handled = Handled {
+    brief: "power button",
+    by_bach: "the power button does what config.kdl says",
+    by_the_system: "the system decides what the power button does, on most computers shut down; `power-button` in config.kdl lets Bach decide",
+    not_by_bach: "config.kdl says what the power button does, but the system still decides that",
+};
+
+impl Handled {
+    fn finding(&self, is_set: bool, who: &str) -> Finding {
+        let says = match (is_set, who) {
+            (false, _) => self.by_the_system,
+            (true, "bach") => self.by_bach,
+            (true, _) => {
+                return Finding::problem(self.not_by_bach).fixed_by(
+                    "leave Bach and start it again; its log says why the system did not leave it to Bach",
+                );
+            }
+        };
+        Finding::fine(says).in_short(self.brief)
+    }
+}
+
+fn handled(machine: &Machine, settings: &Settings, told: &str) -> Vec<Finding> {
+    if machine.status().is_none() {
+        return vec![machine.without_bach(WHO_DECIDES)];
+    }
+    let (lid, button) = (word(told, "lid"), word(told, "button"));
+    if button == "unknown" {
+        return vec![Finding::not_known(WHO_DECIDES, NO_LOGIND)];
+    }
+    let mut findings = Vec::new();
+    if lid != "none" {
+        let on = [
+            settings.lid_closed_on_battery,
+            settings.lid_closed_on_charger,
+        ];
+        findings.push(LID.finding(on.iter().any(Option::is_some), lid));
+    }
+    findings.push(BUTTON.finding(settings.power_button.is_some(), button));
+    findings
+}
+
+fn menu(machine: &Machine, settings: &Settings) -> Option<Finding> {
+    let asks = settings.power_button == Some(PowerButton::Ask);
+    (asks && machine.program(MENU).is_none()).then(|| {
+        Finding::problem(
+            "the power button is set to ask, but the menu for that, bach-logout, is not installed",
+        )
+        .fixed_by(machine.mends("cargo build --release -p bach-logout, and put it in PATH"))
+    })
+}
+
+fn watches(machine: &Machine, files: &Files, has_a_battery: bool) -> Option<Finding> {
+    let settings = files.power.values();
+    if settings.is_some_and(|power| !power.manage) {
+        return Some(
+            Finding::fine(
+                "power.kdl says `manage no`, so Bach leaves the battery and an unused computer to other programs",
+            )
+            .in_short("`manage no`"),
+        );
+    }
+    if machine.processes.iter().any(|one| one.name() == BACH_POWER) {
+        return Some(
+            Finding::fine("bach-power runs, and does what power.kdl says").in_short(BACH_POWER),
+        );
+    }
     let home = machine.home();
-    let started = files
+    let is_started = files
         .started_with_bach()
         .iter()
         .filter_map(|command| program_of(command, &home))
         .any(|program| last_part(&program) == BACH_POWER);
-    let runs = machine.processes.iter().any(|one| one.name() == BACH_POWER);
-    if !started && !runs && files.power.values().is_some() {
-        findings.push(
-            Finding::warning("power.kdl changes nothing, since nothing starts bach-power")
-                .fixed_by("add the line `autostart \"bach-power\"` to wm.kdl"),
+    if is_started {
+        return machine.status().map(|_| {
+            Finding::warning("wm.kdl starts bach-power, but it does not run")
+                .fixed_by("start `bach-power` in a terminal; it says why it ends")
+        });
+    }
+    if has_a_battery {
+        return Some(
+            Finding::warning(
+                "nothing warns you when the battery runs low, and nothing puts an unused laptop to sleep, since bach-power does not run",
+            )
+            .fixed_by(format!(
+                "{AUTOSTART}; if another program does that, write `manage no` in power.kdl"
+            )),
         );
     }
+    settings.map(|_| {
+        Finding::warning("power.kdl changes nothing, since nothing starts bach-power")
+            .fixed_by(AUTOSTART)
+    })
+}
+
+pub fn findings(machine: &Machine, files: &Files) -> Vec<Finding> {
+    let told = machine.asks(BACH_POWER, &["works"]);
+    let mut findings = match &told {
+        Ok(told) => vec![sleep(told)],
+        Err(why) => vec![Finding::not_known("whether the computer can sleep", why)],
+    };
+    let told = told.unwrap_or_default();
+    let settings = files.settings();
+    if !told.is_empty() {
+        findings.extend(parts(&told));
+        findings.extend((settings.iter()).flat_map(|settings| handled(machine, settings, &told)));
+    }
+    findings.extend(settings.and_then(|settings| menu(machine, &settings)));
+    let has_a_battery = !["", "none"].contains(&word(&told, "battery"));
+    findings.extend(watches(machine, files, has_a_battery));
     findings
 }

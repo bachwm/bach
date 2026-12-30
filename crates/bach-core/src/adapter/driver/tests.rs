@@ -5,6 +5,7 @@ use bach_model::TRIAL_MS;
 mod main_screen;
 mod profiles;
 mod saving;
+mod tablets;
 
 use super::super::{Facts, Port};
 use super::*;

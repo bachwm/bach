@@ -37,7 +37,7 @@ fn clicked(hand: &mut Hand, server: &mut Server) -> u32 {
     word(pressed.last().unwrap(), 0)
 }
 
-fn opened(hand: &mut Hand, above: u32, anchor: (i32, i32)) -> Menu {
+pub(super) fn opened(hand: &mut Hand, above: u32, anchor: (i32, i32)) -> Menu {
     let positioner = hand.app.positioner((100, 100), anchor, true);
     hand.app.unsaid_menu(above, positioner)
 }

@@ -204,19 +204,25 @@ fn without_names(settings: &Settings) -> String {
             lock.show_on_login
         ),
     };
-    let lid = settings
-        .lid_closed_panel
-        .map(|panel| format!(", lid_closed_panel: {panel:?}"))
-        .unwrap_or_default();
-    let under_load = settings
-        .under_load
-        .map(|kept| format!(", under_load: {kept:?}"))
-        .unwrap_or_default();
+    let chosen = [
+        given("lid_closed_panel", settings.lid_closed_panel),
+        given("lid_closed_on_battery", settings.lid_closed_on_battery),
+        given("lid_closed_on_charger", settings.lid_closed_on_charger),
+        given("power_button", settings.power_button),
+        given("under_load", settings.under_load),
+    ]
+    .concat();
     format!(
-        "Settings {{ grace_period_ms: {:?}, outputs without their names: [{}]{profiles}{names}{main}{lock}{lid}{under_load} }}",
+        "Settings {{ grace_period_ms: {:?}, outputs without their names: [{}]{profiles}{names}{main}{lock}{chosen} }}",
         settings.grace_period_ms,
         blocks(&settings.outputs)
     )
+}
+
+fn given(name: &str, value: Option<impl std::fmt::Debug>) -> String {
+    value
+        .map(|value| format!(", {name}: {value:?}"))
+        .unwrap_or_default()
 }
 
 pub fn grace(settings: &Settings) -> Grace {

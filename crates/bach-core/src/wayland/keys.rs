@@ -7,15 +7,15 @@ use super::wire::word;
 use super::*;
 
 const BOARD: DeviceId = DeviceId(2);
-const SUPER: u32 = 125;
-const SHIFT: u32 = 42;
+pub(super) const SUPER: u32 = 125;
+pub(super) const SHIFT: u32 = 42;
 const TAB: u32 = 15;
 const Q: u32 = 16;
-const RIGHT: u32 = 106;
+pub(super) const RIGHT: u32 = 106;
 const KEY: u32 = 3;
 const CLOSE: u32 = 1;
 
-fn typed(server: &mut Server, held: &[u32], key: u32) {
+pub(super) fn typed(server: &mut Server, held: &[u32], key: u32) {
     for code in held {
         server.key_from(BOARD, *code, true);
     }

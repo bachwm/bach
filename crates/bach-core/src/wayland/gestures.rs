@@ -72,8 +72,9 @@ impl Server {
         match touched {
             Touched::Begins { fingers } => {
                 self.gesture_gone(device);
+                let heard = self.heard_beside_the_pen(Some(device));
                 self.aim();
-                if self.hands.touching.is_none() && self.apps_hear_gestures() {
+                if heard && self.hands.touching.is_none() && self.apps_hear_gestures() {
                     self.hands.touching = Some((device, what));
                     self.gesture_begins(what, fingers);
                 }

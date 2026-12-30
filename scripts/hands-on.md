@@ -97,12 +97,23 @@ B3. Plugging and unplugging
     Expect: every screen lights again, the others keep counting, and the
             terminals stay. After the short one the place number is the same.
 
-B4. The lid (with a monitor plugged in)
+B4. The lid (with a monitor plugged in) and the power button
     Do:     close the lid, then open it.
     Expect: closed, the windows are on the monitor and the mouse stops at its
             edge. Open, the laptop's screen is lit where it was.
     Know:   pull the monitor out with the lid closed, and the laptop goes to
             sleep some seconds later.
+    Do:     unplug every monitor, play music, write this into the settings
+            file and save it:
+                lid-closed-on-battery sleep
+                lid-closed-on-charger stay-awake
+            Close the lid with the charger in, then pull the charger out.
+    Expect: with the charger the music plays on. Without it the laptop goes to
+            sleep within half a minute.
+    Do:     write `power-button ask`, save, and press the power button briefly.
+            Then `bachctl screens off`, and press it again.
+    Expect: the menu to lock, log out, sleep, restart or shut down opens. The
+            second press only lights the screens.
 
 B5. The lock with your own password
     Do:     once, before the first lock, tell the system how Bach checks it:
@@ -289,10 +300,13 @@ C12. Screenshots
 C13. The settings window
     Do:     `bach-settings`. Turn a monitor, change its scale, drag it to
             another side, and save a profile. Also with LC_ALL=he_IL.UTF-8.
-            Then open Colours and click a few themes, and Light.
+            Then open Colours and click a few themes, and Light. Then open
+            Power, and on a laptop pull the charger out and put it back.
     Expect: you find everything without this guide. The window is sharp on
             every monitor, and the question with the countdown is clear.
             The colours of everything change about a second after a click.
+            Power marks within a few seconds what counts now, battery or
+            charger, and says how many watts the laptop uses.
 
 C14. The doctor
     Do:     `bachctl doctor`
@@ -317,6 +331,17 @@ C17. The logout menu
     Expect: the menu stands over your blurred screen. It gives way, the editor
             asks its question, and a card names the editor and takes you to
             it. "Stay here" leaves you logged in.
+
+C18. A pen on a drawing tablet (only if you have one)
+    Do:     plug it in and draw in Krita or GIMP, softly and hard, also with
+            the other end of the pen. Draw round a cup on the tablet. Tap a
+            workspace in the bar. Then go to another monitor with the keys
+            and draw there.
+    Expect: a harder press draws thicker, the line follows without a wait, and
+            the cup is as round as its rim. The pen reaches every corner of
+            the monitor you work on, and it changes the monitor with you.
+    Do:     leave the pen lying on the tablet and use the mouse.
+    Expect: the pointer stays with the mouse until you pick the pen up.
 
 A break
     Do:     `bachctl crab` in a terminal, then space.

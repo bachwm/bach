@@ -37,6 +37,7 @@ const STILL_ASKS: &str =
 const PACKAGED: &str = "/usr/bin";
 const TEMPLATES: &str = "/usr/share/bach/templates";
 const RUNS_NOT: &str = "no Bach runs";
+pub const ABOVE_MOST: usize = 32;
 const INIT: u32 = 1;
 const MOST_REPORTS: u32 = 1_000;
 const NO_LOCK: &str = "by the settings that it runs with, Bach locks nothing by itself";
@@ -284,6 +285,12 @@ impl Machine {
         let told = self.told(process.pid).unwrap_or_default();
         let socket = told.get(std::ffi::OsStr::new("BACH_SOCKET"));
         socket.is_some_and(|path| path == seen.socket.as_os_str())
+    }
+
+    pub fn is_below(&self, seen: &Seen, process: &Process) -> bool {
+        let above = |pid: &u32| Some(self.parent_of(*pid).ok()??.pid);
+        let mut above = std::iter::successors(Some(process.pid), above).take(ABOVE_MOST);
+        above.any(|pid| pid == seen.pid)
     }
 
     pub fn var(&self, name: &str) -> Option<&OsString> {

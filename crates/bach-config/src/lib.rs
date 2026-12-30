@@ -22,7 +22,7 @@ pub use lock::{HeldOffBy, LOCK_KEY, Lock, LockContract, Locking, OWN_LOCK, SAFE_
 pub use profile::{
     MAX_PROFILE_NAME_CHARACTERS, MAX_PROFILE_OUTPUTS, MAX_PROFILES, Profile, profile_name_fits,
 };
-use syntax::{Fault, Node, Value};
+use syntax::{Entry, Fault, Node, Value};
 
 pub const MAX_BYTES: usize = 262_144;
 pub const MAX_DEPTH: usize = 8;
@@ -82,7 +82,6 @@ const NAME_TAKES: &str = "`name` takes the name you give, then the names of the 
 const MAIN_SCREEN_TAKES: &str = "`main-screen` takes the names of 1 to 8 monitors, each in quotes, as in `main-screen \"big\" \"small\"`; the first one that is there is the main screen";
 const NOT_A_NAME: &str = "none";
 const NO_MANAGER: &str = "none";
-const FLIPPED_TAKES: &str = "`flipped` takes one of the words `yes` and `no`, without quotes";
 const KEYBOARD_BLOCK: &str =
     "`keyboard` takes a block and no value, as in `keyboard { layout \"us,ru\" }`";
 const TOUCHPAD_BLOCK: &str = "`touchpad` takes a block and no value, as in `touchpad { tap yes }`";
@@ -100,6 +99,17 @@ const X11_APPS: [(&str, X11Apps); 2] = [
 const LID_CLOSED_PANELS: [(&str, LidClosedPanel); 2] = [
     ("off", LidClosedPanel::Off),
     ("lit-when-alone", LidClosedPanel::LitWhenAlone),
+];
+const LIDS_CLOSED: [(&str, LidClosed); 2] = [
+    ("sleep", LidClosed::Sleep),
+    ("stay-awake", LidClosed::StayAwake),
+];
+const POWER_BUTTONS: [(&str, PowerButton); 5] = [
+    ("ask", PowerButton::Ask),
+    ("sleep", PowerButton::Sleep),
+    ("screens-off", PowerButton::ScreensOff),
+    ("shut-down", PowerButton::ShutDown),
+    ("nothing", PowerButton::Nothing),
 ];
 const UNDER_LOADS: [(&str, UnderLoad); 3] = [
     ("keep-animations", UnderLoad::KeepAnimations),
@@ -192,6 +202,21 @@ pub enum X11Apps {
 pub enum LidClosedPanel {
     Off,
     LitWhenAlone,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum LidClosed {
+    Sleep,
+    StayAwake,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PowerButton {
+    Ask,
+    Sleep,
+    ScreensOff,
+    ShutDown,
+    Nothing,
 }
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
@@ -288,6 +313,9 @@ pub struct Settings {
     pub mouse: Option<Mouse>,
     pub x11_apps: Option<X11Apps>,
     pub lid_closed_panel: Option<LidClosedPanel>,
+    pub lid_closed_on_battery: Option<LidClosed>,
+    pub lid_closed_on_charger: Option<LidClosed>,
+    pub power_button: Option<PowerButton>,
     pub under_load: Option<UnderLoad>,
     pub window_manager: Manager,
     pub emergency_terminal: Option<Command>,
@@ -611,14 +639,25 @@ fn switch(value: &Value) -> Option<Switch> {
     }
 }
 
-fn flip(value: &Value) -> Option<bool> {
-    match value {
-        Value::Word(word) => FLIPS
+fn word<T: Copy>(table: &[(&str, T)]) -> impl Fn(&Value) -> Option<T> {
+    move |value| match value {
+        Value::Word(word) => table
             .iter()
             .find(|(written, _)| written == word)
-            .map(|(_, flipped)| *flipped),
+            .map(|(_, found)| *found),
         _ => None,
     }
+}
+
+fn one_word<T: Copy>(node: &Node, table: &[(&str, T)], errors: &mut Errors<'_>) -> Option<T> {
+    let words: Vec<String> = table.iter().map(|(word, _)| format!("`{word}`")).collect();
+    let (last, others) = words.split_last()?;
+    let expects = format!(
+        "`{}` takes one of the words {} and {last}, without quotes",
+        node.name,
+        others.join(", ")
+    );
+    leaf(node, &expects, errors, word(table))
 }
 
 fn signed(value: &Value, range: &RangeInclusive<i32>) -> Option<i32> {
@@ -731,7 +770,7 @@ fn inside<'a>(node: &'a Node, errors: &mut Errors<'_>) -> Block<'a> {
             "mode" => block.mode = leaf(child, MODE_TAKES, errors, mode),
             "position" => block.position = position(child, errors),
             "screen" => block.screen = leaf(child, SCREEN_TAKES, errors, switch),
-            "flipped" => block.flipped = leaf(child, FLIPPED_TAKES, errors, flip),
+            "flipped" => block.flipped = yes_no(child, errors),
             _ => {
                 errors.add(
                     child.at,
@@ -1157,46 +1196,6 @@ fn keyboard(node: &Node, errors: &mut Errors<'_>) -> Option<Keyboard> {
     (errors.count == before).then_some(keyboard)
 }
 
-fn scroll(value: &Value) -> Option<Scroll> {
-    match value {
-        Value::Word(word) => SCROLLS
-            .iter()
-            .find(|(written, _)| written == word)
-            .map(|(_, scroll)| *scroll),
-        _ => None,
-    }
-}
-
-fn x11_apps(value: &Value) -> Option<X11Apps> {
-    match value {
-        Value::Word(word) => X11_APPS
-            .iter()
-            .find(|(written, _)| written == word)
-            .map(|(_, look)| *look),
-        _ => None,
-    }
-}
-
-fn lid_closed_panel(value: &Value) -> Option<LidClosedPanel> {
-    match value {
-        Value::Word(word) => LID_CLOSED_PANELS
-            .iter()
-            .find(|(written, _)| written == word)
-            .map(|(_, panel)| *panel),
-        _ => None,
-    }
-}
-
-fn under_load(value: &Value) -> Option<UnderLoad> {
-    match value {
-        Value::Word(word) => UNDER_LOADS
-            .iter()
-            .find(|(written, _)| written == word)
-            .map(|(_, kept)| *kept),
-        _ => None,
-    }
-}
-
 fn block<'a>(
     node: &'a Node,
     expects: &str,
@@ -1235,11 +1234,7 @@ fn block<'a>(
 }
 
 fn yes_no(node: &Node, errors: &mut Errors<'_>) -> Option<bool> {
-    let expects = format!(
-        "`{}` takes one of the words `yes` and `no`, without quotes",
-        node.name
-    );
-    leaf(node, &expects, errors, flip)
+    one_word(node, &FLIPS, errors)
 }
 
 fn speed(node: &Node, errors: &mut Errors<'_>) -> Option<i32> {
@@ -1255,10 +1250,7 @@ fn touchpad(node: &Node, errors: &mut Errors<'_>) -> Option<Touchpad> {
             "natural-scroll" => touchpad.natural_scroll = yes_no(child, errors),
             "off-while-typing" => touchpad.off_while_typing = yes_no(child, errors),
             "speed" => touchpad.speed = speed(child, errors),
-            "scroll" => {
-                let expects = "`scroll` takes one of the words `two-finger`, `edge` and `off`, without quotes";
-                touchpad.scroll = leaf(child, expects, errors, scroll);
-            }
+            "scroll" => touchpad.scroll = one_word(child, &SCROLLS, errors),
             _ => return false,
         }
         true
@@ -1360,19 +1352,18 @@ fn settings(nodes: &[Node], errors: &mut Errors<'_>) -> Settings {
                 settings.screens_off_after_minutes =
                     whole(node, &SCREENS_OFF_AFTER_MINUTES_RANGE, &expects, errors);
             }
-            "x11-apps" => {
-                let expects =
-                    "`x11-apps` takes one of the words `sharp` and `right-size`, without quotes";
-                settings.x11_apps = leaf(node, expects, errors, x11_apps);
-            }
+            "x11-apps" => settings.x11_apps = one_word(node, &X11_APPS, errors),
             "lid-closed-panel" => {
-                let expects = "`lid-closed-panel` takes one of the words `off` and `lit-when-alone`, without quotes";
-                settings.lid_closed_panel = leaf(node, expects, errors, lid_closed_panel);
+                settings.lid_closed_panel = one_word(node, &LID_CLOSED_PANELS, errors);
             }
-            "under-load" => {
-                let expects = "`under-load` takes one of the words `keep-animations`, `drop-effects` and `keep-all`, without quotes";
-                settings.under_load = leaf(node, expects, errors, under_load);
+            "lid-closed-on-battery" => {
+                settings.lid_closed_on_battery = one_word(node, &LIDS_CLOSED, errors);
             }
+            "lid-closed-on-charger" => {
+                settings.lid_closed_on_charger = one_word(node, &LIDS_CLOSED, errors);
+            }
+            "power-button" => settings.power_button = one_word(node, &POWER_BUTTONS, errors),
+            "under-load" => settings.under_load = one_word(node, &UNDER_LOADS, errors),
             "main-screen" => {
                 settings.main_screen = main_screen(node, errors)
                     .into_iter()
@@ -1459,6 +1450,29 @@ pub fn read(bytes: &[u8]) -> Result<Settings, Vec<Error>> {
     examine(bytes).0
 }
 
+pub fn value_in(text: &str, name: &str) -> Option<String> {
+    let nodes = syntax::parse(text).ok()?;
+    let node = nodes.iter().find(|node| node.name == name)?;
+    match &node.entries.first()?.value {
+        Value::Word(value) | Value::Text(value) | Value::Number(value) => Some(value.clone()),
+    }
+}
+
+pub fn with_value(text: &str, name: &str, value: &str) -> String {
+    let nodes = syntax::parse(text).unwrap_or_default();
+    let node = nodes.iter().find(|node| node.name == name);
+    let mut text = text.to_owned();
+    if let Some(Entry { at, .. }) = node.and_then(|node| node.entries.first()) {
+        text.replace_range(*at..syntax::after_the_value(&text, *at), value);
+        return text;
+    }
+    if !text.ends_with('\n') {
+        text.push('\n');
+    }
+    text.push_str(&format!("{name} {value}\n"));
+    text
+}
+
 pub fn error_at(bytes: &[u8], at: usize, message: impl Into<String>) -> Error {
     let (line, column) = place(bytes, at);
     Error {
@@ -1493,5 +1507,5 @@ pub fn switch_written(text: &str) -> Option<Switch> {
 }
 
 pub fn flipped_written(text: &str) -> Option<bool> {
-    flip(&Value::Word(text.to_string()))
+    word(&FLIPS)(&Value::Word(text.to_string()))
 }

@@ -13,6 +13,7 @@ use super::super::Server;
 use super::super::bound::Bound;
 use super::super::gestures::{Gesture, Touched};
 use super::super::kept::Moved;
+use super::super::pens::Stroke;
 use super::super::protocol::server::bach_wm_key_binding_v1::{self, BachWmKeyBindingV1};
 
 const KEYBOARD: DeviceId = DeviceId(u64::MAX);
@@ -26,6 +27,7 @@ pub(in crate::wayland) enum Held {
     Scroll(AxisFrame),
     Swipe(DeviceId, BindingId, Swiping),
     Gesture(DeviceId, Gesture, Touched),
+    Pen(DeviceId, Option<Stroke>),
 }
 
 #[derive(Clone, Debug)]
@@ -60,14 +62,17 @@ impl Held {
             Held::Key(device, ..)
             | Held::Button(device, ..)
             | Held::Swipe(device, ..)
-            | Held::Gesture(device, ..) => Some(*device),
+            | Held::Gesture(device, ..)
+            | Held::Pen(device, _) => Some(*device),
             Held::To(..) | Held::By(..) | Held::Scroll(_) => None,
         }
     }
 
     fn flows(&self) -> Option<Flow> {
         match self {
-            Held::To(..) | Held::By(..) | Held::Scroll(_) => Some(Flow::Motion),
+            Held::To(..) | Held::By(..) | Held::Scroll(_) | Held::Pen(_, Some(_)) => {
+                Some(Flow::Motion)
+            }
             Held::Swipe(_, _, Swiping::Moves(_)) => Some(Flow::Swipe),
             Held::Gesture(device, _, Touched::Moves(_)) => Some(Flow::Gesture(*device)),
             _ => None,
@@ -98,6 +103,9 @@ impl Merge for Held {
             (Held::Gesture(device, what, all), Held::Gesture(of, other, next))
                 if (*device, *what) == (*of, *other) =>
             {
+                all.merge(next)
+            }
+            (Held::Pen(device, Some(all)), Held::Pen(of, Some(next))) if device == of => {
                 all.merge(next)
             }
             _ => false,
@@ -217,7 +225,7 @@ impl Server {
         for felt in self.wm.waiting.take() {
             let up = matches!(
                 felt.held,
-                Held::Key(_, _, false) | Held::Button(_, _, false)
+                Held::Key(_, _, false) | Held::Button(_, _, false) | Held::Pen(_, None)
             );
             if up {
                 self.handle_late(felt);
@@ -244,6 +252,7 @@ impl Server {
             Held::Scroll(frame) => self.scroll_now(frame),
             Held::Swipe(device, binding, swiping) => self.swipe_now(device, binding, swiping),
             Held::Gesture(device, what, touched) => self.gesture_now(device, what, touched),
+            Held::Pen(device, stroke) => self.pen_now(device, stroke),
         }
     }
 

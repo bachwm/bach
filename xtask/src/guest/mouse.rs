@@ -5,7 +5,7 @@ use std::time::{Duration, Instant};
 
 use super::POLL;
 
-const PLUGGED: &str = r#"
+const MOUSE: &str = r#"
 import fcntl, os, struct, sys, time
 mouse = os.open("/dev/uinput", os.O_WRONLY)
 for kind in (1, 2):
@@ -21,43 +21,74 @@ for line in sys.stdin:
         os.write(mouse, struct.pack("llHHi", 0, 0, kind, code, value) + struct.pack("llHHi", 0, 0, 0, 0, 0))
         time.sleep(0.05)
 "#;
+const PEN: &str = r#"
+import fcntl, os, struct, sys, time
+pen = os.open("/dev/uinput", os.O_WRONLY)
+for kind in (1, 3):
+    fcntl.ioctl(pen, 0x40045564, kind)
+for button in (320, 330, 331):
+    fcntl.ioctl(pen, 0x40045565, button)
+for axis, most, in_a_millimetre in ((0, 16000, 100), (1, 10000, 100), (24, 8191, 0)):
+    fcntl.ioctl(pen, 0x401c5504, struct.pack("HHiiiiii", axis, 0, 0, 0, most, 0, 0, in_a_millimetre))
+fcntl.ioctl(pen, 0x405c5503, struct.pack("HHHH80sI", 3, 1, 2, 1, b"Bach test tablet", 0))
+fcntl.ioctl(pen, 0x5501)
+comes = ((1, 320, 1), (3, 0, 8000), (3, 1, 5000))
+taps = (((3, 24, 4000), (1, 330, 1)), ((3, 24, 0), (1, 330, 0)))
+presses = (((1, 331, 1),), ((1, 331, 0),))
+goes = ((1, 320, 0),)
+for line in sys.stdin:
+    for told in (comes, *taps, *presses, goes):
+        for kind, code, value in (*told, (0, 0, 0)):
+            os.write(pen, struct.pack("llHHi", 0, 0, kind, code, value))
+        time.sleep(0.05)
+"#;
 const HEARD_WITHIN: Duration = Duration::from_secs(8);
 const AGAIN_AFTER: Duration = Duration::from_millis(500);
 
 pub struct Mouse {
+    name: &'static str,
     child: Child,
     asks: ChildStdin,
 }
 
 impl Mouse {
     pub fn plugged() -> Result<Mouse, String> {
+        Mouse::made_by("mouse", MOUSE)
+    }
+
+    pub fn as_a_pen() -> Result<Mouse, String> {
+        Mouse::made_by("pen", PEN)
+    }
+
+    fn made_by(name: &'static str, script: &str) -> Result<Mouse, String> {
         let mut child = Command::new("python3")
-            .args(["-c", PLUGGED])
+            .args(["-c", script])
             .stdin(Stdio::piped())
             .stdout(Stdio::null())
             .spawn()
-            .map_err(|e| format!("cannot start the test's mouse: {e}"))?;
+            .map_err(|e| format!("cannot start the test's {name}: {e}"))?;
         let asks = child
             .stdin
             .take()
-            .ok_or("the test's mouse cannot be asked anything")?;
-        Ok(Mouse { child, asks })
+            .ok_or_else(|| format!("the test's {name} cannot be asked anything"))?;
+        Ok(Mouse { name, child, asks })
     }
 
-    pub fn clicks_left_until(&mut self, heard: impl Fn() -> bool, or: &str) -> Result<(), String> {
+    pub fn clicks_until(&mut self, heard: impl Fn() -> bool, or: &str) -> Result<(), String> {
         let started = Instant::now();
         let mut next = started;
         while !heard() {
             if started.elapsed() >= HEARD_WITHIN {
                 return Err(format!(
-                    "{or} within {} seconds of clicks with the left button of the test's mouse",
-                    HEARD_WITHIN.as_secs()
+                    "{or} within {} seconds of clicks with the test's {}",
+                    HEARD_WITHIN.as_secs(),
+                    self.name
                 ));
             }
             if Instant::now() >= next {
                 writeln!(self.asks, "click")
                     .and_then(|()| self.asks.flush())
-                    .map_err(|e| format!("cannot click with the test's mouse: {e}"))?;
+                    .map_err(|e| format!("cannot click with the test's {}: {e}", self.name))?;
                 next = Instant::now() + AGAIN_AFTER;
             }
             sleep(POLL);

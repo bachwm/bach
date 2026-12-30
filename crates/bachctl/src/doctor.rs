@@ -21,6 +21,7 @@ mod lock;
 mod login_screens;
 mod machine;
 mod pam;
+mod performance;
 mod power;
 mod report;
 mod session;
@@ -327,6 +328,14 @@ fn examined(machine: &Machine) -> Report {
             ),
         ),
         (of_the_lock, lock),
+        (
+            "Power",
+            known(
+                "sleep, the battery, the lid and the power button",
+                &|| power::findings(machine, &settings),
+                &Vec::new,
+            ),
+        ),
         ("Graphics", graphics::findings(machine)),
         (
             "X11 apps",
@@ -350,8 +359,8 @@ pub fn run(given: Option<PathBuf>) -> Report {
     examined(&Machine::this_one(given))
 }
 
-pub fn reports(given: Option<PathBuf>) -> Written {
-    Written::on(&Machine::this_one(given))
+pub fn reports(given: Option<PathBuf>, waits: impl FnOnce()) -> Written {
+    Written::on(&Machine::this_one(given), waits)
 }
 
 pub fn checks_the_lock(given: Option<PathBuf>) -> Checked {

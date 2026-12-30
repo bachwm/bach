@@ -29,7 +29,7 @@ pub struct Buses {
     pub session: Option<String>,
 }
 
-type Inhibitor = (String, String, String, String, u32, u32);
+pub type Inhibitor = (String, String, String, String, u32, u32);
 
 #[derive(Debug, PartialEq, Eq)]
 struct Notice {
@@ -113,6 +113,20 @@ impl Cleared {
 }
 
 impl Buses {
+    pub fn asks_about_sleep(&self) -> Result<(String, Vec<Inhibitor>), String> {
+        zbus::block_on(async {
+            let bus = connected(self.system.as_deref(), Builder::system())
+                .await
+                .map_err(because("cannot connect to the system bus"))?;
+            let can = bus
+                .call_method(Some(LOGIND), LOGIND_PATH, Some(MANAGER), "CanSuspend", &())
+                .await
+                .and_then(|reply| reply.body().deserialize())
+                .map_err(because("logind did not say whether the computer can sleep"))?;
+            Ok((can, inhibitors(&bus).await?))
+        })
+    }
+
     pub fn may_sleep(&self, why: Why) -> Result<Cleared, String> {
         zbus::block_on(async {
             let bus = connected(self.system.as_deref(), Builder::system())
@@ -180,19 +194,21 @@ impl Buses {
     }
 }
 
+async fn inhibitors(bus: &Connection) -> Result<Vec<Inhibitor>, String> {
+    bus.call_method(
+        Some(LOGIND),
+        LOGIND_PATH,
+        Some(MANAGER),
+        "ListInhibitors",
+        &(),
+    )
+    .await
+    .and_then(|reply| reply.body().deserialize())
+    .map_err(because("logind did not say who keeps the computer awake"))
+}
+
 async fn nobody_minds(bus: &Connection) -> Result<(), String> {
-    let inhibitors = bus
-        .call_method(
-            Some(LOGIND),
-            LOGIND_PATH,
-            Some(MANAGER),
-            "ListInhibitors",
-            &(),
-        )
-        .await
-        .and_then(|reply| reply.body().deserialize::<Vec<Inhibitor>>())
-        .map_err(because("logind did not say who keeps the computer awake"))?;
-    if let Some(who) = keeps_awake(&inhibitors) {
+    if let Some(who) = keeps_awake(&inhibitors(bus).await?) {
         return Err(who);
     }
     let active = bus

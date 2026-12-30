@@ -23,6 +23,7 @@ impl Default for Reading {
 
 struct Battery {
     falling: bool,
+    microwatts: Option<u64>,
     percent: Option<u64>,
     energy: Option<(u64, u64)>,
     charge: Option<(u64, u64)>,
@@ -35,7 +36,7 @@ impl Battery {
     }
 }
 
-fn word(supply: &Path, name: &str) -> Option<String> {
+pub(crate) fn word(supply: &Path, name: &str) -> Option<String> {
     let bytes = bach_file::whole(&supply.join(name), MOST_BYTES).ok()?;
     Some(String::from_utf8(bytes).ok()?.trim().to_string())
 }
@@ -50,9 +51,20 @@ fn pair(supply: &Path, what: &str) -> Option<(u64, u64)> {
     Some((now, full))
 }
 
+fn microwatts(supply: &Path) -> Option<u64> {
+    number(supply, "power_now").or_else(|| {
+        let (amps, volts) = (
+            number(supply, "current_now")?,
+            number(supply, "voltage_now")?,
+        );
+        Some(amps.checked_mul(volts)? / 1_000_000)
+    })
+}
+
 fn battery(supply: &Path) -> Option<Battery> {
     (word(supply, "present").as_deref() != Some("0")).then(|| Battery {
         falling: word(supply, "status").as_deref() == Some("Discharging"),
+        microwatts: microwatts(supply),
         percent: number(supply, "capacity"),
         energy: pair(supply, "energy"),
         charge: pair(supply, "charge"),
@@ -92,12 +104,9 @@ fn percent(batteries: &[Battery]) -> Option<u8> {
     percent.and_then(|percent| u8::try_from(percent).ok())
 }
 
-pub fn read(folder: &Path) -> Reading {
-    let Ok(entries) = std::fs::read_dir(folder) else {
-        return Reading::default();
-    };
+fn supplies(folder: &Path) -> (Vec<Battery>, bool) {
+    let entries = std::fs::read_dir(folder).into_iter().flatten().flatten();
     let supplies: Vec<PathBuf> = entries
-        .flatten()
         .take(MOST)
         .map(|entry| entry.path())
         .filter(|supply| word(supply, "scope").as_deref() != Some("Device"))
@@ -111,6 +120,19 @@ pub fn read(folder: &Path) -> Reading {
             None => {}
         }
     }
+    (batteries, plugged)
+}
+
+pub fn watts(folder: &Path) -> Option<u64> {
+    let (batteries, _) = supplies(folder);
+    let falling = batteries.iter().filter(|battery| battery.falling);
+    let microwatts: Vec<u64> = falling.filter_map(|battery| battery.microwatts).collect();
+    let all = microwatts.iter().sum::<u64>();
+    (all > 0).then_some((all + 500_000) / 1_000_000)
+}
+
+pub fn read(folder: &Path) -> Reading {
+    let (batteries, plugged) = supplies(folder);
     let falling = batteries.iter().any(|battery| battery.falling);
     Reading {
         charger: plugged || !falling,
@@ -226,6 +248,22 @@ mod tests {
         let empty = with(2, "Discharging");
         let mouse = [&refs(&empty)[..], &[("scope", "Device")]].concat();
         assert_eq!(seen(&[("hid-mouse", &mouse)]), Reading::default());
+    }
+
+    #[test]
+    fn what_the_computer_draws_is_what_all_falling_batteries_give() {
+        let folder = Folder::new();
+        let gives = |supply: &str, words: &[(&str, &str)]| {
+            for (name, word) in BATTERY.iter().chain(words) {
+                folder.put(&format!("{supply}/{name}"), word);
+            }
+            watts(folder.path())
+        };
+        assert_eq!(gives("BAT0", &[]), None);
+        assert_eq!(gives("BAT0", &[("power_now", "4600000")]), Some(5));
+        let other = [("current_now", "400000"), ("voltage_now", "11000000")];
+        assert_eq!(gives("BAT1", &other), Some(9));
+        assert_eq!(gives("BAT1", &[("status", "Charging")]), Some(5));
     }
 
     #[test]

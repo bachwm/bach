@@ -4,6 +4,7 @@ mod bach {
     use std::io::{BufRead, BufReader, Write};
     use std::os::unix::net::{UnixListener, UnixStream};
     use std::path::PathBuf;
+    use std::process::Command;
     use std::rc::Rc;
     use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
     use std::sync::{Arc, Condvar, Mutex};
@@ -16,6 +17,7 @@ mod bach {
     use bach_settings::page::{Key, List, Page, Spot as On, Tab, Worn};
     use bach_settings::painter::Painter;
     use bach_settings::plan::{Fitted, Plan, plan};
+    use bach_settings::power::{BUTTON, works};
     use bach_settings::told::{Refused, State, Turn};
     use bach_theme::{BUILT_IN, Colours, Followed, Shade};
     use serde_json::{Value, json};
@@ -37,7 +39,8 @@ mod bach {
     const AWAY: (f64, f64) = (1.0, 1.0);
     const ARROW: (f64, f64) = (8.0, 40.0);
     const CORNER: Point = Point { x: 0, y: 0 };
-    const ROOM: (u32, u32) = (1200, 840);
+    const ROOM: (u32, u32) = (1400, 840);
+    const PROGRAMS: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/bin");
 
     fn until<T>(what: &str, mut found: impl FnMut() -> Option<T>) -> T {
         let begun = Instant::now();
@@ -217,8 +220,10 @@ mod bach {
             let path = with_bach.then(|| control.path.clone());
             let runs = thread::spawn(move || {
                 let wayland = Connection::from_socket(theirs).map_err(|error| error.to_string())?;
-                bach_settings::serves(&wayland, path, |name| {
-                    (name == "XDG_CONFIG_HOME").then(|| config.clone())
+                bach_settings::serves(&wayland, path, |name| match name {
+                    "XDG_CONFIG_HOME" => Some(config.clone()),
+                    "PATH" => Some(PROGRAMS.into()),
+                    _ => None,
                 })
             });
             server.pointer_to(AWAY.0, AWAY.1);
@@ -467,11 +472,46 @@ mod bach {
         stage.clicks(On::Mode(Shade::Light));
         stage.page.under = Some(On::Mode(Shade::Light));
         stage.page.worn.mode = Shade::Light;
-        stage.page.saved = Some(Ok(()));
+        stage.page.saved = Some(Ok("theme.kdl"));
         stage.colours = BUILT_IN.light;
         stage.reads("the light mode");
         let saved = fs::read_to_string(config.join("bach/theme.kdl")).unwrap();
         assert_eq!(saved, "version 1\ntheme \"aurora\"\nmode light\n");
+        fs::remove_dir_all(&config).unwrap();
+    }
+
+    #[test]
+    fn a_click_on_the_power_page_changes_one_value_in_its_file() {
+        let mut stage = Stage::new();
+        let config = stage.control.path.with_extension("config");
+        let saved = |file: &str| fs::read_to_string(config.join("bach").join(file)).unwrap();
+        let told = Command::new(format!("{PROGRAMS}/bach-power")).output();
+        let told = String::from_utf8(told.unwrap().stdout).unwrap();
+        stage.clicks(On::Tab(Tab::Power));
+        stage.page.press(On::Tab(Tab::Power), Instant::now());
+        stage.page.under = Some(On::Tab(Tab::Power));
+        stage.page.power.works = works(&told);
+        stage.reads("the page of the power");
+        let actions = On::Opens(List::Power(&BUTTON));
+        stage.clicks(actions);
+        stage.page.press(actions, Instant::now());
+        stage.points_at(On::Row(0), (0.0, 0.0));
+        stage.page.under = Some(On::Row(0));
+        stage.reads("what the button can do");
+        stage.clicks(On::Row(0));
+        stage.page.shuts();
+        stage.points(AWAY);
+        stage.page.under = None;
+        stage.page.power.set.insert(BUTTON.name, "ask".to_owned());
+        stage.page.saved = Some(Ok("config.kdl"));
+        stage.reads("the choice, and where it is saved");
+        assert_eq!(saved("config.kdl"), "version 1\npower-button ask\n");
+        stage.clicks(On::Manage(false));
+        stage.page.under = Some(On::Manage(false));
+        stage.page.power.set.insert("manage", "no".to_owned());
+        stage.page.saved = Some(Ok("power.kdl"));
+        stage.reads("Bach does not save power");
+        assert_eq!(saved("power.kdl"), "version 1\nmanage no\n");
         fs::remove_dir_all(&config).unwrap();
     }
 
