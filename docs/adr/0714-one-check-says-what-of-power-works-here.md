@@ -16,8 +16,8 @@ The settings window is to show these settings too, and then it has to show what 
    |---|---|---|
    | `sleep` | `yes`; `no unsupported`: Linux finds no way; `no forbidden`: a setting forbids it; `no password`: logind asks for an administrator first; `no logind`: it does not answer | logind's `CanSuspend` |
    | `battery` | what is left in percent, or `none` | `/sys/class/power_supply`, as ADR 0501 reads it |
-   | `lid` | `none`, or who decides what closing it does: `bach` or `system` | the switch `SW_LID` in `/sys/class/input`, and logind's list of locks |
-   | `button` | who decides what the power button does: `bach` or `system` | logind's list of locks |
+   | `lid` | `none`, or who decides what closing it does: `bach`, `system`, or `unknown` when logind does not answer | the switch `SW_LID` in `/sys/class/input`, and logind's list of locks |
+   | `button` | who decides what the power button does, in the same words | logind's list of locks |
 
    A program that reads this passes over a line that it does not know. Whoever decides is told by the lock that Bach really holds (ADR 0713), not by the settings.
 2. **`bach-power` asks, and nobody else.** It talks to logind and reads the batteries anyway. `bachctl` needs no D-Bus for it, and the settings window neither.
@@ -26,12 +26,14 @@ The settings window is to show these settings too, and then it has to show what 
    - A computer that cannot sleep is a warning, and so is a computer with a battery on which `bach-power` does not run.
    - A lid or a button that `config.kdl` sets and that the system still decides about is a problem, and so is `power-button ask` without `bach-logout`.
    - What the computer does not have, a battery or a lid, is named in one line that says "ok".
-   - Without a setting for the lid or the button the line says that the system decides, and names the setting.
+   - Without a setting for the lid or the button the line says that the system decides, and names the setting. That is so beside another monitor too, where Bach holds the lock for the lid (ADR 0500): what happens then is what the system's own setting says.
 5. **`manage no` in `power.kdl` leaves all that `bach-power` does to another program.** It goes on running and does nothing, and the doctor asks for nothing any more. The lid and the button are Bach's and not part of it.
 
 ## Consequences
 
-- The doctor's group says "not checked" when `bach-power` is not installed.
+- The doctor's group says "not checked" when `bach-power` is not installed or logind does not answer.
+- While a program holds off the sleep, the check does not see that logind would ask for a password as well. Only the version of systemd could tell, and the state passes.
+- A battery whose charge cannot be read counts as no battery, as for the warnings.
 - The check asks and tries nothing: a computer that logind calls able to sleep can still fail to wake up.
 - A setting that comes later, such as a limit for charging, brings its own line.
 - Of ADR 0501, rule 9 no longer holds, and the table of rule 3 has a sixth setting.

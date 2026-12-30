@@ -3450,8 +3450,10 @@ fn why_a_computer_cannot_sleep_is_told_with_what_to_do() {
         fake.finds(POWER, Verdict::Warning, says, fix);
     }
     let unclear = "whether the computer can sleep";
-    fake.works("sleep no logind\\nbattery none\\nlid none");
+    fake.works("sleep no logind\\nbattery none\\nlid unknown\\nbutton unknown");
     fake.finds(POWER, Verdict::NotChecked, unclear, "");
+    fake.finds(POWER, Verdict::NotChecked, "who decides about the lid", "");
+    fake.says_nothing_of("the system decides");
     fake.take("/usr/bin/bach-power");
     fake.finds(POWER, Verdict::NotChecked, unclear, "");
 }
@@ -3467,10 +3469,11 @@ fn a_lid_or_a_button_that_the_system_kept_is_a_problem() {
     ] {
         fake.finds(POWER, Verdict::Problem, says, "start it again");
     }
-    let menu = "bach-logout, is not installed";
-    fake.finds(POWER, Verdict::Problem, menu, "bach-logout");
     fake.status = None;
     fake.finds(POWER, Verdict::NotChecked, "who decides about the lid", "");
+    fake.take("/usr/bin/bach-power");
+    let menu = "bach-logout, is not installed";
+    fake.finds(POWER, Verdict::Problem, menu, "bach-logout");
 }
 
 #[test]

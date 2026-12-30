@@ -542,7 +542,7 @@ mod bach {
         );
         assert_eq!(
             works::told(&folder.0, &at("no-bus"), ME),
-            "sleep no logind\nbattery 83\nlid system\nbutton system"
+            "sleep no logind\nbattery 83\nlid unknown\nbutton unknown"
         );
     }
 

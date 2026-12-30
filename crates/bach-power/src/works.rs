@@ -25,14 +25,14 @@ fn sleeps(can: &str, held: &[Inhibitor]) -> &'static str {
     }
 }
 
-fn decides(what: &str, held: &[Inhibitor], uid: u32) -> &'static str {
+fn decides(what: &str, held: Option<&[Inhibitor]>, uid: u32) -> &'static str {
     let is_ours = |(whats, who, _, mode, of, _): &Inhibitor| {
         who == BACH && *of == uid && mode == BLOCKS && covers(whats, what)
     };
-    if held.iter().any(is_ours) {
-        "bach"
-    } else {
-        "system"
+    match held.map(|held| held.iter().any(is_ours)) {
+        Some(true) => "bach",
+        Some(false) => "system",
+        None => "unknown",
     }
 }
 
@@ -51,18 +51,17 @@ fn has_a_lid(inputs: &Path) -> bool {
 }
 
 pub fn told(classes: &Path, buses: &Buses, uid: u32) -> String {
-    let (sleep, held) = match buses.asks_about_sleep() {
-        Ok((can, held)) => (sleeps(&can, &held), held),
-        Err(_) => ("no logind", Vec::new()),
-    };
+    let asked = buses.asks_about_sleep().ok();
+    let held = asked.as_ref().map(|(_, held)| held.as_slice());
+    let sleep = (asked.as_ref()).map_or("no logind", |(can, held)| sleeps(can, held));
     let battery = supplies::read(&classes.join("power_supply")).percent;
     let battery = battery.map_or("none".to_string(), |percent| percent.to_string());
     let lid = if has_a_lid(&classes.join("input")) {
-        decides("handle-lid-switch", &held, uid)
+        decides("handle-lid-switch", held, uid)
     } else {
         "none"
     };
-    let button = decides("handle-power-key", &held, uid);
+    let button = decides("handle-power-key", held, uid);
     format!("sleep {sleep}\nbattery {battery}\nlid {lid}\nbutton {button}")
 }
 
@@ -108,8 +107,9 @@ mod tests {
             (what, "Bach", "block", ME + 1, "system"),
         ] {
             let held = [held(whats, who, mode, uid)];
-            assert_eq!(decides(what, &held, ME), decides_it, "{held:?}");
+            assert_eq!(decides(what, Some(&held), ME), decides_it, "{held:?}");
         }
-        assert_eq!(decides(what, &[], ME), "system");
+        assert_eq!(decides(what, Some(&[]), ME), "system");
+        assert_eq!(decides(what, None, ME), "unknown");
     }
 }

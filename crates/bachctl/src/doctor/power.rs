@@ -7,6 +7,8 @@ use super::settings::{Files, program_of};
 const BACH_POWER: &str = "bach-power";
 const MENU: &str = "bach-logout";
 const AUTOSTART: &str = "add the line `autostart \"bach-power\"` to wm.kdl";
+const NO_LOGIND: &str = "logind does not answer";
+const WHO_DECIDES: &str = "who decides about the lid and the power button";
 
 fn word<'a>(told: &'a str, name: &str) -> &'a str {
     let mut lines = told.lines();
@@ -32,7 +34,7 @@ fn sleep(told: &str) -> Finding {
         .fixed_by(
             "end the other logins, which `loginctl` lists; when there is none, a rule of polkit asks for the password",
         ),
-        _ => Finding::not_known("whether the computer can sleep", "logind does not answer"),
+        _ => Finding::not_known("whether the computer can sleep", NO_LOGIND),
     }
 }
 
@@ -60,7 +62,7 @@ struct Handled {
 const LID: Handled = Handled {
     brief: "lid",
     by_bach: "closing the lid does what config.kdl says",
-    by_the_system: "the system decides what closing the lid does, on most laptops sleep; `lid-closed-on-battery` in config.kdl lets Bach decide",
+    by_the_system: "the system decides what closing the lid does, on most laptops sleep, and nothing while another monitor is plugged in; `lid-closed-on-battery` in config.kdl lets Bach decide",
     not_by_bach: "config.kdl says what closing the lid does, but the system still decides that",
 };
 const BUTTON: Handled = Handled {
@@ -87,10 +89,13 @@ impl Handled {
 
 fn handled(machine: &Machine, settings: &Settings, told: &str) -> Vec<Finding> {
     if machine.status().is_none() {
-        return vec![machine.without_bach("who decides about the lid and the power button")];
+        return vec![machine.without_bach(WHO_DECIDES)];
+    }
+    let (lid, button) = (word(told, "lid"), word(told, "button"));
+    if button == "unknown" {
+        return vec![Finding::not_known(WHO_DECIDES, NO_LOGIND)];
     }
     let mut findings = Vec::new();
-    let lid = word(told, "lid");
     if lid != "none" {
         let on = [
             settings.lid_closed_on_battery,
@@ -98,17 +103,18 @@ fn handled(machine: &Machine, settings: &Settings, told: &str) -> Vec<Finding> {
         ];
         findings.push(LID.finding(on.iter().any(Option::is_some), lid));
     }
-    let button = settings.power_button;
-    findings.push(BUTTON.finding(button.is_some(), word(told, "button")));
-    if button == Some(PowerButton::Ask) && machine.program(MENU).is_none() {
-        findings.push(
-            Finding::problem(
-                "the power button is set to ask, but the menu for that, bach-logout, is not installed",
-            )
-            .fixed_by(machine.mends("cargo build --release -p bach-logout, and put it in PATH")),
-        );
-    }
+    findings.push(BUTTON.finding(settings.power_button.is_some(), button));
     findings
+}
+
+fn menu(machine: &Machine, settings: &Settings) -> Option<Finding> {
+    let asks = settings.power_button == Some(PowerButton::Ask);
+    (asks && machine.program(MENU).is_none()).then(|| {
+        Finding::problem(
+            "the power button is set to ask, but the menu for that, bach-logout, is not installed",
+        )
+        .fixed_by(machine.mends("cargo build --release -p bach-logout, and put it in PATH"))
+    })
 }
 
 fn watches(machine: &Machine, files: &Files, has_a_battery: bool) -> Option<Finding> {
@@ -161,12 +167,12 @@ pub fn findings(machine: &Machine, files: &Files) -> Vec<Finding> {
         Err(why) => vec![Finding::not_known("whether the computer can sleep", why)],
     };
     let told = told.unwrap_or_default();
+    let settings = files.settings();
     if !told.is_empty() {
         findings.extend(parts(&told));
-        if let Some(settings) = files.settings() {
-            findings.extend(handled(machine, &settings, &told));
-        }
+        findings.extend((settings.iter()).flat_map(|settings| handled(machine, settings, &told)));
     }
+    findings.extend(settings.and_then(|settings| menu(machine, &settings)));
     let has_a_battery = !["", "none"].contains(&word(&told, "battery"));
     findings.extend(watches(machine, files, has_a_battery));
     findings
