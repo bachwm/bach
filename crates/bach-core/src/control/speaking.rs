@@ -4,14 +4,15 @@ use std::path::PathBuf;
 use std::time::{Duration, Instant};
 
 use super::profiles::Profiles;
-use bach_model::{OnTrial, Point, Scale, Setting, Turn, Wanted};
+use bach_model::{OnTrial, Point, Rect, Scale, Setting, Size, Turn, Wanted};
 
 use super::changing::{Asked, Done, LINES_MOST, No, Tried, What};
 use super::reading::{Value, json};
 use super::spoken::{Code, SILENT_LONGEST, SPEAKING_AT_ONCE, STATE_EVERY};
 use super::state::{ABSENT_MOST, MODES_MOST, Monitor, Origin, PLACES_AT_LEAST, Shown, State};
+use super::tablets::Tablets;
 use super::*;
-use crate::wayland::{LayoutTold, LayoutsTold};
+use crate::wayland::{LayoutTold, LayoutsTold, TabletTold};
 
 struct Tmp(PathBuf);
 
@@ -129,6 +130,13 @@ fn layout(layout: &str, variant: Option<&str>, name: &str) -> LayoutTold {
     }
 }
 
+fn part(x: i32, y: i32, width: u32, height: u32) -> Rect {
+    Rect {
+        at: Point { x, y },
+        size: Size { width, height },
+    }
+}
+
 fn state() -> State {
     State {
         monitors: vec![monitor(1)],
@@ -162,6 +170,18 @@ fn state() -> State {
             ],
             active: 0,
         }),
+        tablets: Tablets {
+            all: vec![TabletTold {
+                name: "Intuos S".to_string(),
+                sides_um: Some((152_000, 95_000)),
+            }],
+            area: Some(super::tablets::Area {
+                monitor: Some(101),
+                name: "DEL-U2720Q-1".to_string(),
+                part: Some(part(320, 180, 640, 400)),
+            }),
+            kept: true,
+        },
         captured: Vec::new(),
         captured_windows: 0,
         commit: Some("1882da3"),
@@ -638,6 +658,14 @@ fn a_state_tells_each_thing_by_its_name() {
             ],
             "active": 0
         },
+        "tablets": {
+            "all": [{"name": "Intuos S", "width_um": 152000, "height_um": 95000}],
+            "area": {
+                "monitor": 101, "name": "DEL-U2720Q-1",
+                "part": {"x": 320, "y": 180, "width": 640, "height": 400}
+            },
+            "kept": true
+        },
         "captured": [101, 104],
         "captured_windows": 2,
         "window_manager": null
@@ -645,6 +673,23 @@ fn a_state_tells_each_thing_by_its_name() {
         .replace("THIS", env!("CARGO_PKG_VERSION")),
     );
     assert_eq!(read(&full), expected);
+    full.tablets.all[0].sides_um = None;
+    full.tablets.area = Some(super::tablets::Area {
+        monitor: None,
+        name: "GONE-001".to_string(),
+        part: None,
+    });
+    full.tablets.kept = false;
+    let tablets = json(
+        r#"{
+        "all": [{"name": "Intuos S", "width_um": null, "height_um": null}],
+        "area": {"monitor": null, "name": "GONE-001", "part": null},
+        "kept": false
+    }"#,
+    );
+    assert_eq!(read(&full)["tablets"], tablets);
+    full.tablets.area = None;
+    assert_eq!(read(&full)["tablets"]["area"], Value::Null);
     full.keyboard = Some(LayoutsTold {
         layouts: vec![LayoutTold::default()],
         active: 1,
@@ -778,13 +823,7 @@ fn the_examples_of_the_page_have_the_names_and_kinds_that_bach_tells() {
         seen,
         active: seen.is_some(),
     };
-    let seen = bach_model::Rect {
-        at: bach_model::Point { x: 0, y: 24 },
-        size: bach_model::Size {
-            width: 960,
-            height: 1056,
-        },
-    };
+    let seen = part(0, 24, 960, 1056);
     let windows = json(&super::windows::line(&[window(Some(seen)), window(None)]));
     let open = json(&super::leaving::open(&[crate::wayland::OpenTold {
         window: 4,
@@ -988,7 +1027,9 @@ fn serve_and_try(control: &mut Control, now: Instant, tried: &mut Vec<Tried>) ->
             tried.push(one.clone());
             Said::Tried(Ok(match one {
                 Tried::Change { saw, .. } => Done::Changed(saw.map(|saw| saw + 1)),
-                Tried::Keep(_) | Tried::Revert(_) | Tried::Profile { .. } => Done::Settled,
+                Tried::Keep(_) | Tried::Revert(_) | Tried::Profile { .. } | Tried::Tablet(_) => {
+                    Done::Settled
+                }
             }))
         }
         _ => "answered\n".to_string().into(),
@@ -1197,6 +1238,52 @@ fn what_is_asked_of_a_profile_is_handed_over_with_the_trial_it_names() {
         "profile save \"a\" \"b\"",
         "profile rename \"a\"",
         "profile forget \"a\"",
+    ] {
+        let mut client = Client::new(&control, &format!("bach-control 1\n{wrong}\n"));
+        tried.clear();
+        for _ in 0..2 {
+            serve_and_try(&mut control, now, &mut tried);
+        }
+        client.line().unwrap();
+        let refused = client.line().unwrap();
+        assert_eq!(refused["refused"]["code"].text(), "unknown", "{wrong}");
+        assert_eq!(tried, []);
+    }
+}
+
+#[test]
+fn what_is_asked_of_a_tablet_is_handed_over_and_anything_else_is_not_known() {
+    use super::tablets::Asked as Of;
+    let tmp = Tmp::new("tablet");
+    let mut control = tmp.control();
+    let now = Instant::now();
+    let mut tried = Vec::new();
+    let mut client = Client::new(&control, "bach-control 1\n");
+    serve_and_try(&mut control, now, &mut tried);
+    client.line().unwrap();
+    client.says("tablet area active\ntablet area 3\ntablet area 3 x=320 y=-1 width=640 height=0\ntablet keep\ntablet revert\n");
+    for _ in 0..5 {
+        serve_and_try(&mut control, now, &mut tried);
+        assert_eq!(client.line().unwrap(), json("{\"done\":{}}"));
+    }
+    let wanted = [
+        Of::Active,
+        Of::Area(3, None),
+        Of::Area(3, Some(part(320, -1, 640, 0))),
+        Of::Keep,
+        Of::Revert,
+    ];
+    assert_eq!(tried, wanted.map(Tried::Tablet));
+    for wrong in [
+        "tablet",
+        "tablet area",
+        "tablet area big",
+        "tablet area 3 x=320",
+        "tablet area 3 320 180 640 400",
+        "tablet area 3 y=180 x=320 width=640 height=400",
+        "tablet area 3 x=320 y=180 width=-640 height=400",
+        "tablet area active x=320 y=180 width=640 height=400",
+        "tablet keep 7",
     ] {
         let mut client = Client::new(&control, &format!("bach-control 1\n{wrong}\n"));
         tried.clear();

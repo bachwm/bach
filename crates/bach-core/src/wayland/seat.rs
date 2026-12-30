@@ -36,7 +36,7 @@ use super::gripped::Grip;
 use super::held::Kind;
 use super::kept::Moved;
 use super::layouts::Layouts;
-use super::pens::{Board, Pen};
+use super::pens::{Board, DrawsOn, Pen};
 use super::regions::hears;
 use super::wishes::Wish;
 use super::wm::{Caught, Held};
@@ -87,6 +87,7 @@ pub(super) struct Hands {
     pub(super) grip: Grip,
     pub(super) touching: Option<(DeviceId, Gesture)>,
     pub(super) tablets: BTreeMap<DeviceId, Board>,
+    pub(super) draws_on: Option<DrawsOn>,
     pub(super) pen: Option<Pen>,
     pub(super) at: Option<InputTime>,
 }
@@ -127,6 +128,7 @@ impl Hands {
             grip: Grip::default(),
             touching: None,
             tablets: BTreeMap::new(),
+            draws_on: None,
             pen: None,
         };
         (hands, said)
