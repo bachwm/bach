@@ -106,11 +106,8 @@ impl Server {
     }
 
     pub fn pen_pressed(&mut self, device: DeviceId, stroke: Stroke, button: u32, down: bool) {
-        let touches = Stroke {
-            touches: true,
-            ..stroke
-        };
-        self.pen_moved(device, touches);
+        let touches = down;
+        self.pen_moved(device, Stroke { touches, ..stroke });
         let mut pairs = BUTTONS.iter();
         let mouse = pairs.find(|(pen, _)| *pen == button);
         self.button(device, mouse.map_or(button, |(_, mouse)| *mouse), down);

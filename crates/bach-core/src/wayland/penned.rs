@@ -514,6 +514,23 @@ fn a_pen_that_only_lies_on_the_tablet_leaves_the_pointer_to_the_mouse() {
 }
 
 #[test]
+fn a_button_let_go_on_a_pen_leaves_the_pointer_where_the_mouse_took_it() {
+    let mut server = server();
+    server.screens(&screen());
+    tablet_comes(&mut server);
+    let mut hand = Hand::new(&mut server, "pen-lets-go");
+    hand.shows(&mut server, 400, 300);
+    let still = stroke((0.5, 0.5), 0.0);
+    server.pen_pressed(TABLET, still.clone(), LOWER, true);
+    server.pointer_by(moved(8.0, 0.0));
+    let before = stands(&server);
+    server.pen_pressed(TABLET, still, LOWER, false);
+    assert_eq!(stands(&server), before);
+    let heard = hand.heard(&mut server);
+    assert_eq!(buttons(&hand, &heard), [(RIGHT, 1), (RIGHT, 0)]);
+}
+
+#[test]
 fn nothing_else_disturbs_a_stroke() {
     let (mut server, mut artist, _) = started("pen-undisturbed");
     hovers(&mut server, (0.5, 0.5));
