@@ -26,7 +26,7 @@ An area across several monitors was the other choice. Monitors side by side are 
 
 - `crates/bach-model/src/tablets.rs` has the share of a monitor, `adapter/driver/tablets.rs` the choice, `kept.rs` the file, `control/tablets.rs` the words on the socket and `wayland/pens.rs` its use. Their tests stand beside them, and `control/speaking.rs` compares the state with `docs/interfaces.md`.
 - An older Bach that finds `format 5` says that the file is of another format and starts without kept changes.
-- Two monitors with the same hardware name cannot be told apart, so neither can be chosen (ADR 0059).
+- Two monitors with the same hardware name cannot be told apart, so neither can be chosen (ADR 0059). An area that was chosen before the second one came waits like that of an unplugged monitor.
 - The state does not say whether a tablet feels pressure. libinput tells that only of a pen that came near.
 - `bachctl` has no command for it.
 

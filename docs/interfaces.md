@@ -455,7 +455,7 @@ All answer `{"done":{}}`. A part is refused with `setting` unless it lies wholly
 
 - **An area counts at once,** so a person can try it before it is kept. Only a stroke that has begun goes on where it began. An area that nobody keeps or reverts stays until Bach ends.
 - **What a person draws keeps its proportions.** To use the whole tablet, give the area the proportions of `width_um` and `height_um`. With any other shape, a strip along two edges of the tablet does nothing.
-- **When the monitor is not there,** the tablet draws on the active monitor until it is back. When the monitor's size on the desktop changes, the area keeps its share of it, and the state tells the new numbers.
+- **When the monitor is not there,** or another one has the same hardware name, the tablet draws on the active monitor until that is over. When the monitor's size on the desktop changes, the area keeps its share of it, and the state tells the new numbers.
 - There is one drawing area for all tablets.
 
 ### Logging out

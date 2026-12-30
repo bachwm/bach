@@ -36,9 +36,12 @@ impl<D: Display> Driver<D> {
 
     pub fn draws_on(&self) -> Option<(PlaceId, Option<DrawingArea>)> {
         let wanted = self.draws_on.as_ref()?;
-        let mut names = self.names.iter();
-        let (place, _) = names.find(|(_, name)| *name == wanted.monitor)?;
-        Some((*place, wanted.area))
+        let mut named = self
+            .names
+            .iter()
+            .filter(|(_, name)| *name == wanted.monitor);
+        let (place, _) = named.next()?;
+        named.next().is_none().then_some((*place, wanted.area))
     }
 
     pub fn area_told(&self) -> (Option<Area>, bool) {

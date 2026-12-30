@@ -118,15 +118,25 @@ fn a_drawing_area_that_is_not_on_its_monitor_is_refused_and_leaves_the_one_befor
         assert_eq!(refused, Err((code, None)), "{part:?}");
         assert_eq!(covers(&bench), Some((2, None)));
     }
+}
 
+#[test]
+fn a_drawing_area_waits_while_two_monitors_have_its_name() {
     let mut alike = Bench::new();
     alike.edids.insert(7, super::super::super::edid(77));
     alike.edids.insert(8, super::super::super::edid(77));
     alike.settle();
     let request = alike.last_look();
-    alike.answer(&request, &BOTH);
+    alike.answer(&request, &PANEL_ALONE);
     alike.settle();
     let first = told_number(&alike, 1);
-    let refused = asks(&mut alike, Asked::Area(first, None));
-    assert_eq!(refused, Err((Code::Ambiguous, None)));
+    let asked = Asked::Area(first, None);
+    assert_eq!(asks(&mut alike, asked), Ok(Done::Settled));
+    assert_eq!(covers(&alike), Some((1, None)));
+
+    rescan(&mut alike, 100, &BOTH);
+    assert_eq!(covers(&alike), None);
+    assert_eq!(asks(&mut alike, asked), Err((Code::Ambiguous, None)));
+    gone_for_good(&mut alike, &PANEL_ALONE);
+    assert_eq!(covers(&alike), Some((1, None)));
 }

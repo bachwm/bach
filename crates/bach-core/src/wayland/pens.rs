@@ -169,7 +169,7 @@ impl Server {
             .draws_on
             .filter(|_| pressed)
             .filter(|on| lit(on).is_some());
-        let chosen = self.hands.draws_on.filter(|on| lit(on).is_some());
+        let chosen = self.hands.draws_on.filter(|on| windows.lights(on.0));
         let active = || windows.active_screen(near).map(|place| (place, None));
         let draws_on = held.or(chosen).or_else(active);
         let Some((on, screen)) = draws_on.and_then(|on| Some((on, lit(&on)?))) else {

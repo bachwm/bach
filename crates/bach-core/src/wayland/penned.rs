@@ -654,12 +654,27 @@ fn another_area_counts_only_after_the_stroke() {
     server.draws_on(half(1));
     draws(&mut server, (0.75, 0.25));
     assert_eq!(stands(&server), (2400.0, 270.0));
-    server.draws_on(None);
     lifts(&mut server, (0.0, 0.0));
     assert_eq!(stands(&server), (1920.0, 180.0));
-    server.draws_on(half(1));
     hovers(&mut server, (0.5, 0.5));
     assert_eq!(stands(&server), (960.0, 360.0));
+}
+
+#[test]
+fn a_chosen_area_waits_from_the_moment_its_monitor_is_unplugged() {
+    let mut server = server();
+    server.screens(&beside());
+    tablet_comes(&mut server);
+    server.draws_on(half(2));
+    for (unplugged, stood) in [
+        (&[][..], (2240.0, 360.0)),
+        (&[2], (640.0, 360.0)),
+        (&[], (2240.0, 360.0)),
+    ] {
+        server.monitors(&[], unplugged);
+        hovers(&mut server, (0.5, 0.5));
+        assert_eq!(stands(&server), stood);
+    }
 }
 
 #[test]
