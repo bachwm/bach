@@ -539,6 +539,7 @@ mod bach {
         }
         folder.put("input/input3/capabilities/sw", "0\n");
         folder.put("input/input4/capabilities/sw", "1 21\n");
+        folder.put("processes/40/cmdline", "gdb\0/usr/bin/bach-power\0");
         folder.put("processes/41/cmdline", "/usr/bin/bach-power\0works\0");
         laptop.standing.lock().unwrap().inhibitors = ["handle-lid-switch", "handle-power-key"]
             .map(|what| {

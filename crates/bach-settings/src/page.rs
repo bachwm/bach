@@ -464,7 +464,8 @@ impl Page {
                 !self.is_off() && !self.rows(list).is_empty()
             }
             Spot::Opens(List::Percents) => self.stands(),
-            Spot::Opens(List::Power(setting)) => self.power.why_not(setting).is_none(),
+            Spot::Opens(List::Power(setting)) => self.power.can_change(setting),
+            Spot::Manage(_) => self.power.knows_what_runs(),
             Spot::Opens(List::Profiles) => !self.rows(List::Profiles).is_empty(),
             Spot::Yes => self.dialog.as_ref().and_then(Dialog::does).is_some(),
             Spot::Opens(List::Mirrors) => self

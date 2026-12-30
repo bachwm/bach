@@ -132,6 +132,10 @@ impl Power {
         self.has("battery")
     }
 
+    pub fn knows_what_runs(&self) -> bool {
+        self.has("runs")
+    }
+
     pub fn is_on(&self) -> bool {
         self.value(&MANAGE) == "yes" && self.told("runs") == "yes"
     }
@@ -176,8 +180,15 @@ impl Power {
     }
 
     pub fn why_not(&self, setting: &Setting) -> Option<&'static str> {
-        let sleeps = setting.name.starts_with("sleep-");
+        let sleeps = match setting.offers {
+            LID => self.value(setting) != "stay-awake",
+            _ => setting.name.starts_with("sleep-"),
+        };
         self.no_sleep().filter(|_| sleeps)
+    }
+
+    pub fn can_change(&self, setting: &Setting) -> bool {
+        setting.offers == LID || self.why_not(setting).is_none()
     }
 
     pub fn lacks(&self) -> bool {

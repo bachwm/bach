@@ -129,10 +129,12 @@ fn what_cannot_work_says_why_and_is_not_offered() {
         ("no logind", Some("no-logind")),
     ] {
         let power = power(&LAPTOP.replace("sleep yes", &format!("sleep {sleep}")));
-        for setting in [&ON_BATTERY, &ON_THE_CHARGER, nearly_empty] {
+        for setting in [&ON_BATTERY, &ON_THE_CHARGER, nearly_empty, lid] {
             assert_eq!(power.why_not(setting), why, "{}", setting.name);
+            let can = why.is_none() || setting == lid;
+            assert_eq!(power.can_change(setting), can, "{}", setting.name);
         }
-        for setting in [&BUTTON, lid, named("battery-low")] {
+        for setting in [&BUTTON, named("battery-low")] {
             assert_eq!(power.why_not(setting), None, "{}", setting.name);
         }
         assert_eq!(power.lacks(), why.is_some());

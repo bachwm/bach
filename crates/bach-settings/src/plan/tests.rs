@@ -552,9 +552,10 @@ fn in_every_language_the_page_of_the_power_fits_and_offers_what_can_work() {
                 all_apart(&plan, board);
                 let opens = |spot: &Spot| matches!(spot, Spot::Opens(_));
                 assert_eq!(plan.order().into_iter().filter(opens).count(), offered);
-                for spot in [Spot::Manage(true), Spot::Manage(false), Spot::Close] {
-                    assert!(plan.area(spot).is_some(), "{spot:?}");
+                for spot in [Spot::Manage(true), Spot::Manage(false)] {
+                    assert_eq!(plan.area(spot).is_some(), !told.is_empty(), "{spot:?}");
                 }
+                assert!(plan.area(Spot::Close).is_some());
             }
         }
     });

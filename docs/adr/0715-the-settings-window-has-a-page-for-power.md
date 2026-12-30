@@ -30,7 +30,7 @@ The window has two pages (ADR 0683), named side by side in its header, beside th
    - What cannot work is grey and says why: the computer cannot sleep, the system forbids it, or it wants a password. A lid can still be told to stay awake there.
    - A lid or a button that is set, and that the system still decides about, says so.
    - The last line of the page then names `bachctl doctor`, which knows what to do.
-5. **One switch says whether Bach manages power.** It is on when `manage` is not `no` and `bach-power` runs. Off writes `manage no`. On writes `manage yes`, starts `bach-power` if the check said that none runs, and, whether it runs or not, adds `autostart "bach-power"` to the person's `wm.kdl` if nothing there starts it.
+5. **One switch says whether Bach manages power.** It is on when `manage` is not `no` and `bach-power` runs. Off writes `manage no`. Nobody can press it before the first check has said whether one runs. On writes `manage yes`, starts `bach-power` if none runs, and, whether it runs or not, adds `autostart "bach-power"` to the person's `wm.kdl` if nothing there starts it.
 6. **The window never makes a `wm.kdl`.** A new one would take the place of the one in `/etc/xdg/bach`, and with it the bar and everything else of `bach-desktop`. When there is none of the person's own, and the one for everybody does not start `bach-power`, the window says that it runs only until the next logout.
 
 ## Consequences

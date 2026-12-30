@@ -57,8 +57,9 @@ fn has_a_lid(inputs: &Path) -> bool {
 
 fn is_the_program(process: &Path) -> bool {
     let line = bach_file::whole(&process.join("cmdline"), MOST_BYTES).unwrap_or_default();
-    let alone = line.strip_suffix(&[0]).map(OsStr::from_bytes);
-    alone.map(Path::new).and_then(Path::file_name) == Some("bach-power".as_ref())
+    let alone = line.strip_suffix(&[0]).filter(|word| !word.contains(&0));
+    let program = alone.map(|word| Path::new(OsStr::from_bytes(word)));
+    program.and_then(Path::file_name) == Some("bach-power".as_ref())
 }
 
 fn runs(processes: &Path, uid: u32) -> bool {
