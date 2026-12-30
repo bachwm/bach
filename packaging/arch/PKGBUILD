@@ -78,6 +78,7 @@ package_bach() {
     'playerctl: the keys for music and films'
     'power-profiles-daemon: a power profile for battery and one for the charger'
     'slurp: to click the screen or the window to share'
+    'upower: stop charging a battery at about 80 percent'
     'waybar: a bar, for which Bach brings a picture of the workspaces'
     'wireplumber: the keys for the volume'
     'xdg-desktop-portal-gtk: file dialogs of sandboxed apps'

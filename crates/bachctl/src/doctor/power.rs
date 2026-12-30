@@ -100,6 +100,42 @@ fn light(files: &Files, told: &str) -> Option<Finding> {
     }
 }
 
+fn limit(machine: &Machine, files: &Files, told: &str) -> Option<Finding> {
+    let settings = files.power.values();
+    let limits = settings.is_some_and(|power| power.manage && power.charge_limit == Some(true));
+    let to = match word(told, "limit-at") {
+        "" | "none" => "in part".to_string(),
+        at => format!("to {at}%"),
+    };
+    let fine = |says| Some(Finding::fine(says).in_short("charging limit"));
+    let (says, fix) = match word(told, "limit") {
+        "on" => return fine(told!("the battery is charged only {to}")),
+        "off" if limits => (
+            "power.kdl limits the charge of the battery, but it is still charged fully",
+            "end bach-power and start it in a terminal; it says why".to_string(),
+        ),
+        "off" => {
+            return fine(told!(
+                "the battery can be charged only {to}; `charge-limit yes` in power.kdl does that"
+            ));
+        }
+        "none" => (
+            "the charge of this battery cannot be limited: UPower finds no way to do it here",
+            "take the line `charge-limit` out of power.kdl".to_string(),
+        ),
+        "no upower" => (
+            "nothing can limit the charge of the battery, since UPower does not answer",
+            machine.installs(&Package::UPower),
+        ),
+        _ => return None,
+    };
+    Some(if limits {
+        Finding::warning(says).fixed_by(fix)
+    } else {
+        Finding::fine(says).in_short("no charging limit")
+    })
+}
+
 struct Handled {
     brief: &'static str,
     by_bach: &'static str,
@@ -230,6 +266,9 @@ pub fn findings(machine: &Machine, files: &Files) -> Vec<Finding> {
         findings.extend(parts(&told));
         findings.extend(profile(machine, files, &told));
         findings.extend(light(files, &told));
+        if word(&told, "battery") != "none" {
+            findings.extend(limit(machine, files, &told));
+        }
         findings.extend((settings.iter()).flat_map(|settings| handled(machine, settings, &told)));
     }
     findings.extend(settings.and_then(|settings| menu(machine, &settings, &told)));

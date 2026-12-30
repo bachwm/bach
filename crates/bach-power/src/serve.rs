@@ -93,6 +93,7 @@ struct Program {
     no_sleep: Option<String>,
     no_profile: Option<String>,
     no_light: Option<String>,
+    no_limit: Option<String>,
     backlight: Backlight,
 }
 
@@ -200,6 +201,7 @@ impl Program {
                 let lit = self.backlight.goes_to(backlights, percent, sets);
                 once(&mut self.no_light, lit, say).is_some()
             }
+            Due::Limit(on) => once(&mut self.no_limit, buses.limits(on), say).is_some(),
             Due::Warn { level, percent } => {
                 let settings = self.rules.settings();
                 let warned = buses.warns((level, percent), &settings, &self.texts, self.shown);
@@ -309,6 +311,7 @@ fn begins(
         no_sleep: None,
         no_profile: None,
         no_light: None,
+        no_limit: None,
         backlight: Backlight::default(),
         texts: Texts::of_the_power(&around.named),
         around,

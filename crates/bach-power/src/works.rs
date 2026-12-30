@@ -95,6 +95,12 @@ pub fn told(classes: &Path, processes: &Path, buses: &Buses, uid: u32) -> String
         true => "yes",
         false => "none",
     };
+    let (limit, limit_at) = match buses.limit() {
+        Ok(Some(limit)) => (if limit.on { "on" } else { "off" }, limit.at),
+        Ok(None) => ("none", None),
+        Err(_) => ("no upower", None),
+    };
+    let limit_at = or_none(limit_at.map(u64::from));
     let lid = if has_a_lid(&classes.join("input")) {
         decides("handle-lid-switch", held, uid)
     } else {
@@ -103,7 +109,7 @@ pub fn told(classes: &Path, processes: &Path, buses: &Buses, uid: u32) -> String
     let button = decides("handle-power-key", held, uid);
     let runs = yes_no(runs(processes, uid));
     format!(
-        "sleep {sleep}\nbattery {battery}\ncharger {charger}\nwatts {watts}\nprofile {profile}\nprofiles {offers}\nbacklight {backlight}\nlid {lid}\nbutton {button}\nruns {runs}"
+        "sleep {sleep}\nbattery {battery}\ncharger {charger}\nwatts {watts}\nprofile {profile}\nprofiles {offers}\nbacklight {backlight}\nlimit {limit}\nlimit-at {limit_at}\nlid {lid}\nbutton {button}\nruns {runs}"
     )
 }
 

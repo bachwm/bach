@@ -300,6 +300,7 @@ fn a_zero_switches_each_thing_off() {
         manage: true,
         profile_on_battery: None,
         profile_on_the_charger: None,
+        charge_limit: None,
         dims_to: 0,
         on_battery_after_minutes: 0,
         on_the_charger_after_minutes: 0,
@@ -403,6 +404,37 @@ fn the_screen_is_dimmed_on_battery_alone_and_only_while_the_file_says_so() {
         assert_eq!(bench.does(true), light(FULL));
         bench.rules.follow(dims(50));
         assert_eq!(bench.does(true), light(50));
+    }
+}
+
+#[test]
+fn the_charge_is_limited_once_and_left_alone_without_the_setting() {
+    let limits = |charge_limit| Power {
+        charge_limit,
+        ..Power::default()
+    };
+    let limit = |on| Some(Due::Limit(on));
+    let mut bench = Bench::new(limits(None));
+    assert_eq!(bench.at(charging(80)), None);
+    bench.rules.follow(limits(Some(true)));
+    assert_eq!(bench.does(false), limit(true));
+    assert_eq!(bench.does(true), None);
+    bench.passes(60);
+    assert_eq!(bench.does(true), limit(true));
+    assert_eq!(bench.at(battery(80)), None);
+    bench.rules.follow(limits(Some(false)));
+    assert_eq!(bench.does(true), limit(false));
+    for nothing in [
+        limits(None),
+        Power {
+            manage: false,
+            ..limits(Some(false))
+        },
+    ] {
+        bench.rules.follow(nothing);
+        assert_eq!(bench.does(true), None);
+        bench.rules.follow(limits(Some(false)));
+        assert_eq!(bench.does(true), limit(false), "it is written again");
     }
 }
 

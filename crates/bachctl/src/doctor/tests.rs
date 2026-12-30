@@ -3523,6 +3523,38 @@ fn a_screen_that_cannot_be_dimmed_is_a_warning_only_when_the_file_dims_it() {
 }
 
 #[test]
+fn a_charge_that_cannot_be_limited_is_a_warning_only_when_the_file_limits_it() {
+    let fake = Fake::healthy();
+    let works = |fake: &Fake, limit: &str| {
+        fake.works(&format!("sleep yes\\nbattery 83\\nlimit {limit}"));
+    };
+    let [none, silent] = [
+        "UPower finds no way to do it here",
+        "since UPower does not answer",
+    ];
+    works(&fake, "on\\nlimit-at 80");
+    fake.finds(POWER, Verdict::Fine, "is charged only to 80%", "");
+    works(&fake, "off\\nlimit-at none");
+    let can = "can be charged only in part; `charge-limit yes`";
+    fake.finds(POWER, Verdict::Fine, can, "");
+    for (verdict, fixes) in [
+        (Verdict::Fine, ["", ""]),
+        (Verdict::Warning, ["`charge-limit` out", "upower"]),
+    ] {
+        works(&fake, "none\\nlimit-at none");
+        fake.finds(POWER, verdict, none, fixes[0]);
+        works(&fake, "no upower\\nlimit-at none");
+        fake.finds(POWER, verdict, silent, fixes[1]);
+        fake.put("/h/.config/bach/power.kdl", "version 1\ncharge-limit yes\n");
+    }
+    works(&fake, "off\\nlimit-at 80");
+    let still = "limits the charge of the battery, but it is still charged fully";
+    fake.finds(POWER, Verdict::Warning, still, "in a terminal");
+    fake.works("sleep yes\\nbattery none\\nlimit no upower");
+    fake.says_nothing_of(silent);
+}
+
+#[test]
 fn a_laptop_that_nobody_watches_is_a_warning_unless_another_program_does() {
     let fake = Fake::healthy();
     fake.works(OF_A_LAPTOP);
