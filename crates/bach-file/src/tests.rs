@@ -1,4 +1,5 @@
 use std::fs;
+use std::os::unix::fs::PermissionsExt;
 use std::sync::atomic::{AtomicU32, Ordering};
 
 use super::*;
@@ -136,4 +137,21 @@ fn a_broken_file_is_told_once_and_changes_nothing() {
     let fine = checks(Some(&file)).unwrap();
     assert!(fine.ends_with("a.kdl: fine"), "{fine}");
     assert_eq!(checks(None).unwrap_err().len(), 1);
+}
+
+#[test]
+fn a_changed_file_is_read_by_the_same_people_as_before() {
+    let home = Home::new();
+    let reader = bach_config::power::read;
+    let changes = || {
+        let more = |text: &str| format!("{text}battery-low 30\n");
+        fs::write(home.file(), "version 1\n").unwrap();
+        edits(&home.file(), reader, more).unwrap();
+        fs::metadata(home.file()).unwrap().permissions().mode() & 0o777
+    };
+    changes();
+    for mode in [0o600, 0o640, 0o664] {
+        fs::set_permissions(home.file(), PermissionsExt::from_mode(mode)).unwrap();
+        assert_eq!(changes(), mode, "{mode:o}");
+    }
 }

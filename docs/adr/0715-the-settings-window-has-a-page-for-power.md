@@ -27,10 +27,10 @@ The window has two pages (ADR 0683), named side by side in its header, beside th
    | `runs` | `yes` when a `bach-power` of this person runs |
 
    - What the computer does not have, a battery or a lid, is not on the page.
-   - What cannot work is grey and says why: the computer cannot sleep, the system forbids it, or it wants a password.
+   - What cannot work is grey and says why: the computer cannot sleep, the system forbids it, or it wants a password. A lid can still be told to stay awake there.
    - A lid or a button that is set, and that the system still decides about, says so.
    - The last line of the page then names `bachctl doctor`, which knows what to do.
-5. **One switch says whether Bach manages power.** It is on when `manage` is not `no` and `bach-power` runs. Off writes `manage no`. On writes `manage yes`, starts `bach-power` if it does not run, and adds `autostart "bach-power"` to the person's `wm.kdl` if nothing there starts it.
+5. **One switch says whether Bach manages power.** It is on when `manage` is not `no` and `bach-power` runs. Off writes `manage no`. On writes `manage yes`, starts `bach-power` if the check said that none runs, and, whether it runs or not, adds `autostart "bach-power"` to the person's `wm.kdl` if nothing there starts it.
 6. **The window never makes a `wm.kdl`.** A new one would take the place of the one in `/etc/xdg/bach`, and with it the bar and everything else of `bach-desktop`. When there is none of the person's own, and the one for everybody does not start `bach-power`, the window says that it runs only until the next logout.
 
 ## Consequences
@@ -39,6 +39,11 @@ The window has two pages (ADR 0683), named side by side in its header, beside th
 - The page works also when Bach does not answer.
 - A value that is not in the list, written by hand, is shown and stays until another one is chosen.
 - For the lid and the button, "The system decides" is shown while there is no setting. The way back to it is to take the line out of the file.
+- A changed file keeps who may read it.
+- **Left out,** because each is rare and would need much code:
+  - Mistakes in `wm.kdl` that only `bach-wm` itself notices, such as a key that does not exist, do not keep the window from adding its line. The line counts once the mistake is gone.
+  - When a settings file is taken away, the programs that run go on with what it said, as before. The page shows what counts after their next start.
+  - Every `autostart` line with `bach-power` in one of its words counts as a line that starts it, also `bach-power check`.
 - `runs` looks for a process called `bach-power` without arguments. One that was started under another name is not seen.
 - On a screen narrower than 1316 units the window is drawn a little smaller than before.
 - The painter works out every place for the whole picture and only then moves it onto the part that it draws anew. Before, the rounding differed between the two, and the edge of a letter could be a quarter of a dot off.

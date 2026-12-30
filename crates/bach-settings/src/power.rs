@@ -17,6 +17,7 @@ const PROGRAM: &str = "bach-power";
 const ASKS_EVERY: Duration = Duration::from_secs(5);
 const ASKS_AGAIN: Duration = Duration::from_secs(2);
 const ANSWERS_SOON: Duration = Duration::from_millis(50);
+const NOT_THERE: &str = "runs no";
 const NO_HOME: &str = "neither XDG_CONFIG_HOME nor HOME is set to a full path";
 const NO_LOGIN: &str = "without a wm.kdl of yours, bach-power runs only until you log out";
 
@@ -175,7 +176,7 @@ impl Power {
     }
 
     pub fn why_not(&self, setting: &Setting) -> Option<&'static str> {
-        let sleeps = setting.name.starts_with("sleep-") || setting.offers == LID;
+        let sleeps = setting.name.starts_with("sleep-");
         self.no_sleep().filter(|_| sleeps)
     }
 
@@ -234,6 +235,7 @@ pub struct Keeper {
     defaults: Vec<PathBuf>,
     path: Option<OsString>,
     asks: Option<JoinHandle<Works>>,
+    is_too_old: bool,
     asks_at: Instant,
 }
 
@@ -248,6 +250,7 @@ impl Keeper {
                 .collect(),
             path: named("PATH"),
             asks: None,
+            is_too_old: false,
             asks_at: now,
         };
         keeper.asks();
@@ -265,7 +268,7 @@ impl Keeper {
         let mut program = self.program();
         self.asks = Some(thread::spawn(move || {
             let output = program.arg("works").output();
-            let told = output.map(|output| output.stdout).unwrap_or_default();
+            let told = output.map_or_else(|_| NOT_THERE.into(), |output| output.stdout);
             works(&String::from_utf8_lossy(&told))
         }));
     }
@@ -273,7 +276,8 @@ impl Keeper {
     pub fn hears(&mut self, shown: bool, now: Instant) -> Option<Works> {
         if let Some(asks) = self.asks.take_if(|asks| asks.is_finished()) {
             self.asks_at = self.asks_at.max(now + ASKS_AGAIN);
-            return asks.join().ok();
+            let is_too_old = std::mem::take(&mut self.is_too_old);
+            return asks.join().ok().filter(|_| !is_too_old);
         }
         if shown && self.asks.is_none() && now >= self.asks_at {
             self.asks_at = now + ASKS_EVERY;
@@ -327,7 +331,6 @@ impl Keeper {
         edits(&own.join(file), reader, |text| {
             with_value(text, setting.name, value)
         })?;
-        let runs = power.told("runs") == "yes";
         let mut hopes = |name: &str, answer: &str| {
             if let Some(told) = power.works.get_mut(name) {
                 *told = answer.to_owned();
@@ -338,17 +341,19 @@ impl Keeper {
         } else if *setting == BUTTON {
             hopes("button", "bach");
         }
-        self.asks = None;
+        self.is_too_old = self.asks.is_some();
         self.asks_at = now + ASKS_AGAIN;
-        if *setting != MANAGE || value != "yes" || runs {
+        if *setting != MANAGE || value != "yes" {
             return Ok(());
         }
-        let mut program = self.program();
-        program.stdout(Stdio::null()).stderr(Stdio::null());
-        let started = program.process_group(0).spawn();
-        let mut started = started.map_err(|error| format!("{PROGRAM}: {error}"))?;
-        thread::spawn(move || started.wait());
-        power.works.insert("runs".to_owned(), "yes".to_owned());
+        if power.told("runs") == "no" {
+            let mut program = self.program();
+            program.stdout(Stdio::null()).stderr(Stdio::null());
+            let started = program.process_group(0).spawn();
+            let mut started = started.map_err(|error| format!("{PROGRAM}: {error}"))?;
+            thread::spawn(move || started.wait());
+            power.works.insert("runs".to_owned(), "yes".to_owned());
+        }
         self.starts_at_login(&own.join("wm.kdl"))
     }
 

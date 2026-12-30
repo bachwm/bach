@@ -62,6 +62,18 @@ fn names(power: &Power) -> Vec<&'static str> {
     settings.map(|setting| setting.name).collect()
 }
 
+fn hears(keeper: &mut Keeper, now: Instant) -> Works {
+    let begun = Instant::now();
+    loop {
+        assert!(keeper.wakes_at(false, now).is_some());
+        assert!(begun.elapsed() < Duration::from_secs(20));
+        if let Some(told) = keeper.hears(false, now) {
+            return told;
+        }
+        thread::sleep(Duration::from_millis(2));
+    }
+}
+
 fn named(name: &str) -> &'static Setting {
     all().find(|setting| setting.name == name).unwrap()
 }
@@ -117,16 +129,19 @@ fn what_cannot_work_says_why_and_is_not_offered() {
         ("no logind", Some("no-logind")),
     ] {
         let power = power(&LAPTOP.replace("sleep yes", &format!("sleep {sleep}")));
-        for setting in [&ON_BATTERY, &ON_THE_CHARGER, nearly_empty, lid] {
+        for setting in [&ON_BATTERY, &ON_THE_CHARGER, nearly_empty] {
             assert_eq!(power.why_not(setting), why, "{}", setting.name);
         }
-        assert_eq!(power.why_not(&BUTTON), None);
-        assert_eq!(power.why_not(named("battery-low")), None);
+        for setting in [&BUTTON, lid, named("battery-low")] {
+            assert_eq!(power.why_not(setting), None, "{}", setting.name);
+        }
         assert_eq!(power.lacks(), why.is_some());
         let speech = Speech::named(|_| None);
-        let grey = power.rows(&speech, &BUTTON).into_iter();
-        let grey: Vec<String> = grey.filter(|row| !row.can).map(|row| row.label).collect();
-        assert_eq!(grey, why.map(|_| "Sleep").as_slice());
+        for setting in [&BUTTON, lid] {
+            let grey = power.rows(&speech, setting).into_iter();
+            let grey: Vec<String> = grey.filter(|row| !row.can).map(|row| row.label).collect();
+            assert_eq!(grey, why.map(|_| "Sleep").as_slice());
+        }
     }
 }
 
@@ -222,8 +237,13 @@ fn a_choice_changes_one_value_of_one_file() {
     let why = sets(&mut power, &BUTTON, "ask").unwrap_err();
     assert!(why.contains("config.kdl:2:14"), "{why}");
     assert_eq!(home.holds("config.kdl").as_deref(), Some(wrong));
-    let older = keeper.wakes_at(false, now);
-    assert_eq!(older, None, "an answer from before the click is not taken");
+    let begun = Instant::now();
+    while keeper.wakes_at(false, now).is_some() {
+        assert!(begun.elapsed() < Duration::from_secs(20));
+        let older = keeper.hears(false, now);
+        assert_eq!(older, None, "an answer from before the click is not taken");
+        thread::sleep(Duration::from_millis(2));
+    }
     let homeless = Keeper::named(|_| None, now).sets(&mut power, &BUTTON, "ask", now);
     assert_eq!(homeless, Err(NO_HOME.to_owned()));
 }
@@ -247,14 +267,31 @@ fn switched_on_it_runs_at_once_and_after_each_login() {
         default.inspect(|text| home.put("etc/bach/wm.kdl", text));
         let mut keeper = home.keeper(PROGRAMS);
         let mut power = power(&LAPTOP.replace("runs yes", "runs no"));
-        let done = keeper.sets(&mut power, &MANAGE, "yes", now);
-        assert_eq!(done, wanted.map_err(str::to_owned));
+        for _ in 0..2 {
+            let done = keeper.sets(&mut power, &MANAGE, "yes", now);
+            assert_eq!(done, wanted.map_err(str::to_owned));
+            keeper.looks(&mut power);
+            assert!(power.is_on());
+            assert_eq!(home.holds("wm.kdl").as_deref(), after);
+            assert_eq!(keeper.sets(&mut power, &MANAGE, "no", now), Ok(()));
+        }
+    }
+}
+
+#[test]
+fn one_that_runs_or_may_run_is_not_started_again_and_is_there_after_the_next_login() {
+    let line = format!("{IN_WM}\nautostart \"bach-power\"\n");
+    for (told, on) in [(LAPTOP, true), ("", false)] {
+        let home = Home::new();
+        home.put("own/bach/wm.kdl", IN_WM);
+        let mut keeper = home.keeper("/nowhere");
+        let mut power = power(told);
+        power.set.insert("manage", "no".to_owned());
+        let done = keeper.sets(&mut power, &MANAGE, "yes", Instant::now());
+        assert_eq!(done, Ok(()));
         keeper.looks(&mut power);
-        assert!(power.is_on());
-        assert_eq!(home.holds("wm.kdl").as_deref(), after);
-        assert_eq!(keeper.sets(&mut power, &MANAGE, "no", now), Ok(()));
-        assert_eq!(keeper.sets(&mut power, &MANAGE, "yes", now), Ok(()));
-        assert_eq!(home.holds("wm.kdl").as_deref(), after, "it runs already");
+        assert_eq!(power.is_on(), on);
+        assert_eq!(home.holds("wm.kdl").as_ref(), Some(&line));
     }
 }
 
@@ -262,8 +299,11 @@ fn switched_on_it_runs_at_once_and_after_each_login() {
 fn where_bach_power_is_missing_the_switch_says_so() {
     let home = Home::new();
     let mut keeper = home.keeper(&home.0.display().to_string());
-    let mut power = Power::default();
     let now = Instant::now();
+    let mut power = Power {
+        works: hears(&mut keeper, now),
+        ..Power::default()
+    };
     let why = keeper.sets(&mut power, &MANAGE, "yes", now).unwrap_err();
     assert!(why.starts_with("bach-power: "), "{why}");
     keeper.looks(&mut power);
@@ -275,15 +315,7 @@ fn the_check_is_asked_at_the_start_and_again_only_while_the_page_is_open() {
     let home = Home::new();
     let mut keeper = home.keeper(PROGRAMS);
     let begun = Instant::now();
-    let told = loop {
-        assert!(keeper.wakes_at(false, begun).is_some());
-        assert!(begun.elapsed() < Duration::from_secs(20));
-        if let Some(told) = keeper.hears(false, begun) {
-            break told;
-        }
-        thread::sleep(Duration::from_millis(2));
-    };
-    assert_eq!(told, works(LAPTOP));
+    assert_eq!(hears(&mut keeper, begun), works(LAPTOP));
     assert_eq!(keeper.wakes_at(false, begun), None);
     let next = keeper.wakes_at(true, begun).unwrap();
     assert!(next > begun);

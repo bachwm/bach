@@ -1,6 +1,7 @@
 use std::ffi::OsString;
 use std::fs::{self, File};
 use std::io::{self, ErrorKind, Read as _, Write as _};
+use std::os::unix::fs::OpenOptionsExt as _;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
@@ -101,9 +102,14 @@ fn saves(path: &Path, text: &str) -> io::Result<()> {
         fs::create_dir_all(folder)?;
     }
     let new = path.with_extension(format!("kdl.{}", std::process::id()));
-    let mut file = File::create_new(&new)?;
+    let old = fs::metadata(&path).map(|old| old.permissions());
+    let mode = if old.is_ok() { 0o600 } else { 0o666 };
+    let mut fresh = File::options();
+    fresh.write(true).create_new(true).mode(mode);
+    let mut file = fresh.open(&new)?;
     let written = file.write_all(text.as_bytes());
-    let saved = written.and_then(|()| fs::rename(&new, &path));
+    let kept = written.and_then(|()| old.map_or(Ok(()), |old| file.set_permissions(old)));
+    let saved = kept.and_then(|()| fs::rename(&new, &path));
     if saved.is_err() {
         let _ = fs::remove_file(&new);
     }

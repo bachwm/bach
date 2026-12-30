@@ -528,7 +528,7 @@ fn in_every_language_the_page_of_the_power_fits_and_offers_what_can_work() {
         (LAPTOP, 9),
         (&on_the_charger, 9),
         (&kept, 9),
-        (&cannot_sleep, 4),
+        (&cannot_sleep, 6),
         (&stopped, 4),
         (DESKTOP, 3),
         ("", 2),

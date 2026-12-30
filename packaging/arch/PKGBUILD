@@ -54,6 +54,7 @@ package_bach() {
   pkgdesc='A Wayland compositor and window manager that keeps your windows whatever happens to your monitors'
   depends=(
     glibc
+    hicolor-icon-theme
     libEGL.so=1-64
     libgcc
     libinput.so
