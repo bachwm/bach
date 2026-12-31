@@ -10,6 +10,7 @@ pub mod plan;
 pub mod power;
 mod program;
 mod sheets;
+pub mod tablet;
 pub mod told;
 mod wheel;
 pub mod words;

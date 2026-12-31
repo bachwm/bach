@@ -280,15 +280,48 @@ pub fn on_trial(state: &State, speech: &Speech) -> Vec<String> {
     lines.collect()
 }
 
-pub fn needs(speech: &Speech, state: &State, profile: &Profile) -> String {
-    let named = |name: &String| {
-        let mut known = state.monitors.iter();
-        let known = known.find(|one| one.name == *name || one.given.as_ref() == Some(name));
-        known.map_or_else(
-            || made(name).unwrap_or_else(|| name.clone()),
-            |known| title(speech, state, known),
-        )
+fn named(speech: &Speech, state: &State, name: &str) -> String {
+    let mut known = state.monitors.iter();
+    let known = known.find(|one| one.name == name || one.given.as_deref() == Some(name));
+    known.map_or_else(
+        || made(name).unwrap_or_else(|| name.to_owned()),
+        |known| title(speech, state, known),
+    )
+}
+
+pub fn drawing_area(speech: &Speech, state: &State) -> String {
+    let tablets = state.tablets.as_ref();
+    let Some(area) = tablets.and_then(|tablets| tablets.area.as_ref()) else {
+        return speech.text("active-monitor");
     };
+    let there = area.monitor.and_then(|id| state.monitor(id));
+    match there.filter(|monitor| monitor.on_the_desk().is_some()) {
+        None => {
+            let name = named(speech, state, &area.name);
+            speech.about("active-until", "screen", &name)
+        }
+        Some(monitor) if area.part => {
+            speech.about("part-of", "screen", &title(speech, state, monitor))
+        }
+        Some(monitor) => title(speech, state, monitor),
+    }
+}
+
+pub fn centimetres(speech: &Speech, (width, height): (u32, u32)) -> String {
+    let written = |side: u32| {
+        let millimetres = side.saturating_add(500) / 1000;
+        let (whole, part) = (millimetres / 10, millimetres % 10);
+        speech.numbers.written(&format!("{whole}.{part}"))
+    };
+    let sides = [
+        ("width", written(width).into()),
+        ("height", written(height).into()),
+    ];
+    speech.texts.with("centimetres", sides)
+}
+
+pub fn needs(speech: &Speech, state: &State, profile: &Profile) -> String {
+    let named = |name: &String| named(speech, state, name);
     let names: Vec<String> = profile.monitors.iter().map(named).collect();
     let names = speech.texts.list(&names);
     match profile.monitors.len() {

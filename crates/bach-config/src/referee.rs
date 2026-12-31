@@ -271,6 +271,7 @@ fn random_node(dice: &mut Dice, depth: usize, out: &mut String) -> Node {
         name,
         at: 0,
         entries,
+        opens: None,
         children,
     }
 }
@@ -365,6 +366,7 @@ fn unplaced(nodes: &[Node]) -> Vec<Node> {
                     at: 0,
                 })
                 .collect(),
+            opens: None,
             children: node.children.as_deref().map(unplaced),
         })
         .collect()

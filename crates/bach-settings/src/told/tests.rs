@@ -247,3 +247,56 @@ fn the_main_screen_is_read_and_an_older_bach_need_not_tell_it() {
     told["state"]["main"] = json!({"id": 5});
     assert_eq!(State::read(&told.to_string()), None);
 }
+
+pub fn with_tablets(mut told: Value, all: &[Value], area: Value) -> Value {
+    told["state"]["tablets"] = json!({"all": all, "area": area, "kept": true});
+    told
+}
+
+pub fn intuos() -> Value {
+    json!({"name": "Wacom Intuos S Pen", "width_um": 152_000, "height_um": 95_000})
+}
+
+pub fn part_of(monitor: Option<u64>, name: &str) -> Value {
+    let part = json!({"x": 320, "y": 180, "width": 640, "height": 400});
+    json!({"monitor": monitor, "name": name, "part": part})
+}
+
+#[test]
+fn the_tablets_are_read_and_an_older_bach_need_not_tell_them() {
+    let from = PAGE.find("{\"state\":{").unwrap();
+    let shown = &PAGE[from..];
+    let state = State::read(&shown[..shown.find("```").unwrap()]).unwrap();
+    assert_eq!(state.tablets.unwrap().all.len(), 1);
+    let two = told(vec![big(), side()]);
+    assert_eq!(read(&two).tablets, None);
+    let mut bare = intuos();
+    bare["height_um"] = Value::Null;
+    let area = part_of(Some(5), "DEL-P2414H-42XY");
+    let whole = with_tablets(two, &[intuos(), bare], area);
+    let tablet = |size| Tablet {
+        name: "Wacom Intuos S Pen".to_owned(),
+        size,
+    };
+    let area = DrawsOn {
+        monitor: Some(5),
+        name: "DEL-P2414H-42XY".to_owned(),
+        part: true,
+    };
+    let wanted = Tablets {
+        all: vec![tablet(Some((152_000, 95_000))), tablet(None)],
+        area: Some(area),
+    };
+    assert_eq!(read(&whole).tablets, Some(wanted));
+    for (at, name) in [
+        ("", "all"),
+        ("", "area"),
+        ("/all/0", "name"),
+        ("/area", "part"),
+    ] {
+        let mut told = whole.clone();
+        let there = told.pointer_mut(&format!("/state/tablets{at}")).unwrap();
+        there.as_object_mut().unwrap().remove(name);
+        assert_eq!(State::read(&told.to_string()), None, "{at}/{name}");
+    }
+}

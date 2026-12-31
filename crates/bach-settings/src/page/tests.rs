@@ -5,7 +5,7 @@ use bach_theme::BUILT_IN;
 use super::*;
 use crate::power::tests::{LAPTOP, power};
 use crate::power::{BUTTON, ON_BATTERY};
-use crate::told::tests::{big, lap, read, side, told, with_profiles};
+use crate::told::tests::{big, intuos, lap, read, side, told, with_profiles, with_tablets};
 
 fn page(told: &Value) -> (Page, Instant) {
     let now = Instant::now();
@@ -538,4 +538,32 @@ fn the_power_page_and_its_open_list_stay_when_bach_is_gone() {
         (page.focus, &page.power),
         (Some(Spot::Row(0)), &power(LAPTOP))
     );
+}
+
+#[test]
+fn the_tablet_page_turns_the_tablet_and_opens_the_picker_only_when_a_tablet_is_there() {
+    let bare = told(vec![big()]);
+    let none = with_tablets(bare.clone(), &[], Value::Null);
+    let one = with_tablets(bare.clone(), &[intuos()], Value::Null);
+    for (told, can) in [(bare, false), (none, false), (one, true)] {
+        let (mut page, now) = page(&told);
+        page.press(Spot::Tab(Tab::Tablet), now);
+        page.trouble = Some("the picker failed before".to_owned());
+        assert_eq!(page.press(Spot::Select, now), None);
+        assert_eq!(page.trouble, None);
+        assert_eq!((page.selects, page.can(Spot::Select)), (can, can));
+        for left_handed in [true, false] {
+            page.press(Spot::LeftHanded(left_handed), now);
+            assert_eq!(page.turns.take(), Some(left_handed));
+        }
+    }
+}
+
+#[test]
+fn the_tablet_page_keeps_the_hand_when_bach_is_gone() {
+    let (mut page, now) = page(&told(vec![big()]));
+    page.press(Spot::Tab(Tab::Tablet), now);
+    page.hand.left_handed = true;
+    page.is_lost("lost-silent");
+    assert_eq!((page.tab, page.hand.left_handed), (Tab::Tablet, true));
 }

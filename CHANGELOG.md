@@ -19,6 +19,7 @@ Newest version first. New settings are named, because an older Bach does not kno
 - Pens on drawing tablets work. A drawing app hears how hard the pen presses, how it leans and which end of it you use; every other app takes the pen for a mouse. The tablet covers the monitor you are working on.
 - `bach-tablet` chooses where on your screens a drawing tablet draws. Drag a frame over the place, move it, or click a window or an empty monitor; the pen draws there at once. Enter keeps it, also after a restart, and Escape goes back. The frame always has the proportions of your tablet. It has no key by itself: `bind "Mod+p" run "bach-tablet"` in the `keys` block of `wm.kdl` gives it one.
 - The buttons on a drawing tablet can press keys, such as Ctrl+z, or Shift for as long as you hold the button. The new block `tablet` in `config.kdl` says what each `button` presses, and `left-handed yes` in it is for a tablet that lies the other way round.
+- The settings window has a page "Pen tablet". It shows which drawing tablet Bach sees and where its pen draws, and a button there opens `bach-tablet` to choose another place. A switch is for a tablet that lies the other way round, for the left hand.
 
 ## 0.2.0
 

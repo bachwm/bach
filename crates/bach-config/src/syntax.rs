@@ -34,6 +34,7 @@ pub(crate) struct Node {
     pub name: String,
     pub at: usize,
     pub entries: Vec<Entry>,
+    pub opens: Option<usize>,
     pub children: Option<Vec<Node>>,
 }
 
@@ -715,6 +716,7 @@ pub(crate) fn parse(text: &str) -> Result<Vec<Node>, Fault> {
                     name: name.0,
                     at: name.1,
                     entries: Vec::new(),
+                    opens: None,
                     children: None,
                 },
                 off,
@@ -778,6 +780,7 @@ pub(crate) fn parse(text: &str) -> Result<Vec<Node>, Fault> {
                     ));
                 }
                 pending.blocks = true;
+                pending.node.opens = Some(token.at);
                 pending.node.children = Some(Vec::new());
                 frame.current = Some(pending);
                 open(&mut frames, false, token.at)?;

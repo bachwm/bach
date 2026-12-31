@@ -8,9 +8,11 @@ use bach_theme::BUILT_IN;
 use crate::page::{Key, Worn};
 use crate::power::all;
 use crate::power::tests::{DESKTOP, LAPTOP, power};
-use crate::told::tests::{big, lap, read, side, told, with_main, with_profiles};
+use crate::told::tests::{
+    big, intuos, lap, part_of, read, side, told, with_main, with_profiles, with_tablets,
+};
 
-const EACH: [Tab; 3] = [Tab::Displays, Tab::Colours, Tab::Power];
+const EACH: [Tab; 4] = [Tab::Displays, Tab::Colours, Tab::Power, Tab::Tablet];
 
 fn faces() -> Faces {
     Faces::built_in().unwrap()
@@ -208,8 +210,9 @@ fn without_bach_or_without_a_screen_the_window_says_so() {
     page.hears(read(&told(vec![])), now);
     let plan = plan(&page, &faces(), WIDE, now);
     assert!(says(&plan, "No screen is plugged in"));
-    let [displays, colours, power] = EACH.map(Spot::Tab);
-    assert_eq!(plan.order(), [displays, colours, power, Spot::Close]);
+    let [displays, colours, power, tablet] = EACH.map(Spot::Tab);
+    let close = Spot::Close;
+    assert_eq!(plan.order(), [displays, colours, power, tablet, close]);
 }
 
 #[test]
@@ -224,12 +227,12 @@ fn the_window_can_be_closed_over_a_question_but_the_keys_answer_that_first() {
     }
     let (page, now) = page(&with_profiles(told(vec![big(), side()]), None));
     let order = |board| plan(&page, &faces(), board, now).order();
-    let [displays, colours, power] = EACH.map(Spot::Tab);
+    let [displays, colours, power, tablet] = EACH.map(Spot::Tab);
     let (profiles, close) = (Spot::Opens(List::Profiles), Spot::Close);
-    let wide = [displays, colours, power, profiles, close];
-    assert_eq!(order(WIDE)[..5], wide);
-    let narrow = [profiles, displays, colours, power, close];
-    assert_eq!(order(NARROW)[..5], narrow);
+    let wide = [displays, colours, power, tablet, profiles, close];
+    assert_eq!(order(WIDE)[..6], wide);
+    let narrow = [profiles, displays, colours, power, tablet, close];
+    assert_eq!(order(NARROW)[..6], narrow);
 }
 
 fn on_the_board(plan: &Plan, board: (f32, f32)) {
@@ -616,6 +619,92 @@ fn the_power_page_names_what_does_not_work_and_who_helps() {
     page.saved = Some(Ok("power.kdl"));
     let saved = shown(&page);
     assert!(says(&saved, "Saved in power.kdl.") && !says(&saved, "a mistake"));
+}
+
+fn at_the_tablet(told: &Value, speech: &Rc<Speech>) -> (Page, Instant) {
+    let now = Instant::now();
+    let mut page = Page::with(Rc::clone(speech));
+    page.hears(read(told), now);
+    page.press(Spot::Tab(Tab::Tablet), now);
+    (page, now)
+}
+
+#[test]
+fn in_every_language_the_page_of_the_tablet_fits_and_offers_what_can_be_done() {
+    let faces = faces();
+    let two = told(vec![big(), side()]);
+    let long = "A Drawing Tablet With an Unusually Long Name, Pen and Touch";
+    let long = json!({"name": long, "width_um": null, "height_um": null});
+    let part = part_of(Some(3), "DEL-S3221QS-ABC1");
+    let away = part_of(None, "GSM-LG-ULTRAGEAR-WITH-A-VERY-LONG-NAME-0042");
+    let states = [
+        (two.clone(), false),
+        (with_tablets(two.clone(), &[], Value::Null), false),
+        (with_tablets(two.clone(), &[intuos()], part), true),
+        (with_tablets(two, &[intuos(), long], away), true),
+    ];
+    in_each_language_and_layout(|speech, board| {
+        for (told, can) in &states {
+            let (mut page, now) = at_the_tablet(told, speech);
+            for trouble in [None, Some("config.kdl:2 ".repeat(40))] {
+                page.hand.trouble = trouble;
+                let plan = plan(&page, &faces, board, now);
+                fits(&plan, &faces, board);
+                all_apart(&plan, board);
+                assert_eq!(plan.area(Spot::Select).is_some(), *can);
+                let hands = [true, false].map(Spot::LeftHanded);
+                assert!(hands.iter().all(|spot| plan.area(*spot).is_some()));
+            }
+        }
+    });
+}
+
+#[test]
+fn the_tablet_is_drawn_in_its_own_proportions_and_named() {
+    let faces = faces();
+    let english = Rc::new(Speech::named(|_| None));
+    let sizes = [
+        (json!(152_000), json!(95_000), 1.6, "15.2 by 9.5 cm"),
+        (json!(100_000), json!(125_000), 0.8, "10.0 by 12.5 cm"),
+        (json!(0), json!(95_000), 0.5, "0.0 by 9.5 cm"),
+        (Value::Null, Value::Null, 1.6, "Wacom"),
+    ];
+    for (width, height, wanted, said) in sizes {
+        let one = json!({"name": "Wacom Intuos S Pen", "width_um": width, "height_um": height});
+        let told = with_tablets(told(vec![big()]), &[one], Value::Null);
+        let (page, now) = at_the_tablet(&told, &english);
+        let plan = plan(&page, &faces, WIDE, now);
+        let mut shapes = plan.shapes.iter();
+        let feels = shapes.find_map(|shape| match shape {
+            Shape::Plate { area, edge, .. } if *edge == Edge::Glow(2.0) => Some(*area),
+            _ => None,
+        });
+        let feels = feels.unwrap();
+        let ratio = feels.width / feels.height;
+        assert!((ratio - wanted).abs() < 0.001, "{ratio} {wanted}");
+        assert!(says(&plan, "Wacom Intuos S Pen") && says(&plan, said));
+        assert!(feels.width <= BODY.0 && feels.height <= BODY.1);
+    }
+}
+
+#[test]
+fn the_tablet_page_says_why_nothing_can_be_chosen() {
+    let faces = faces();
+    let bare = told(vec![big()]);
+    let none = with_tablets(bare.clone(), &[], Value::Null);
+    let english = Rc::new(Speech::named(|_| None));
+    let said = |page: &Page, wanted| says(&plan(page, &faces, WIDE, Instant::now()), wanted);
+    let (older, _) = at_the_tablet(&bare, &english);
+    assert!(said(&older, "Bach was updated") && said(&older, "Log out once"));
+    let (mut none, _) = at_the_tablet(&none, &english);
+    assert!(said(&none, "No drawing tablet is plugged in"));
+    assert!(said(&none, "Is yours plugged in?"));
+    none.hand.trouble = Some("config.kdl:3:17 is wrong".to_owned());
+    assert!(said(&none, "config.kdl:3:17"));
+    none.trouble = Some("bach-tablet: not there".to_owned());
+    assert!(said(&none, "bach-tablet: not there"));
+    none.is_lost("lost-no-session");
+    assert!(said(&none, "None is running here"));
 }
 
 #[test]

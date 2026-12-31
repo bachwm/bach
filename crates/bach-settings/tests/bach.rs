@@ -516,6 +516,36 @@ mod bach {
     }
 
     #[test]
+    fn the_tablet_page_turns_the_tablet_and_says_that_the_picker_is_missing() {
+        let mut stage = Stage::new();
+        let config = stage.control.path.with_extension("config");
+        stage.clicks(On::Tab(Tab::Tablet));
+        stage.page.press(On::Tab(Tab::Tablet), Instant::now());
+        stage.page.under = Some(On::Tab(Tab::Tablet));
+        stage.reads("a Bach that tells nothing about tablets");
+        stage.hears(|state| {
+            let tablet =
+                json!({"name": "Wacom Intuos S Pen", "width_um": 152_000, "height_um": 95_000});
+            state["tablets"] = json!({"all": [tablet], "area": null, "kept": true});
+        });
+        stage.reads("the tablet");
+        stage.clicks(On::LeftHanded(true));
+        stage.page.under = Some(On::LeftHanded(true));
+        stage.page.hand.left_handed = true;
+        stage.page.saved = Some(Ok("config.kdl"));
+        stage.reads("the tablet lies the other way round");
+        let saved = fs::read_to_string(config.join("bach/config.kdl")).unwrap();
+        assert_eq!(saved, "version 1\ntablet {\n    left-handed yes\n}\n");
+        stage.clicks(On::Select);
+        stage.page.under = Some(On::Select);
+        stage.page.saved = None;
+        let why = std::io::Error::from_raw_os_error(2);
+        stage.page.trouble = Some(format!("bach-tablet: {why}"));
+        stage.reads("the picker is not there");
+        fs::remove_dir_all(&config).unwrap();
+    }
+
+    #[test]
     fn a_size_is_chosen_from_the_list() {
         let mut stage = Stage::new();
         stage.clicks(On::Opens(List::Sizes));

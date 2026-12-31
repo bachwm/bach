@@ -7,13 +7,13 @@ pub const LAPTOP: &str =
     "sleep yes\nbattery 64\ncharger no\nwatts 9\nlid bach\nbutton bach\nruns yes";
 pub const DESKTOP: &str =
     "sleep yes\nbattery none\ncharger yes\nwatts none\nlid none\nbutton system\nruns yes";
-const PROGRAMS: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/bin");
+pub const PROGRAMS: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/bin");
 const IN_WM: &str = "version 1\nautostart \"waybar\"\n";
 
-struct Home(PathBuf);
+pub struct Home(pub PathBuf);
 
 impl Home {
-    fn new() -> Self {
+    pub fn new() -> Self {
         static HOMES: AtomicU32 = AtomicU32::new(0);
         let number = HOMES.fetch_add(1, Ordering::Relaxed);
         let name = format!("bach-settings-power-{}-{number}", std::process::id());
@@ -22,23 +22,26 @@ impl Home {
         Self(home)
     }
 
-    fn keeper(&self, programs: &str) -> Keeper {
-        let named = |name: &str| match name {
+    pub fn named(&self, programs: &str) -> impl Fn(&str) -> Option<OsString> {
+        |name| match name {
             "XDG_CONFIG_HOME" => Some(self.0.join("own").into()),
             "XDG_CONFIG_DIRS" => Some(self.0.join("etc").into()),
             "PATH" => Some(programs.into()),
             _ => None,
-        };
-        Keeper::named(named, Instant::now())
+        }
     }
 
-    fn put(&self, name: &str, text: &str) {
+    fn keeper(&self, programs: &str) -> Keeper {
+        Keeper::named(self.named(programs), Instant::now())
+    }
+
+    pub fn put(&self, name: &str, text: &str) {
         let path = self.0.join(name);
         fs::create_dir_all(path.parent().unwrap()).unwrap();
         fs::write(path, text).unwrap();
     }
 
-    fn holds(&self, name: &str) -> Option<String> {
+    pub fn holds(&self, name: &str) -> Option<String> {
         fs::read_to_string(self.0.join("own/bach").join(name)).ok()
     }
 }

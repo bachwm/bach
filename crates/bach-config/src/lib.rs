@@ -1469,19 +1469,37 @@ pub fn value_in(text: &str, name: &str) -> Option<String> {
     }
 }
 
+fn replaced(text: &str, nodes: &[Node], name: &str, value: &str) -> Option<String> {
+    let node = nodes.iter().find(|node| node.name == name)?;
+    let Entry { at, .. } = node.entries.first()?;
+    let mut text = text.to_owned();
+    text.replace_range(*at..syntax::after_the_value(&text, *at), value);
+    Some(text)
+}
+
+fn with_line(text: &str, line: &str) -> String {
+    let ends = if text.ends_with('\n') { "" } else { "\n" };
+    format!("{text}{ends}{line}\n")
+}
+
 pub fn with_value(text: &str, name: &str, value: &str) -> String {
     let nodes = syntax::parse(text).unwrap_or_default();
-    let node = nodes.iter().find(|node| node.name == name);
-    let mut text = text.to_owned();
-    if let Some(Entry { at, .. }) = node.and_then(|node| node.entries.first()) {
-        text.replace_range(*at..syntax::after_the_value(&text, *at), value);
-        return text;
-    }
-    if !text.ends_with('\n') {
-        text.push('\n');
-    }
-    text.push_str(&format!("{name} {value}\n"));
-    text
+    let replaced = replaced(text, &nodes, name, value);
+    replaced.unwrap_or_else(|| with_line(text, &format!("{name} {value}")))
+}
+
+pub fn with_value_in(text: &str, block: &str, name: &str, value: &str) -> String {
+    let nodes = syntax::parse(text).unwrap_or_default();
+    let line = format!("    {name} {value}");
+    let Some(found) = nodes.iter().find(|node| node.name == block) else {
+        return with_line(text, &format!("{block} {{\n{line}\n}}"));
+    };
+    let children = found.children.as_deref().unwrap_or_default();
+    replaced(text, children, name, value).unwrap_or_else(|| {
+        let (before, after) = text.split_at(found.opens.map_or(text.len(), |at| at + 1));
+        let ends = if after.starts_with('\n') { "" } else { "\n" };
+        format!("{before}\n{line}{ends}{after}")
+    })
 }
 
 pub fn error_at(bytes: &[u8], at: usize, message: impl Into<String>) -> Error {
