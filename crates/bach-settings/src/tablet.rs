@@ -57,26 +57,27 @@ impl Keeper {
     }
 
     pub fn selects(&mut self) {
-        let mut program = Command::new(PROGRAM);
-        program.envs(self.path.iter().map(|path| ("PATH", path)));
-        program.stdin(Stdio::null()).stderr(Stdio::piped());
-        self.picker = Some(program.spawn());
+        self.failed();
+        if self.picker.is_none() {
+            let mut program = Command::new(PROGRAM);
+            program.envs(self.path.iter().map(|path| ("PATH", path)));
+            self.picker = Some(program.stdin(Stdio::null()).spawn());
+        }
     }
 
     pub fn failed(&mut self) -> Option<String> {
-        let runs = |picker: &mut io::Result<Child>| {
-            let picker = picker.as_mut().map(Child::try_wait);
-            matches!(picker, Ok(Ok(None)))
-        };
-        let ended = self.picker.take_if(|picker| !runs(picker))?;
-        match ended.and_then(Child::wait_with_output) {
-            Ok(ended) if ended.status.success() => None,
-            Ok(ended) => {
-                let said = String::from_utf8_lossy(&ended.stderr);
-                Some(said.trim().lines().next().unwrap_or(PROGRAM).to_owned())
+        let ended = self.picker.take()?.and_then(|mut picker| {
+            let ended = picker.try_wait()?;
+            if ended.is_none() {
+                self.picker = Some(Ok(picker));
             }
-            Err(error) => Some(format!("{PROGRAM}: {error}")),
-        }
+            Ok(ended)
+        });
+        let why = match ended {
+            Ok(ended) => ended.filter(|ended| !ended.success())?.to_string(),
+            Err(error) => error.to_string(),
+        };
+        Some(format!("{PROGRAM}: {why}"))
     }
 }
 

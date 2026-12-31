@@ -6,6 +6,7 @@ use crate::power::tests::{Home, PROGRAMS};
 
 const CONFIG: &str = "own/bach/config.kdl";
 const PICKER: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/picker");
+const OPEN: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/open-picker");
 const BROKEN: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/broken-picker");
 
 #[test]
@@ -56,7 +57,7 @@ fn a_click_on_the_hand_changes_one_value_of_config_kdl() {
 }
 
 #[test]
-fn the_button_starts_the_picker_and_says_why_it_did_not_open() {
+fn the_button_starts_the_picker_and_says_when_it_fails() {
     let home = Home::new();
     let selects = |programs: &str| {
         let mut keeper = Keeper::named(home.named(programs));
@@ -74,7 +75,30 @@ fn the_button_starts_the_picker_and_says_why_it_did_not_open() {
     };
     assert_eq!(selects(PICKER), None);
     let why = selects(BROKEN);
-    assert_eq!(why.as_deref(), Some("bach-tablet: Bach does not answer"));
+    assert_eq!(why.as_deref(), Some("bach-tablet: exit status: 1"));
     let missing = io::Error::from_raw_os_error(2);
     assert_eq!(selects(PROGRAMS), Some(format!("bach-tablet: {missing}")));
+}
+
+fn clicks(keeper: &mut Keeper) -> u32 {
+    keeper.selects();
+    keeper.picker.as_ref().unwrap().as_ref().unwrap().id()
+}
+
+fn closes(keeper: &mut Keeper) {
+    let picker = keeper.picker.as_mut().unwrap().as_mut().unwrap();
+    picker.kill().unwrap();
+    picker.wait().unwrap();
+}
+
+#[test]
+fn a_second_click_starts_another_picker_only_once_the_first_is_closed() {
+    let home = Home::new();
+    let mut keeper = Keeper::named(home.named(OPEN));
+    let (first, second) = (clicks(&mut keeper), clicks(&mut keeper));
+    closes(&mut keeper);
+    let third = clicks(&mut keeper);
+    closes(&mut keeper);
+    assert_eq!(first, second);
+    assert_ne!(first, third);
 }
