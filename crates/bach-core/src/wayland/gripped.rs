@@ -2,7 +2,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 
 use bach_config::wm::{ALT, CTRL, Chord, SHIFT, SUPER};
-use bach_config::{LOCK_KEY, SAFE_MODE_KEYS};
+use bach_config::{Keys, LOCK_KEY, SAFE_MODE_KEYS};
 use bach_model::{DEVICES, DeviceId};
 use smithay::input::keyboard::{Keycode, xkb};
 
@@ -95,6 +95,7 @@ impl fmt::Display for Unusable {
 pub(super) struct Grip {
     held: BTreeMap<DeviceId, BTreeSet<u32>>,
     taken: BTreeSet<(DeviceId, u32)>,
+    pub(super) tablet_buttons: BTreeMap<(DeviceId, u32), Vec<u32>>,
     board: Option<Board>,
     named: Option<Chord>,
     lock_key: LockKey,
@@ -108,7 +109,10 @@ struct Key {
     of_life: u32,
 }
 
+type Laid = BTreeMap<u32, (u32, u32)>;
+
 struct Board {
+    layouts: Vec<Laid>,
     keys: BTreeMap<u32, Key>,
 }
 
@@ -116,11 +120,14 @@ impl Grip {
     pub(super) fn let_go(&mut self) {
         self.held.clear();
         self.taken.clear();
+        self.tablet_buttons.clear();
     }
 
     pub(super) fn gone(&mut self, device: DeviceId) {
         self.held.remove(&device);
         self.taken.retain(|(holder, _)| *holder != device);
+        self.tablet_buttons
+            .retain(|(holder, _), _| *holder != device);
     }
 
     pub(super) fn holds_a_key(&self) -> bool {
@@ -134,6 +141,10 @@ impl Grip {
 
     pub(super) fn forget_the_board(&mut self) {
         self.board = None;
+    }
+
+    pub(super) fn knows_the_board(&self) -> bool {
+        self.board.is_some()
     }
 
     fn presses(&mut self, device: DeviceId, code: u32) -> bool {
@@ -239,7 +250,7 @@ impl Board {
         ))
     }
 
-    fn of(layouts: Vec<BTreeMap<u32, (u32, u32)>>) -> Board {
+    fn of(layouts: Vec<Laid>) -> Board {
         let codes: BTreeSet<u32> = layouts.iter().flat_map(BTreeMap::keys).copied().collect();
         let keys = codes.into_iter().map(|code| {
             let mut key = Key {
@@ -255,9 +266,8 @@ impl Board {
             key.of_life = key.ever;
             (code, key)
         });
-        let mut board = Board {
-            keys: keys.collect(),
-        };
+        let keys = keys.collect();
+        let mut board = Board { layouts, keys };
         board.gives_life_its_modifiers();
         board
     }
@@ -286,6 +296,36 @@ impl Board {
             .get(&code)
             .is_some_and(|key| key.keysyms.contains(&keysym));
         here || (us_place(keysym) == Some(code) && !self.gives(keysym))
+    }
+
+    fn codes(&self, wanted: Keys, layout: usize) -> Option<Vec<u32>> {
+        let modifiers = MODIFIERS.iter().map(|(_, modifier)| *modifier);
+        let modifiers = modifiers.filter(|modifier| wanted.modifiers & modifier != 0);
+        let mut codes: Vec<u32> = modifiers
+            .map(|modifier| self.holds_down(modifier))
+            .collect::<Option<_>>()?;
+        if let Some(keysym) = wanted.keysym {
+            codes.push(self.types(keysym, layout)?);
+        }
+        Some(codes)
+    }
+
+    fn holds_down(&self, modifier: u32) -> Option<u32> {
+        let mut keys = self.keys.iter();
+        let found = keys.find(|(_, key)| key.part_of(modifier) == Some(modifier));
+        found.map(|(code, _)| *code)
+    }
+
+    fn types(&self, keysym: u32, layout: usize) -> Option<u32> {
+        let here = |laid: &Laid| {
+            let found = laid.iter().find(|(_, (given, _))| *given == keysym);
+            found.map(|(code, _)| *code)
+        };
+        let active = self.layouts.get(layout).and_then(here);
+        let letter = char::from_u32(keysym).filter(char::is_ascii_lowercase);
+        active
+            .or_else(|| self.layouts.iter().find_map(here))
+            .or_else(|| letter.and_then(|_| us_place(keysym)))
     }
 
     fn refuses(&self, chord: Chord) -> Option<Why> {
@@ -355,7 +395,7 @@ impl Key {
     }
 }
 
-fn layout_of(keymap: &xkb::Keymap, layout: u32) -> BTreeMap<u32, (u32, u32)> {
+fn layout_of(keymap: &xkb::Keymap, layout: u32) -> Laid {
     let codes = keymap.min_keycode().raw()..=keymap.max_keycode().raw();
     codes
         .filter_map(|raw| {
@@ -423,6 +463,12 @@ impl Server {
             self.carry(own);
         }
         own.is_some()
+    }
+
+    pub(super) fn codes_of(&mut self, wanted: Keys) -> Option<Vec<u32>> {
+        self.learns_the_board();
+        let layout = usize::try_from(self.layout().0).ok()?;
+        self.hands.grip.board.as_ref()?.codes(wanted, layout)
     }
 
     fn learns_the_board(&mut self) {

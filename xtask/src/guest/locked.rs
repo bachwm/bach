@@ -22,6 +22,8 @@ const MISSING_RUN: u64 = 60;
 const BY_HAND_RUN: u64 = 60;
 pub const FOLDER: &str = "/run/bach-vm-lock";
 const LEFT_HANDED: &str = "mouse {\n    left-handed yes\n}\n";
+const TABLET: &str = "tablet {\n    button 1 \"s\"\n}\n";
+const KEY_OF_THE_BUTTON: [&str; 1] = ["31"];
 const LEFT: &str = "272";
 const RIGHT: &str = "273";
 const NO_PROGRAM: &str = "/run/bach-vm-no-such-lock";
@@ -373,6 +375,19 @@ fn a_pen_counts_as_a_mouse(pid: u32) -> Result<(), String> {
     let mut pen = Mouse::as_a_pen()?;
     let when = "after a pen tapped and its lower button was pressed";
     hears_buttons(pid, &mut pen, &[LEFT, RIGHT], when)
+}
+
+fn a_button_of_a_tablet_presses_its_key(bach: &Path, pid: u32) -> Result<(), String> {
+    read_anew(bach, &format!("{}{TABLET}", with_the_test_program()?))?;
+    let wanted = chord(&KEY_OF_THE_BUTTON);
+    let heard = || {
+        said().is_ok_and(|said| {
+            let keys = keys_in(&lines_of(&said, pid));
+            keys.iter().rev().take(wanted.len()).eq(wanted.iter().rev())
+        })
+    };
+    let or = "the lock program did not hear the key of a tablet's first button";
+    Mouse::as_the_buttons_of_a_tablet()?.clicks_until(heard, or)
 }
 
 fn hears_buttons(pid: u32, mouse: &mut Mouse, buttons: &[&str], when: &str) -> Result<(), String> {
@@ -728,6 +743,7 @@ fn lives(bach: &Path, child: &mut Child, last: &mut Option<u32>) -> Result<(), S
     hears_what_is_typed(first, &mut keyboard)?;
     the_mouse_changes_hands(bach, first)?;
     a_pen_counts_as_a_mouse(first)?;
+    a_button_of_a_tablet_presses_its_key(bach, first)?;
     another_is_refused("while the lock program that Bach started holds the lock")?;
     read_anew(bach, NO_LOCK)?;
     another_is_refused("after the `lock` block was taken out of the settings")?;

@@ -82,6 +82,20 @@ impl Stroke {
         })
     }
 
+    pub(super) fn turned_round(self) -> Stroke {
+        let (x, y) = self.at;
+        let axes = AxisFrame {
+            tilt: self.axes.tilt.map(|(x, y)| (-x, -y)),
+            rotation: self.axes.rotation.map(|turn| (turn + 180.0) % 360.0),
+            ..self.axes
+        };
+        Stroke {
+            at: (1.0 - x, 1.0 - y),
+            axes,
+            ..self
+        }
+    }
+
     pub(super) fn merge(&mut self, next: &Stroke) -> bool {
         let same = self.tool == next.tool;
         if same {
@@ -123,7 +137,10 @@ impl Server {
         told.collect()
     }
 
-    pub fn pen_moved(&mut self, device: DeviceId, stroke: Stroke) {
+    pub fn pen_moved(&mut self, device: DeviceId, mut stroke: Stroke) {
+        if self.hands.tablet.left_handed == Some(true) {
+            stroke = stroke.turned_round();
+        }
         self.wm_used();
         self.hold(Held::Pen(device, Some(stroke)));
     }

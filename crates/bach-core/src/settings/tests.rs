@@ -1351,6 +1351,7 @@ fn the_black_box_is_told_which_settings_were_used_where_they_came_from_and_why()
         keyboard: None,
         touchpad: None,
         mouse: None,
+        tablet: None,
         x11_apps: None,
         lid_closed_panel: None,
         lid_closed_on_battery: None,

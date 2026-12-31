@@ -71,7 +71,7 @@ impl Server {
         Some(LayoutsTold { layouts, active })
     }
 
-    fn layout(&self) -> Layout {
+    pub(super) fn layout(&self) -> Layout {
         Layout(self.modifiers().serialized.layout_effective)
     }
 

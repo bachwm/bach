@@ -1,6 +1,6 @@
 use std::collections::{BTreeMap, BTreeSet, HashMap, VecDeque};
 
-use bach_config::Keyboard;
+use bach_config::{Keyboard, Tablet};
 use bach_model::{DEVICES, DeviceId, Heard, Input, PlaceId, PopupId, Position, Time, UNIT};
 use smithay::backend::input::{
     Axis, AxisRelativeDirection, AxisSource, ButtonState, InputBackend, InputTime, KeyState,
@@ -86,6 +86,7 @@ pub(super) struct Hands {
     lock_buttons: BTreeSet<(DeviceId, u32)>,
     pub(super) grip: Grip,
     pub(super) touching: Option<(DeviceId, Gesture)>,
+    pub(super) tablet: Tablet,
     pub(super) tablets: BTreeMap<DeviceId, Board>,
     pub(super) draws_on: Option<DrawsOn>,
     pub(super) pen: Option<Pen>,
@@ -127,6 +128,7 @@ impl Hands {
             keys: BTreeMap::new(),
             grip: Grip::default(),
             touching: None,
+            tablet: Tablet::default(),
             tablets: BTreeMap::new(),
             draws_on: None,
             pen: None,

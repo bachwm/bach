@@ -1,3 +1,4 @@
+use bach_config::Tablet;
 use bach_model::{DeviceId, DrawingArea, PlaceId, Point, Rect, Size};
 use smithay::backend::input::{
     Axis, AxisSource, InputTime, TabletToolCapabilities, TabletToolDescriptor, TabletToolType,
@@ -721,6 +722,49 @@ fn a_tablet_of_another_shape_than_the_monitor_draws_in_true_proportions() {
     server.tablet_added(TABLET, &about, Some((100.0, 100.0)));
     hovers(&mut server, (0.625, 0.625));
     assert_eq!(stands(&server), (800.0, 520.0));
+}
+
+#[test]
+fn a_tablet_for_the_left_hand_draws_as_if_it_lay_the_other_way_round() {
+    let (mut server, mut artist, win) = started("pen-left");
+    let left_handed = |yes| Tablet {
+        left_handed: Some(yes),
+        ..Tablet::default()
+    };
+    server.tablet(Some(&left_handed(true)));
+    hovers(&mut server, (0.45, 0.48));
+    let turned = artist.told(&mut server);
+    server.tablet(Some(&left_handed(false)));
+    server.pen_left(TABLET);
+    artist.told(&mut server);
+    hovers(&mut server, (0.55, 0.52));
+    let straight = artist.told(&mut server);
+    let tilted = |x, y| {
+        move |says: &Says| {
+            if matches!(says, Tilts(..)) {
+                Tilts(x, y)
+            } else {
+                *says
+            }
+        }
+    };
+    assert!(turned.contains(&Comes(win.surface)) && turned.contains(&Tilts(-10.0, 20.0)));
+    let turned: Vec<Says> = turned.iter().map(tilted(10.0, -20.0)).collect();
+    assert_eq!(turned, straight);
+
+    for (turn, wanted) in [(0.0, 180.0), (90.0, 270.0), (180.0, 0.0), (270.0, 90.0)] {
+        let mut stroke = stroke((0.25, 1.0), 0.5);
+        stroke.axes.rotation = Some(turn);
+        let turned = stroke.turned_round();
+        assert_eq!(
+            (turned.at, turned.axes.rotation),
+            ((0.75, 0.0), Some(wanted))
+        );
+        assert_eq!(
+            (turned.axes.pressure, turned.axes.slider),
+            (Some(0.5), None)
+        );
+    }
 }
 
 #[test]

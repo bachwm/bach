@@ -6,7 +6,7 @@ use crate::power::{self, Power};
 use crate::theme::{self, Choice, PARTS, SHADES, Shade};
 use crate::{
     FLIPS, Keyboard, LID_CLOSED_PANELS, LIDS_CLOSED, Manager, Mode, Mouse, NO_MANAGER, Name,
-    Output, POWER_BUTTONS, Profile, SCALES, SCROLLS, SWITCHES, Settings, TURNS, Touchpad,
+    Output, POWER_BUTTONS, Profile, SCALES, SCROLLS, SWITCHES, Settings, TURNS, Tablet, Touchpad,
     UNDER_LOADS, X11_APPS, read,
 };
 
@@ -73,6 +73,7 @@ fn the_template_of_config_kdl_shows_every_setting() {
         keyboard,
         touchpad,
         mouse,
+        tablet,
         x11_apps,
         lid_closed_panel,
         lid_closed_on_battery,
@@ -208,6 +209,20 @@ fn the_template_of_config_kdl_shows_every_setting() {
         ("acceleration", acceleration.is_some()),
         ("left-handed", left_handed.is_some()),
         ("the mouse's natural-scroll", natural_scroll.is_some()),
+    ]);
+    let Tablet {
+        left_handed,
+        buttons,
+    } = tablet.unwrap();
+    let alone = |with_a_key: bool| {
+        buttons
+            .values()
+            .any(|keys| keys.keysym.is_some() == with_a_key)
+    };
+    shows(&[
+        ("the tablet's left-handed", left_handed == Some(false)),
+        ("button", alone(true)),
+        ("a button with modifiers alone", alone(false)),
     ]);
 
     let Lock {

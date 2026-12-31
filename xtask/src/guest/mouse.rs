@@ -42,6 +42,22 @@ for line in sys.stdin:
             os.write(pen, struct.pack("llHHi", 0, 0, kind, code, value))
         time.sleep(0.05)
 "#;
+const TABLET_BUTTONS: &str = r#"
+import fcntl, os, struct, sys, time
+buttons = os.open("/dev/uinput", os.O_WRONLY)
+for kind in (1, 3):
+    fcntl.ioctl(buttons, 0x40045564, kind)
+for button in (256, 257, 331):
+    fcntl.ioctl(buttons, 0x40045565, button)
+for axis in (0, 1):
+    fcntl.ioctl(buttons, 0x401c5504, struct.pack("HHiiiiii", axis, 0, 0, 0, 1, 0, 0, 0))
+fcntl.ioctl(buttons, 0x405c5503, struct.pack("HHHH80sI", 3, 1, 2, 1, b"Bach test tablet buttons", 0))
+fcntl.ioctl(buttons, 0x5501)
+for line in sys.stdin:
+    for down in (1, 0):
+        os.write(buttons, struct.pack("llHHi", 0, 0, 1, 256, down) + struct.pack("llHHi", 0, 0, 0, 0, 0))
+        time.sleep(0.05)
+"#;
 const HEARD_WITHIN: Duration = Duration::from_secs(8);
 const AGAIN_AFTER: Duration = Duration::from_millis(500);
 
@@ -58,6 +74,10 @@ impl Mouse {
 
     pub fn as_a_pen() -> Result<Mouse, String> {
         Mouse::made_by("pen", PEN)
+    }
+
+    pub fn as_the_buttons_of_a_tablet() -> Result<Mouse, String> {
+        Mouse::made_by("tablet buttons", TABLET_BUTTONS)
     }
 
     fn made_by(name: &'static str, script: &str) -> Result<Mouse, String> {
