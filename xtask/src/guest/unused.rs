@@ -234,6 +234,7 @@ fn open_while_away(bach: &Path) -> Result<(), String> {
 }
 
 fn locks_while_away(bach: &Path, keyboard: &mut Keyboard) -> Result<u32, String> {
+    let asks = Mover::start(&["--still", "--idle"])?;
     keyboard.press(&A_LETTER)?;
     let used = Instant::now();
     let when = "nobody used the machine for a minute while another console was shown";
@@ -242,10 +243,13 @@ fn locks_while_away(bach: &Path, keyboard: &mut Keyboard) -> Result<u32, String>
     switch(other)?;
     let away = seat_given_up(bach).and_then(|()| {
         sleep(AWAY_FIRST);
-        open_while_away(bach)
+        open_while_away(bach)?;
+        asks.says(mover::UNUSED, "another console was shown for a while")
     });
     switch(home)?;
     away.and_then(|()| seat_taken_back(bach))?;
+    asks.says(mover::IN_USE, "the console came back")?;
+    drop(asks);
     switch(other)?;
     let away = seat_given_up(bach)
         .and_then(|()| {

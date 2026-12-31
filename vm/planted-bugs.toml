@@ -1333,6 +1333,19 @@ replace = """    fn idle_check(&mut self, now: Instant) {
         }"""
 
 [[bug]]
+name = "after a while on another console idle tools act at once on coming back"
+file = "crates/bach-core/src/backend/tty.rs"
+says = "the console came back, an app that asks whether the machine is used heard"
+first = "--unused"
+find = """
+        self.in_use.screens_begin_anew(now);
+        if let Some(server) = self.server.as_mut() {
+            server.stirred(now);
+        }"""
+replace = """
+        self.in_use.screens_begin_anew(now);"""
+
+[[bug]]
 name = "coming back from another console counts as use"
 file = "crates/bach-core/src/backend/tty.rs"
 says = "nobody used the machine for a minute while another console was shown: the lock program that Bach starts did not hold the lock"
