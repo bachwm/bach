@@ -3168,6 +3168,10 @@ fn a_value_in_a_block_is_changed_and_nothing_else_in_the_file() {
             "version 1\r\ntablet { }\r\n",
             "version 1\r\ntablet {\n    left-handed yes\n }\r\n",
         ),
+        (
+            "version 1\ntablet /- { left-handed no; } /* { */ {\n    button 1 \"a\"\n}\n",
+            "version 1\ntablet /- { left-handed no; } /* { */ {\n    left-handed yes\n    button 1 \"a\"\n}\n",
+        ),
     ] {
         let changed = |text: &str| with_value_in(text, "tablet", "left-handed", "yes");
         assert_eq!(changed(before), after);

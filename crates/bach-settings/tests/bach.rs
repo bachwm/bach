@@ -516,7 +516,7 @@ mod bach {
     }
 
     #[test]
-    fn the_tablet_page_turns_the_tablet_and_starts_the_picker() {
+    fn the_tablet_page_turns_the_tablet_and_says_that_the_picker_is_missing() {
         let mut stage = Stage::new();
         let config = stage.control.path.with_extension("config");
         stage.clicks(On::Tab(Tab::Tablet));

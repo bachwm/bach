@@ -1,8 +1,12 @@
+use std::thread;
+use std::time::{Duration, Instant};
+
 use super::*;
 use crate::power::tests::{Home, PROGRAMS};
 
 const CONFIG: &str = "own/bach/config.kdl";
 const PICKER: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/picker");
+const BROKEN: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/broken-picker");
 
 #[test]
 fn the_file_says_for_which_hand_the_tablet_lies_and_a_mistake_changes_nothing() {
@@ -52,10 +56,25 @@ fn a_click_on_the_hand_changes_one_value_of_config_kdl() {
 }
 
 #[test]
-fn the_button_starts_the_picker_and_says_so_where_that_is_missing() {
+fn the_button_starts_the_picker_and_says_why_it_did_not_open() {
     let home = Home::new();
-    let selects = |programs: &str| Keeper::named(home.named(programs)).selects();
-    assert_eq!(selects(PICKER), Ok(()));
-    let why = selects(PROGRAMS).unwrap_err();
-    assert!(why.starts_with("bach-tablet: "), "{why}");
+    let selects = |programs: &str| {
+        let mut keeper = Keeper::named(home.named(programs));
+        assert_eq!(keeper.failed(), None);
+        keeper.selects();
+        let begun = Instant::now();
+        while begun.elapsed() < Duration::from_secs(10) {
+            let failed = keeper.failed();
+            if keeper.picker.is_none() {
+                return failed;
+            }
+            thread::sleep(Duration::from_millis(2));
+        }
+        panic!("the picker does not end");
+    };
+    assert_eq!(selects(PICKER), None);
+    let why = selects(BROKEN);
+    assert_eq!(why.as_deref(), Some("bach-tablet: Bach does not answer"));
+    let missing = io::Error::from_raw_os_error(2);
+    assert_eq!(selects(PROGRAMS), Some(format!("bach-tablet: {missing}")));
 }

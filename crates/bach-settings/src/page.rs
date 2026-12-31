@@ -569,6 +569,7 @@ impl Page {
             }
             Spot::Select => {
                 self.selects = self.can(spot);
+                self.trouble = None;
                 None
             }
             Spot::Screen(id) => {

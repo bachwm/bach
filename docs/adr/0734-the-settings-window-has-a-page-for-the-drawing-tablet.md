@@ -24,7 +24,7 @@ The most common trouble with a tablet is that Linux takes it for a mouse. Then B
 
 ## Consequences
 
-- `crates/bach-settings/src/tablet.rs` reads and changes the file and starts `bach-tablet`, which it looks for in its `PATH`. Where that program is missing, the last line of the page says so. `bach-config` finds and changes a value inside a block.
+- `crates/bach-settings/src/tablet.rs` reads and changes the file and starts `bach-tablet`, which it looks for in its `PATH`. Where that program is missing or fails, the last line of the page says why. `bach-config` finds and changes a value inside a block.
 - In the narrow window the names of the pages are drawn a little smaller, so that four of them fit beside the list of profiles in each language.
 - Left out: whether the pen feels pressure, which is known only once it comes near; how many buttons the tablet has; a picture for each of several tablets, which are named together.
 - **Tests.** The page fits in three languages on both boards, with a Bach that tells nothing, without a tablet, with one and with two. The whole program, against Bach's Wayland server, changes `left-handed` in the file and says that the picker is missing.

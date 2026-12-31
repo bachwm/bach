@@ -1,7 +1,7 @@
 use std::ffi::OsString;
+use std::io;
 use std::path::PathBuf;
-use std::process::{Command, Stdio};
-use std::thread;
+use std::process::{Child, Command, Stdio};
 
 use bach_config::with_value_in;
 use bach_file::{edits, understood};
@@ -20,6 +20,7 @@ pub struct Hand {
 pub struct Keeper {
     file: Option<PathBuf>,
     path: Option<OsString>,
+    picker: Option<io::Result<Child>>,
 }
 
 impl Keeper {
@@ -28,6 +29,7 @@ impl Keeper {
         Keeper {
             file: folder.map(|folder| folder.join("bach").join(FILE)),
             path: named("PATH"),
+            picker: None,
         }
     }
 
@@ -54,13 +56,27 @@ impl Keeper {
         })
     }
 
-    pub fn selects(&self) -> Result<(), String> {
+    pub fn selects(&mut self) {
         let mut program = Command::new(PROGRAM);
         program.envs(self.path.iter().map(|path| ("PATH", path)));
-        let started = program.stdin(Stdio::null()).spawn();
-        let mut started = started.map_err(|error| format!("{PROGRAM}: {error}"))?;
-        thread::spawn(move || started.wait());
-        Ok(())
+        program.stdin(Stdio::null()).stderr(Stdio::piped());
+        self.picker = Some(program.spawn());
+    }
+
+    pub fn failed(&mut self) -> Option<String> {
+        let runs = |picker: &mut io::Result<Child>| {
+            let picker = picker.as_mut().map(Child::try_wait);
+            matches!(picker, Ok(Ok(None)))
+        };
+        let ended = self.picker.take_if(|picker| !runs(picker))?;
+        match ended.and_then(Child::wait_with_output) {
+            Ok(ended) if ended.status.success() => None,
+            Ok(ended) => {
+                let said = String::from_utf8_lossy(&ended.stderr);
+                Some(said.trim().lines().next().unwrap_or(PROGRAM).to_owned())
+            }
+            Err(error) => Some(format!("{PROGRAM}: {error}")),
+        }
     }
 }
 

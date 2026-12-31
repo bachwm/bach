@@ -548,7 +548,9 @@ fn the_tablet_page_turns_the_tablet_and_opens_the_picker_only_when_a_tablet_is_t
     for (told, can) in [(bare, false), (none, false), (one, true)] {
         let (mut page, now) = page(&told);
         page.press(Spot::Tab(Tab::Tablet), now);
+        page.trouble = Some("the picker failed before".to_owned());
         assert_eq!(page.press(Spot::Select, now), None);
+        assert_eq!(page.trouble, None);
         assert_eq!((page.selects, page.can(Spot::Select)), (can, can));
         for left_handed in [true, false] {
             page.press(Spot::LeftHanded(left_handed), now);

@@ -229,6 +229,11 @@ impl Program {
             }
             if self.page.tab == Tab::Tablet {
                 self.tablet.looks(&mut self.page.hand);
+                if let Some(why) = self.tablet.failed() {
+                    says(&why);
+                    self.page.saved = None;
+                    self.page.trouble = Some(why);
+                }
             }
             if self.theme.looks(says) || self.page.tab == Tab::Colours {
                 self.painter.wears(self.theme.colours_of(Part::Settings));
@@ -337,12 +342,8 @@ impl Program {
             let saved = self.tablet.turns(left_handed);
             self.is_saved(tablet::FILE, saved);
         }
-        if std::mem::take(&mut self.page.selects)
-            && let Err(why) = self.tablet.selects()
-        {
-            says(&why);
-            self.page.saved = None;
-            self.page.trouble = Some(why);
+        if std::mem::take(&mut self.page.selects) {
+            self.tablet.selects();
         }
         self.looks_at = now;
         let (Some(does), Some(bach)) = (does, &mut self.bach) else {

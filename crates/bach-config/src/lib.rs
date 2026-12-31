@@ -1496,9 +1496,7 @@ pub fn with_value_in(text: &str, block: &str, name: &str, value: &str) -> String
     };
     let children = found.children.as_deref().unwrap_or_default();
     replaced(text, children, name, value).unwrap_or_else(|| {
-        let mut opens = text.match_indices('{').map(|(at, _)| at + 1);
-        let inside = opens.find(|at| *at > found.at).unwrap_or(text.len());
-        let (before, after) = text.split_at(inside);
+        let (before, after) = text.split_at(found.opens.map_or(text.len(), |at| at + 1));
         let ends = if after.starts_with('\n') { "" } else { "\n" };
         format!("{before}\n{line}{ends}{after}")
     })
