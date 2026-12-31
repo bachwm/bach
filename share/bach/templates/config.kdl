@@ -324,8 +324,9 @@ version 1
 // While the screens are dark, the button only lights them. While the session
 // is locked, `ask` means `sleep`. Without this line the menu opens too, unless
 // the system's own settings (`HandlePowerKey` in logind.conf) name something
-// else than to shut down: then that counts. With it, only this line counts,
-// and the system's setting for a long press does not.
+// else than to shut down: then that counts. Bach reads them when you log in.
+// While Bach has the button, the system's setting for a long press does not
+// count.
 
 /-power-button ask
 

@@ -211,6 +211,10 @@ impl Power {
         !self.value(setting).is_empty() && self.told(holds) == "system"
     }
 
+    pub fn has_the_lid(&self) -> bool {
+        self.told("lid") == "bach"
+    }
+
     pub fn is_on_the_charger(&self) -> bool {
         self.told("charger") == "yes"
     }
