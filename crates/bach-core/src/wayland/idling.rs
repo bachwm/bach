@@ -91,6 +91,7 @@ fn an_idle_tool_hears_when_nobody_used_the_seat_for_its_time_and_when_someone_di
     server.stirred(start + 4 * SECOND);
     assert_eq!(told(&mut hand, &mut server, short), [RESUMED]);
     server.stirred(start + 5 * SECOND);
+    server.idle_check(start + 6 * SECOND, &SHOWN);
     assert!(told(&mut hand, &mut server, short).is_empty());
     server.idle_check(start + 7 * SECOND, &SHOWN);
     assert_eq!(told(&mut hand, &mut server, short), [IDLED]);

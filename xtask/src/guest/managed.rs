@@ -15,9 +15,9 @@ use super::delayed::keys_are_told_on_the_screen;
 use super::keyboard::Keyboard;
 use super::lock_screen::{another_takes_the_place_of, in_a_folder_of_its_own};
 use super::{
-    App, BLACK_BOX, Drew, Ending, Lock, NO_BUS, POLL, RUNTIME, SOCKET, answered_with, bachctl,
-    drew, ended, finish, forget_layouts, freeze, lines_of, plug, say, send, session, whole,
-    write_settings, x11,
+    App, BLACK_BOX, Drew, Ending, Lock, NO_BUS, POLL, RUNTIME, SETTLE, SOCKET, answered_with,
+    bachctl, drew, ended, finish, forget_layouts, freeze, lines_of, plug, say, send, session,
+    whole, write_settings, x11,
 };
 use crate::locker;
 use crate::mover::{ASK, SEEN};
@@ -378,6 +378,15 @@ impl Mover {
 
     pub(super) fn process(&self) -> u32 {
         self.child.id()
+    }
+
+    pub(super) fn says(&self, wanted: &str, when: &str) -> Result<(), String> {
+        match self.lines.recv_timeout(SETTLE) {
+            Ok(line) if line == wanted => Ok(()),
+            said => Err(format!(
+                "{when}, an app that asks whether the machine is used heard {said:?}, not {wanted:?}"
+            )),
+        }
     }
 
     fn is_seen(&mut self) -> Result<(), String> {
