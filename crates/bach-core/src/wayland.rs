@@ -144,6 +144,8 @@ mod sharp;
 #[cfg(test)]
 mod stand_ins;
 #[cfg(test)]
+mod tablet_areas;
+#[cfg(test)]
 mod veils;
 #[cfg(test)]
 mod wm_borders;

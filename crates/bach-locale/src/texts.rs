@@ -19,6 +19,7 @@ const ENGLISH: Language = Language {
     overview: include_str!("../texts/en/overview.ftl"),
     screenshot: include_str!("../texts/en/screenshot.ftl"),
     logout: include_str!("../texts/en/logout.ftl"),
+    tablet: include_str!("../texts/en/tablet.ftl"),
 };
 const LANGUAGES: [Language; 3] = [
     ENGLISH,
@@ -32,6 +33,7 @@ const LANGUAGES: [Language; 3] = [
         overview: include_str!("../texts/ru/overview.ftl"),
         screenshot: include_str!("../texts/ru/screenshot.ftl"),
         logout: include_str!("../texts/ru/logout.ftl"),
+        tablet: include_str!("../texts/ru/tablet.ftl"),
     },
     Language {
         name: "he",
@@ -43,6 +45,7 @@ const LANGUAGES: [Language; 3] = [
         overview: include_str!("../texts/he/overview.ftl"),
         screenshot: include_str!("../texts/he/screenshot.ftl"),
         logout: include_str!("../texts/he/logout.ftl"),
+        tablet: include_str!("../texts/he/tablet.ftl"),
     },
 ];
 
@@ -56,6 +59,7 @@ struct Language {
     overview: &'static str,
     screenshot: &'static str,
     logout: &'static str,
+    tablet: &'static str,
 }
 
 type Bundle = FluentBundle<FluentResource>;
@@ -93,6 +97,10 @@ impl Texts {
 
     pub fn of_the_logout(given: impl Fn(&str) -> Option<OsString>) -> Self {
         Self::of(given, |language| vec![language.logout])
+    }
+
+    pub fn of_the_tablet(given: impl Fn(&str) -> Option<OsString>) -> Self {
+        Self::of(given, |language| vec![language.tablet])
     }
 
     fn of(

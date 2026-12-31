@@ -11,4 +11,5 @@ fn its_name_and_version_come_first() {
         assert_eq!(told.lines().count(), 2, "{told}");
     };
     says(env!("CARGO_BIN_EXE_bach-screenshot"), "bach-screenshot");
+    says(env!("CARGO_BIN_EXE_bach-tablet"), "bach-tablet");
 }

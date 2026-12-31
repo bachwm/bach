@@ -36,7 +36,7 @@ file() {
 
 puts_bach() {
   program bach bach-crab bach-guard bach-lock bach-logout bach-power bach-screenshot bach-settings \
-    bach-theme bach-wm bach-wm-autoname bach-xwayland-satellite bachctl
+    bach-tablet bach-theme bach-wm bach-wm-autoname bach-xwayland-satellite bachctl
   install -Dm755 share/login/bach-login-start -t "$to/usr/bin"
   install -Dm755 target/release/libbach_map.so -t "$to/usr/lib/bach"
   file usr/share/bach/icons share/bach/icons/*

@@ -37,6 +37,7 @@ fn each_language_has_every_text_with_the_same_values() {
             (language.power, ENGLISH.power),
             (language.overview, ENGLISH.overview),
             (language.screenshot, ENGLISH.screenshot),
+            (language.tablet, ENGLISH.tablet),
         ] {
             assert!(FluentResource::try_new(own.to_owned()).is_ok());
             assert_eq!(names(own), names(english), "{}", language.name);

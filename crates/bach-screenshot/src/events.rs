@@ -36,6 +36,10 @@ use wayland_protocols::ext::image_copy_capture::v1::client::ext_image_copy_captu
 };
 use wayland_protocols::wp::cursor_shape::v1::client::wp_cursor_shape_device_v1::WpCursorShapeDeviceV1;
 use wayland_protocols::wp::cursor_shape::v1::client::wp_cursor_shape_manager_v1::WpCursorShapeManagerV1;
+use wayland_protocols::wp::tablet::zv2::client::zwp_tablet_manager_v2::ZwpTabletManagerV2;
+use wayland_protocols::wp::tablet::zv2::client::zwp_tablet_seat_v2::{self, ZwpTabletSeatV2};
+use wayland_protocols::wp::tablet::zv2::client::zwp_tablet_tool_v2::{self, ZwpTabletToolV2};
+use wayland_protocols::wp::tablet::zv2::client::zwp_tablet_v2::ZwpTabletV2;
 use wayland_protocols::wp::viewporter::client::wp_viewport::WpViewport;
 use wayland_protocols::wp::viewporter::client::wp_viewporter::WpViewporter;
 use wayland_protocols::xdg::xdg_output::zv1::client::zxdg_output_manager_v1::ZxdgOutputManagerV1;
@@ -58,6 +62,7 @@ delegate_noop!(Program: WpViewporter);
 delegate_noop!(Program: WpViewport);
 delegate_noop!(Program: WpCursorShapeManagerV1);
 delegate_noop!(Program: WpCursorShapeDeviceV1);
+delegate_noop!(Program: ZwpTabletManagerV2);
 delegate_noop!(Program: ZxdgOutputManagerV1);
 delegate_noop!(Program: ZwlrLayerShellV1);
 delegate_noop!(Program: ExtImageCaptureSourceV1);
@@ -67,6 +72,7 @@ delegate_noop!(Program: ExtDataControlManagerV1);
 delegate_noop!(Program: ignore WlShm);
 delegate_noop!(Program: ignore WlOutput);
 delegate_noop!(Program: ignore ExtDataControlOfferV1);
+delegate_noop!(Program: ignore ZwpTabletV2);
 
 macro_rules! hears {
     ($object:ty, $data:ty, $event:ty, $heard:expr) => {
@@ -133,6 +139,7 @@ hears!(
             return;
         };
         match event {
+            zxdg_output_v1::Event::Name { name } => screen.port = name,
             zxdg_output_v1::Event::LogicalPosition { x, y } => {
                 (screen.area.x, screen.area.y) = (x.into(), y.into());
             }
@@ -202,6 +209,48 @@ impl Dispatch<ExtDataControlDeviceV1, ()> for Program {
         ext_data_control_device_v1::EVT_DATA_OFFER_OPCODE => (ExtDataControlOfferV1, ()),
     ]);
 }
+
+impl Dispatch<ZwpTabletSeatV2, ()> for Program {
+    fn event(
+        _: &mut Self,
+        _: &ZwpTabletSeatV2,
+        _: zwp_tablet_seat_v2::Event,
+        (): &(),
+        _: &Connection,
+        _: &QueueHandle<Self>,
+    ) {
+    }
+
+    event_created_child!(Program, ZwpTabletSeatV2, [
+        zwp_tablet_seat_v2::EVT_TABLET_ADDED_OPCODE => (ZwpTabletV2, ()),
+        zwp_tablet_seat_v2::EVT_TOOL_ADDED_OPCODE => (ZwpTabletToolV2, ()),
+    ]);
+}
+
+hears!(
+    ZwpTabletToolV2,
+    (),
+    zwp_tablet_tool_v2::Event,
+    |program, tool, event, (), _| {
+        let Some(choosing) = &mut program.choosing else {
+            return;
+        };
+        match event {
+            zwp_tablet_tool_v2::Event::ProximityIn {
+                serial, surface, ..
+            } => {
+                tool.set_cursor(serial, None, 0, 0);
+                choosing.has_the_pen(match surface.data::<Place>() {
+                    Some(Place::Curtain(screen)) => Some(*screen),
+                    _ => None,
+                });
+            }
+            zwp_tablet_tool_v2::Event::Motion { x, y } => choosing.moves_the_pen((x, y)),
+            zwp_tablet_tool_v2::Event::ProximityOut => choosing.has_the_pen(None),
+            _ => {}
+        }
+    }
+);
 
 hears!(
     WlSeat,

@@ -1,6 +1,8 @@
 pub mod bar;
 pub mod board;
 pub mod card;
+pub mod choice;
+pub mod choosing;
 mod clip;
 pub mod draw;
 mod edit;
@@ -8,13 +10,15 @@ mod events;
 mod hands;
 pub mod hold;
 mod pane;
+pub mod panel;
 pub mod pick;
 pub mod piece;
 mod program;
 mod save;
+mod told;
 mod turn;
 pub mod veil;
 
 pub use bach_look::Faces;
 pub use bach_window::picture;
-pub use program::{run, serves};
+pub use program::{chooses, chooses_over, run, serves};

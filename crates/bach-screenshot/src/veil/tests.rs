@@ -161,3 +161,26 @@ fn what_was_drawn_since_a_sheet_was_filled_is_what_is_filled_again() {
     let last = shows(&veil);
     assert_eq!(veil.changed(Some(&first), &last), Some(veil.whole()));
 }
+
+#[test]
+fn a_clear_veil_lets_the_marked_part_through_and_darkens_the_rest() {
+    let veil = Veil::clear((WIDE, HIGH), 1.0, BUILT_IN.dark).unwrap();
+    assert!(veil.is_clear() && veil.size() == (WIDE, HIGH));
+    let shows = Shows {
+        mark: Some(MARK),
+        stamps: vec![stamp(38, 31, 128), stamp(80, 60, 128)],
+        drawn: 0,
+    };
+    let rows = veil.rows(&shows, 0..HIGH);
+    let at = |x, y| {
+        let at = (y * WIDE + x) as usize * DOT;
+        <[u8; DOT]>::try_from(&rows[at..at + DOT]).unwrap()
+    };
+    assert_eq!(at(0, 0), [0, 0, 0, DARKER]);
+    assert_eq!(at(34, 30), [0; DOT]);
+    assert_eq!(at(30, 30)[3], u8::MAX);
+    let [.., beside] = at(29, 30);
+    assert!(beside > DARKER && beside < u8::MAX, "{beside}");
+    assert_eq!(at(39, 32), [128; DOT]);
+    assert_eq!(at(81, 61), [128, 128, 128, 198]);
+}

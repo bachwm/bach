@@ -1,7 +1,7 @@
 use std::rc::Rc;
 
 use bach_locale::Texts;
-use bach_window::{DOT, Dots, Sheets};
+use bach_window::{DOT, Dots, Sheets, signed};
 use tiny_skia::Pixmap;
 use wayland_client::protocol::wl_buffer::WlBuffer;
 use wayland_client::protocol::wl_shm::{Format, WlShm};
@@ -11,11 +11,12 @@ use wayland_protocols::wp::viewporter::client::wp_viewport::WpViewport;
 use wayland_protocols_wlr::layer_shell::v1::client::zwlr_layer_surface_v1::ZwlrLayerSurfaceV1;
 
 use crate::card::{Card, Does, Stay};
-use crate::draw::Look;
+use crate::draw::{AROUND, Look, Stamp};
 use crate::program::Program;
 use crate::veil::{Shows, Veil};
 
 const ROWS_AT_ONCE: usize = 64;
+const PILL_OFF: f32 = 48.0;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Place {
@@ -113,6 +114,23 @@ impl<T> Drop for Pane<T> {
 }
 
 impl Curtain {
+    pub fn hung(&self) -> Option<Stamp> {
+        let (width, height) = self.veil.size();
+        let bottom = (PILL_OFF - AROUND) * self.unit;
+        self.pill.as_ref().map(|pill| Stamp {
+            picture: Rc::clone(pill),
+            x: (signed(width) - signed(pill.width())) / 2,
+            y: signed(height) - signed(pill.height()) - bottom.round() as i32,
+        })
+    }
+
+    pub fn with_its_pill(&self, here: bool) -> Shows {
+        Shows {
+            stamps: self.hung().filter(|_| here).into_iter().collect(),
+            ..Shows::default()
+        }
+    }
+
     pub fn shows(
         &mut self,
         wanted: Shows,
@@ -124,8 +142,12 @@ impl Curtain {
         let Some((changed, size)) = changed.zip(pane.size) else {
             return Ok(());
         };
-        let sheets = &mut pane.sheets;
-        let Some(sheet) = sheets.free(veil.size(), Format::Xrgb8888, shm, handle)? else {
+        let format = if veil.is_clear() {
+            Format::Argb8888
+        } else {
+            Format::Xrgb8888
+        };
+        let Some(sheet) = pane.sheets.free(veil.size(), format, shm, handle)? else {
             return Ok(());
         };
         if let Some(behind) = veil.changed(sheet.holds.as_ref(), &wanted) {

@@ -16,6 +16,7 @@ const REMEMBERS: usize = 64;
 pub struct Veil {
     bright: Picture,
     dark: Picture,
+    size: (u32, u32),
     unit: f32,
     colours: Colours,
     drawn: VecDeque<Dots>,
@@ -31,7 +32,7 @@ pub struct Shows {
 
 fn mixed(onto: &mut [u8; DOT], [red, green, blue]: [u8; 3], strength: f32) {
     let share = (strength.clamp(0.0, 1.0) * 256.0) as u32;
-    for (part, colour) in onto.iter_mut().zip([blue, green, red]) {
+    for (part, colour) in onto.iter_mut().zip([blue, green, red, u8::MAX]) {
         let sum = u32::from(*part) * (256 - share) + u32::from(colour) * share;
         *part = (sum >> 8) as u8;
     }
@@ -52,6 +53,7 @@ impl Veil {
     pub fn new(bright: Picture, unit: f32, colours: Colours) -> Self {
         let dark = bright.darker(DARKER);
         Self {
+            size: bright.size(),
             bright,
             dark,
             unit,
@@ -59,6 +61,23 @@ impl Veil {
             drawn: VecDeque::new(),
             count: 0,
         }
+    }
+
+    pub fn clear(size: (u32, u32), unit: f32, colours: Colours) -> Option<Self> {
+        let row = |dark: u8| Picture::new(size.0, 1, [0, 0, 0, dark].repeat(size.0 as usize));
+        Some(Self {
+            dark: row(DARKER)?,
+            size,
+            ..Self::new(row(0)?, unit, colours)
+        })
+    }
+
+    pub fn is_clear(&self) -> bool {
+        self.bright.size() != self.size
+    }
+
+    fn row<'a>(&self, of: &'a Picture, y: u32) -> &'a [u8] {
+        of.row(if self.is_clear() { 0 } else { y })
     }
 
     pub fn bright(self) -> Picture {
@@ -85,7 +104,7 @@ impl Veil {
     }
 
     pub fn size(&self) -> (u32, u32) {
-        self.bright.size()
+        self.size
     }
 
     pub fn whole(&self) -> Dots {
@@ -130,7 +149,7 @@ impl Veil {
         let mut all = Vec::with_capacity(rows.len() * long);
         for y in rows {
             let begins = all.len();
-            all.extend_from_slice(self.dark.row(y));
+            all.extend_from_slice(self.row(&self.dark, y));
             let row = all.get_mut(begins..).unwrap_or_default();
             if let Some(mark) = shows.mark {
                 self.marks(row, y, mark);
@@ -152,7 +171,7 @@ impl Veil {
         let inside = y >= mark.y && y < bottom;
         if inside {
             let part = mark.x as usize * DOT..right as usize * DOT;
-            let bright = self.bright.row(y).get(part.clone());
+            let bright = self.row(&self.bright, y).get(part.clone());
             if let (Some(row), Some(bright)) = (row.get_mut(part), bright) {
                 row.copy_from_slice(bright);
             }

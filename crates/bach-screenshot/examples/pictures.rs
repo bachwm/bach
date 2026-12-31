@@ -9,6 +9,7 @@ use bach_look::Faces;
 use bach_screenshot::bar::{Bar, Press, Stands};
 use bach_screenshot::board::{Board, Past};
 use bach_screenshot::card::{Card, Does, Title, in_two_lines};
+use bach_screenshot::choosing::Choosing;
 use bach_screenshot::draw::{Icon, Look, Stamp, label, pill};
 use bach_screenshot::pick::Area;
 use bach_screenshot::picture::Picture;
@@ -88,6 +89,52 @@ fn draws(board: &mut Board, faces: &Faces) {
     board.presses((295.0, 200.0), false, faces);
     board.lets_go(faces);
     board.takes_the_width(Wide::Thickest, faces);
+}
+
+fn over(under: &Picture, rows: &[u8]) -> Option<Picture> {
+    let (width, height) = under.size();
+    let below = (0..height).flat_map(|y| under.row(y).as_chunks::<4>().0);
+    let above = rows.as_chunks::<4>().0.iter();
+    let seen = above
+        .zip(below)
+        .flat_map(|([b, g, r, a], [blue, green, red, _])| {
+            let rest = u32::from(u8::MAX - a);
+            let mixed = |above: &u8, below: &u8| {
+                let below = u32::from(*below) * rest / 255;
+                above.saturating_add(u8::try_from(below).unwrap_or(u8::MAX))
+            };
+            [mixed(b, blue), mixed(g, green), mixed(r, red), 0]
+        });
+    Picture::new(width, height, seen.collect())
+}
+
+fn choosing(look: &Look, language: &str) -> Option<Picture> {
+    let monitor =
+        r#""id":1,"port":"DP-1","shows":{"mode":{"width":1920,"height":1080},"turned":"upright"}"#;
+    let tablet = r#"{"name":"Drawing tablet","width_um":160000,"height_um":100000}"#;
+    let part = r#""part":{"x":300,"y":190,"width":720,"height":450}"#;
+    let state = format!(
+        r#"{{"state":{{"monitors":[{{{monitor}}}],"tablets":{{"all":[{tablet}],"area":{{"monitor":1,{part}}}}}}}}}"#
+    );
+    let windows = r#"{"windows":[{"seen":{"x":1330,"y":130,"width":500,"height":640}}]}"#;
+    let asks = Box::new(move |request: &str| match request {
+        "state" => Some(state.clone()),
+        _ => Some(windows.to_owned()),
+    });
+    let whole = Area {
+        width: SCREEN.0.into(),
+        height: SCREEN.1.into(),
+        ..Area::default()
+    };
+    let texts = Texts::of_the_tablet(|_| Some(language.into()));
+    let screens = [("DP-1".to_owned(), whole)];
+    let mut choosing = Choosing::new(asks, &screens, &look.faces, &texts).ok()?;
+    choosing.has_the_mouse(0, (1500.0, 300.0));
+    choosing.has_the_pen(Some(0));
+    choosing.moves_the_pen((760.0, 330.0));
+    let shows = choosing.wanted(0, (SCREEN, 1.0), look, &texts);
+    let veil = Veil::clear(SCREEN, 1.0, look.colours)?;
+    over(&desktop()?, &veil.rows(&shows, 0..SCREEN.1))
 }
 
 fn main() -> Result<(), Box<dyn Error>> {
@@ -200,6 +247,8 @@ fn main() -> Result<(), Box<dyn Error>> {
         }
         let seen = Picture::new(size.0, size.1, rows).ok_or("no rows")?;
         fs::write(folder.join(format!("card-{name}.png")), seen.png()?)?;
+        let seen = choosing(&look, language).ok_or("no drawing area")?;
+        fs::write(folder.join(format!("tablet-{name}.png")), seen.png()?)?;
     }
     Ok(())
 }

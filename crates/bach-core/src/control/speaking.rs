@@ -84,7 +84,7 @@ fn hd() -> ModeSeen {
     }
 }
 
-fn monitor(place: u64) -> Monitor {
+pub(crate) fn monitor(place: u64) -> Monitor {
     Monitor {
         id: Some(place + 100),
         place: Some(place),
@@ -137,7 +137,7 @@ fn part(x: i32, y: i32, width: u32, height: u32) -> Rect {
     }
 }
 
-fn state() -> State {
+pub(crate) fn state() -> State {
     State {
         monitors: vec![monitor(1)],
         trial: None,

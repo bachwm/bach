@@ -180,6 +180,8 @@ If something looks wrong, run `bachctl doctor` first.
 - [`config.kdl`](share/bach/templates/config.kdl): monitors, keyboard, mouse, touchpad, locking and the window manager to run.
 - [`wm.kdl`](share/bach/templates/wm.kdl): keys, layouts, workspaces, window rules and appearance.
 
+`bach-tablet` chooses where on your screens a drawing tablet draws. Give it a key in `wm.kdl`.
+
 Each has a [template](share/bach/templates) that lists every setting with an explanation. Copy the one you need and uncomment what you want to change.
 
 ## Reliability
@@ -220,7 +222,7 @@ Bach is in public alpha. This is what we work on, in this order. The order can c
 
 - **Virtual screens,** so that you can use your desktop from another device, for example with Sunshine.
 - **Packages for more distributions** than Arch, and a USB stick to try Bach without installing it.
-- **Touchscreens,** and a choice of where on a monitor a pen tablet draws.
+- **Touchscreens.**
 - **Typing Chinese and Japanese.**
 - **Accessibility:** a magnifier, sticky keys and colour filters.
 - **HDR and variable refresh rate.**

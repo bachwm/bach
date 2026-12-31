@@ -27,7 +27,7 @@ struct Drag {
     to: (f64, f64),
 }
 
-const SLIPS: f64 = 4.0;
+pub const SLIPS: f64 = 4.0;
 
 pub struct Pick {
     screens: Vec<Area>,
@@ -43,11 +43,11 @@ impl Area {
         near(self.width, width) && near(self.height, height)
     }
 
-    fn holds(self, (x, y): (f64, f64)) -> bool {
+    pub fn holds(self, (x, y): (f64, f64)) -> bool {
         x >= self.x && y >= self.y && x < self.x + self.width && y < self.y + self.height
     }
 
-    fn within(self, other: Self) -> Option<Self> {
+    pub fn within(self, other: Self) -> Option<Self> {
         let (x, y) = (self.x.max(other.x), self.y.max(other.y));
         let width = (self.x + self.width).min(other.x + other.width) - x;
         let height = (self.y + self.height).min(other.y + other.height) - y;
@@ -127,14 +127,18 @@ impl Pick {
         self.under.unwrap_or(marked)
     }
 
-    fn whole(&self, screen: usize) -> Option<Mark> {
+    pub fn screen_at(&self, at: (f64, f64)) -> Option<usize> {
+        self.screens.iter().position(|area| area.holds(at))
+    }
+
+    pub fn whole(&self, screen: usize) -> Option<Mark> {
         Some(Mark {
             screen,
             area: self.screen(screen)?,
         })
     }
 
-    fn at(&self, screen: usize, (x, y): (f64, f64)) -> Option<(f64, f64)> {
+    pub fn at(&self, screen: usize, (x, y): (f64, f64)) -> Option<(f64, f64)> {
         let area = self.screen(screen)?;
         Some((area.x + x, area.y + y))
     }
