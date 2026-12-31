@@ -95,6 +95,7 @@ impl fmt::Display for Unusable {
 pub(super) struct Grip {
     held: BTreeMap<DeviceId, BTreeSet<u32>>,
     taken: BTreeSet<(DeviceId, u32)>,
+    pub(super) tablet_buttons: BTreeMap<(DeviceId, u32), Vec<u32>>,
     board: Option<Board>,
     named: Option<Chord>,
     lock_key: LockKey,
@@ -119,11 +120,14 @@ impl Grip {
     pub(super) fn let_go(&mut self) {
         self.held.clear();
         self.taken.clear();
+        self.tablet_buttons.clear();
     }
 
     pub(super) fn gone(&mut self, device: DeviceId) {
         self.held.remove(&device);
         self.taken.retain(|(holder, _)| *holder != device);
+        self.tablet_buttons
+            .retain(|(holder, _), _| *holder != device);
     }
 
     pub(super) fn holds_a_key(&self) -> bool {
@@ -137,6 +141,10 @@ impl Grip {
 
     pub(super) fn forget_the_board(&mut self) {
         self.board = None;
+    }
+
+    pub(super) fn knows_the_board(&self) -> bool {
+        self.board.is_some()
     }
 
     fn presses(&mut self, device: DeviceId, code: u32) -> bool {
@@ -314,9 +322,10 @@ impl Board {
             found.map(|(code, _)| *code)
         };
         let active = self.layouts.get(layout).and_then(here);
+        let letter = char::from_u32(keysym).filter(char::is_ascii_lowercase);
         active
             .or_else(|| self.layouts.iter().find_map(here))
-            .or_else(|| us_place(keysym))
+            .or_else(|| letter.and_then(|_| us_place(keysym)))
     }
 
     fn refuses(&self, chord: Chord) -> Option<Why> {

@@ -182,8 +182,8 @@ version 1
     // but without Mod. Shift, Ctrl, Alt and Super also work alone and are held
     // as long as the button is.
     //
-    // To find the numbers, give each button a digit of its own, "1" to "9",
-    // and press them in a text editor.
+    // To find the numbers, give each button a letter of its own, "a", "b" and
+    // so on, and press them in a text editor.
     //
     // Some tablets come with a small keyboard inside, and their buttons type
     // without any of this. Bach cannot change those. Example:

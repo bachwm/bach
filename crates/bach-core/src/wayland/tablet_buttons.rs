@@ -6,7 +6,7 @@ use super::Server;
 impl Server {
     pub fn tablet(&mut self, block: Option<&Tablet>) {
         let block = block.cloned().unwrap_or_default();
-        if block == self.hands.tablet {
+        if block == self.hands.tablet && self.hands.grip.knows_the_board() {
             return;
         }
         for (button, keys) in &block.buttons {
@@ -25,11 +25,11 @@ impl Server {
             let keys = self.hands.tablet.buttons.get(&button).copied();
             let codes = keys.and_then(|keys| self.codes_of(keys));
             let codes = codes.unwrap_or_default();
-            let held = &mut self.hands.tablet_buttons;
+            let held = &mut self.hands.grip.tablet_buttons;
             held.insert((device, button), codes.clone());
             codes
         } else {
-            let held = &mut self.hands.tablet_buttons;
+            let held = &mut self.hands.grip.tablet_buttons;
             let mut codes = held.remove(&(device, button)).unwrap_or_default();
             let others = held.iter().filter(|((other, _), _)| *other == device);
             let others: Vec<u32> = others.flat_map(|(_, codes)| codes).copied().collect();
@@ -152,16 +152,24 @@ mod tests {
     fn a_button_whose_key_the_keyboard_lacks_does_nothing_and_is_named_once() {
         let lines = "button 1 \"bracketleft\"\nbutton 2 \"z\"";
         let (mut server, mut hand) = started(lines);
-        assert_eq!(server.said(), Vec::<String>::new());
-        server.keyboard(Some(&keyed("de", None)));
-        assert_eq!(pressed(&mut server, &mut hand, 1), NONE);
-        assert_eq!(pressed(&mut server, &mut hand, 2), [Y]);
-        server.tablet(tablet(lines).as_ref());
-        assert_eq!(server.said(), Vec::<String>::new());
-        server.tablet(tablet("button 7 \"bracketleft\"\nbutton 2 \"z\"").as_ref());
-        let said = server.said();
-        assert_eq!(said.len(), 1, "{said:?}");
-        assert!(said[0].starts_with("button 7 of the drawing tablet does nothing"));
+        for (layout, lines, named) in [
+            ("us", lines, None),
+            ("de", lines, Some(1)),
+            ("de", "button 2 \"z\"\nbutton 7 \"bracketleft\"", Some(7)),
+            ("fr", "button 2 \"z\"\nbutton 7 \"1\"", Some(7)),
+        ] {
+            for _ in 0..2 {
+                server.keyboard(Some(&keyed(layout, None)));
+                server.tablet(tablet(lines).as_ref());
+            }
+            let said = server.said();
+            assert_eq!(said.len(), usize::from(named.is_some()), "{said:?}");
+            if let Some(button) = named {
+                assert!(said[0].starts_with(&format!("button {button} of the drawing tablet")));
+                assert_eq!(pressed(&mut server, &mut hand, button), NONE);
+                assert_eq!(pressed(&mut server, &mut hand, 2).len(), 1);
+            }
+        }
     }
 
     #[test]
@@ -191,7 +199,7 @@ mod tests {
             let mut heard_up = heard(&mut server, &mut hand);
             heard_up.sort_by_key(|(code, _)| std::cmp::Reverse(*code));
             assert_eq!(heard_up, let_go);
-            assert!(server.hands.tablet_buttons.is_empty());
+            assert!(server.hands.grip.tablet_buttons.is_empty());
             server.tablet_button(PAD, 0, false);
             assert_eq!(heard(&mut server, &mut hand), []);
         }
@@ -200,6 +208,17 @@ mod tests {
         assert_eq!(heard(&mut server, &mut hand), []);
         server.tablet_button(PAD, 0, false);
         assert_eq!(heard(&mut server, &mut hand), let_go);
+    }
+
+    #[test]
+    fn a_button_held_until_the_session_is_open_leaves_no_key_down_in_it() {
+        let (mut server, mut hand) = started("button 1 \"Super\"");
+        assert!(server.locks());
+        server.tablet_button(PAD, 0, true);
+        server.opens();
+        server.tablet_button(PAD, 0, false);
+        assert_eq!(heard(&mut server, &mut hand), []);
+        assert!(server.no_key_is_down());
     }
 
     #[test]
