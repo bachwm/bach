@@ -584,8 +584,8 @@ version 1
     /-bind "Mod+Ctrl+Tab" workspace next
     /-bind "Mod+F1" focus-window 1
 
-    // Where a drawing tablet draws: a frame over your screens that you drag to
-    // the place. Example:
+    // Where a drawing tablet draws, and which way it lies: a frame over your
+    // screens that you drag to the place. Example:
     /-bind "Mod+p" run "bach-tablet"
 
     // Volume, music and brightness, also while the screen is locked. Example:

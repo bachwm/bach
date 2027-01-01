@@ -90,7 +90,7 @@ pub use swipes::{
     ENDED_MOST, FINGERS, PASSED_MOST, Passed, Refused as SwipeRefused, STEPS as SWIPE_STEPS,
     Swiped, Swipes, steps as swipe_steps,
 };
-pub use tablets::{DrawingArea, under_the_pen};
+pub use tablets::{DrawingArea, turned_way, under_the_pen};
 pub use tally::{COUNT_EVERY_MS, COUNTED_LINES, KEPT_ROUNDS, Open, Tally};
 pub use waiting::{Entry, Merge, QUEUED, Wait, Waiting};
 pub use wanted::{Chosen, Fit, NEAR_MHZ, Wanted, closest, stays_lit};

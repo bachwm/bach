@@ -13,7 +13,7 @@ use crate::draw::{AROUND, Canvas, Look, Stamp, label};
 use crate::panel::{Panel, Press, Stands, Words};
 use crate::pick::{Area, Mark};
 use crate::program::Goes;
-use crate::told::{self, Monitor, Tablet};
+use crate::told::{self, Monitor, State, TURNS};
 use crate::veil::Shows;
 
 pub type Asks = Box<dyn FnMut(&str) -> Option<String>>;
@@ -22,6 +22,7 @@ const LOOKS_EVERY: Duration = Duration::from_secs(1);
 const USUAL_RATIO: f64 = 1.6;
 const MONITOR_KEY: char = 'm';
 const ACTIVE_KEY: char = 'a';
+const ROTATE_KEY: char = 'r';
 const LABEL_OFF: f64 = 9.0;
 const OUTLINE: f32 = 2.0;
 const OUTLINE_SEEN: u8 = 190;
@@ -36,6 +37,7 @@ pub struct Choosing {
     monitors: Vec<Option<Monitor>>,
     choice: Choice,
     panel: Option<Panel>,
+    quarters: usize,
     pen: Option<(usize, Option<(f64, f64)>)>,
     under: Option<Press>,
     held: Option<Press>,
@@ -108,20 +110,6 @@ impl Choosing {
             monitors.find(|monitor| monitor.port == *port).cloned()
         };
         let monitors: Vec<_> = screens.iter().map(|(port, _)| known(port)).collect();
-        let chosen = state.area.and_then(|(id, part)| {
-            let has_it =
-                |monitor: &Option<Monitor>| monitor.as_ref().is_some_and(|there| there.id == id);
-            let screen = monitors.iter().position(has_it)?;
-            let (_, whole) = screens.get(screen)?;
-            Some(part.map_or(Chosen::Monitor(screen), |part| {
-                let area = Area {
-                    x: whole.x + part.x,
-                    y: whole.y + part.y,
-                    ..part
-                };
-                Chosen::Part(Mark { screen, area })
-            }))
-        });
         let areas = screens.iter().map(|(_, area)| *area).collect();
         let mut choosing = Self {
             asks,
@@ -130,9 +118,10 @@ impl Choosing {
                 areas,
                 windows.unwrap_or_default(),
                 USUAL_RATIO,
-                chosen.unwrap_or(Chosen::Active),
+                Chosen::Active,
             ),
             panel: None,
+            quarters: 0,
             pen: None,
             under: None,
             held: None,
@@ -140,22 +129,52 @@ impl Choosing {
             ended: None,
             looks: Instant::now() + LOOKS_EVERY,
         };
-        if let Some(tablet) = state.tablet {
-            choosing.has(tablet, faces, texts);
-        }
+        choosing.begins(&state, faces, texts);
         Ok(choosing)
     }
 
-    fn has(&mut self, tablet: Tablet, faces: &Faces, texts: &Texts) {
-        let ratio = tablet.ratio.unwrap_or(USUAL_RATIO);
-        let words = Words {
-            name: tablet.name,
-            active: texts.text("active-monitor"),
-            save: texts.text("save"),
-            hint: texts.text("drag-or-click"),
-        };
+    fn begins(&mut self, state: &State, faces: &Faces, texts: &Texts) {
+        self.panel = state.tablet.as_ref().map(|tablet| {
+            let words = Words {
+                name: tablet.name.clone(),
+                active: texts.text("active-monitor"),
+                rotate: texts.text("rotate"),
+                save: texts.text("save"),
+                hint: texts.text("drag-or-click"),
+            };
+            Panel::new(faces, words, texts.run_leftwards())
+        });
+        self.hears(state);
+    }
+
+    fn hears(&mut self, state: &State) {
+        let ratio = state.tablet.as_ref().and_then(|tablet| tablet.ratio);
+        let ratio = ratio.unwrap_or(USUAL_RATIO);
+        let on_its_side = state.quarters % 2 == 1;
+        let ratio = if on_its_side { 1.0 / ratio } else { ratio };
+        self.quarters = state.quarters;
         self.choice.has_the_ratio(ratio);
-        self.panel = Some(Panel::new(faces, words, ratio, texts.run_leftwards()));
+        if let Some(panel) = &mut self.panel {
+            panel.lies(ratio, state.quarters);
+        }
+        if let Some(chosen) = state.area.and_then(|area| self.told(area)) {
+            self.choice.takes(chosen);
+        }
+    }
+
+    fn told(&self, (id, part): (u64, Option<Area>)) -> Option<Chosen> {
+        let has_it =
+            |monitor: &Option<Monitor>| monitor.as_ref().is_some_and(|there| there.id == id);
+        let screen = self.monitors.iter().position(has_it)?;
+        let whole = self.choice.screen(screen)?;
+        Some(part.map_or(Chosen::Monitor(screen), |part| {
+            let area = Area {
+                x: whole.x + part.x,
+                y: whole.y + part.y,
+                ..part
+            };
+            Chosen::Part(Mark { screen, area })
+        }))
     }
 
     pub(crate) fn goes_on(&mut self, now: Instant, faces: &Faces, texts: &Texts) -> Goes {
@@ -170,10 +189,10 @@ impl Choosing {
         }
         self.looks = now + LOOKS_EVERY;
         let state = (self.asks)("state").and_then(|answer| told::state(&answer));
-        let Some(tablet) = state.and_then(|state| state.tablet) else {
+        let Some(state) = state.filter(|state| state.tablet.is_some()) else {
             return Goes::Until(self.looks);
         };
-        self.has(tablet, faces, texts);
+        self.begins(&state, faces, texts);
         Goes::Until(now)
     }
 
@@ -256,6 +275,7 @@ impl Choosing {
         let held = self.held.take();
         match held.filter(|_| held == self.under) {
             Some(Press::Active) => self.takes(Chosen::Active),
+            Some(Press::Rotate) => self.rotates(),
             Some(Press::Save) => self.saves(),
             None if self.choice.lets_go() => self.tells(),
             None => {}
@@ -270,6 +290,7 @@ impl Choosing {
             (Pressed::Enter, _) => self.saves(),
             (_, Some(MONITOR_KEY)) => self.takes(Chosen::Monitor(self.standing())),
             (_, Some(ACTIVE_KEY)) => self.takes(Chosen::Active),
+            (_, Some(ROTATE_KEY)) => self.rotates(),
             _ => {}
         }
     }
@@ -277,6 +298,19 @@ impl Choosing {
     fn takes(&mut self, chosen: Chosen) {
         self.choice.takes(chosen);
         self.tells();
+    }
+
+    fn rotates(&mut self) {
+        let next = TURNS.iter().cycle().nth(self.quarters + 1);
+        let Some(next) = next.filter(|_| self.ended.is_none()) else {
+            return;
+        };
+        self.changed = true;
+        self.says(&format!("tablet turned {next}"));
+        let state = (self.asks)("state").and_then(|answer| told::state(&answer));
+        if let Some(state) = state {
+            self.hears(&state);
+        }
     }
 
     fn tells(&mut self) {

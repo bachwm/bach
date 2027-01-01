@@ -8,7 +8,9 @@ const DONE: &str = "{\"done\":{}}";
 const TABLET: &str = "{\"name\":\"Tablet\",\"width_um\":160000,\"height_um\":100000}";
 const WINDOWS: &str =
     "{\"windows\":[{\"seen\":{\"x\":600,\"y\":300,\"width\":400,\"height\":300},\"active\":true}]}";
-const ON_THE_SAVE_BUTTON: (f64, f64) = (1120.0, 1000.0);
+const ON_THE_ROTATE_BUTTON: (f64, f64) = (1060.0, 1000.0);
+const ON_THE_SAVE_BUTTON: (f64, f64) = (1140.0, 1000.0);
+const TABLETS: &str = "\"tablets\":{\"turned\":\"";
 
 type Heard = Rc<RefCell<Vec<String>>>;
 
@@ -25,7 +27,7 @@ fn state(tablets: &str, area: &str) -> String {
     );
     format!(
         "{{\"state\":{{\"monitors\":[{small},{large}],\
-         \"tablets\":{{\"all\":[{tablets}],\"area\":{area},\"kept\":true}}}}}}"
+         {TABLETS}upright\",\"all\":[{tablets}],\"area\":{area},\"kept\":true}}}}}}"
     )
 }
 
@@ -65,6 +67,12 @@ fn picker_with(tablets: &str, area: &str, answers: fn(&str) -> &'static str) -> 
             "state" => tells.borrow().clone(),
             "windows" => WINDOWS.to_owned(),
             other => {
+                if let Some(turned) = other.strip_prefix("tablet turned ") {
+                    let told = tells.borrow().clone();
+                    let (before, after) = told.split_once(TABLETS).unwrap();
+                    let (_, after) = after.split_once('"').unwrap();
+                    *tells.borrow_mut() = format!("{before}{TABLETS}{turned}\"{after}");
+                }
                 hears.borrow_mut().push(other.to_owned());
                 answers(other).to_owned()
             }
@@ -159,6 +167,47 @@ fn bach_hears_of_the_area_when_the_mouse_lets_go_and_keeps_it_at_the_button() {
     assert_eq!(picker.heard(), ["tablet keep"]);
     assert!(matches!(picker.goes_on(Instant::now()), Goes::Over));
     assert_eq!(picker.choosing.ended(), Ok(()));
+}
+
+#[test]
+fn the_button_turns_the_tablet_by_a_quarter_and_takes_the_area_as_bach_turned_it() {
+    let mut picker = picker(TABLET, "null");
+    picker.clicks(ON_THE_ROTATE_BUTTON);
+    picker.drags(0, (100.0, 100.0), (420.0, 260.0));
+    let area = "tablet area 3 x=100 y=100 width=100 height=160";
+    assert_eq!(picker.heard(), ["tablet turned right", area]);
+    assert_eq!(picker.shows(0).mark, dots(100, 100, 100, 160));
+
+    let part = "{\"monitor\":3,\"part\":{\"x\":70,\"y\":130,\"width\":160,\"height\":100}}";
+    let turned = state(TABLET, part).replace("upright\",\"all", "right\",\"all");
+    *picker.state.borrow_mut() = turned;
+    for word in ["upside-down", "left", "upright", "right"] {
+        picker.clicks(ON_THE_ROTATE_BUTTON);
+        assert_eq!(picker.heard(), [format!("tablet turned {word}")]);
+        assert_eq!(picker.shows(0).mark, dots(70, 130, 160, 100));
+    }
+    picker.choosing.gives_up();
+    picker.clicks(ON_THE_ROTATE_BUTTON);
+    assert_eq!(picker.heard(), ["tablet revert"]);
+}
+
+#[test]
+fn it_begins_with_the_tablet_as_it_lies() {
+    for (word, wide, high) in [
+        ("upright", 320, 200),
+        ("right", 125, 200),
+        ("upside-down", 320, 200),
+        ("left", 125, 200),
+        ("sideways", 320, 200),
+    ] {
+        let mut picker = picker("", "null");
+        let told = state(TABLET, "null").replace("upright\",\"all", &format!("{word}\",\"all"));
+        *picker.state.borrow_mut() = told;
+        picker.goes_on(picker.choosing.looks);
+        picker.drags(0, (100.0, 100.0), (420.0, 300.0));
+        let area = format!("tablet area 3 x=100 y=100 width={wide} height={high}");
+        assert_eq!(picker.heard(), [area], "{word}");
+    }
 }
 
 #[test]

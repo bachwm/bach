@@ -4,6 +4,7 @@ use std::os::unix::net::{UnixListener, UnixStream};
 use std::sync::atomic::{AtomicU32, Ordering};
 
 use super::*;
+use crate::told::Turn;
 
 const GREETING: &str = "{\"bach-control\":1,\"speaks\":[1],\"run\":\"00ff\"}\n";
 const STATE: &str = concat!(
@@ -230,6 +231,21 @@ fn a_request_names_the_run_and_its_answer_is_told_once() {
         assert_eq!(bach.goes_on(now), []);
         assert_eq!(bach.lines().count(), 1);
     }
+}
+
+#[test]
+fn a_turned_tablet_is_kept_and_both_answers_are_awaited() {
+    let place = Place::new();
+    let now = Instant::now();
+    let (mut bach, _watched) = place.watched(now);
+    let done = "{\"done\":{}}\n";
+    bach.asks(&Does::Rotate(Turn::Left), now).unwrap();
+    assert_eq!(bach.goes_on(now), []);
+    let mut asked = place.hears("bach-control 1 00ff\ntablet turned left\ntablet keep\n");
+    says(&mut asked, &format!("{GREETING}{done}"));
+    assert_eq!(bach.goes_on(now), []);
+    says(&mut asked, done);
+    assert_eq!(bach.goes_on(now), [News::Answered(None)]);
 }
 
 #[test]

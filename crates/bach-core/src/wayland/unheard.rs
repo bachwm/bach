@@ -88,7 +88,6 @@ const KINDS: [(&str, Does); 18] = [
         };
         let tablet = Tablet {
             buttons: [(1, keys)].into(),
-            ..Tablet::default()
         };
         server.tablet(Some(&tablet));
         server.tablet_button(TABLET, 0, true);

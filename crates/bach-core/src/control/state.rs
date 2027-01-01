@@ -13,7 +13,7 @@ use crate::wayland::LayoutsTold;
 pub const PLACES_AT_LEAST: usize = 32;
 pub const ABSENT_MOST: usize = 64;
 pub const MODES_MOST: usize = 64;
-const UPRIGHT: &str = "upright";
+pub(super) const UPRIGHT: &str = "upright";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Origin {

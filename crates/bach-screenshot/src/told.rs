@@ -11,6 +11,7 @@ use crate::pick::{Area, Window};
 const GREETS: &str = "bach-control 1";
 const ANSWERS_WITHIN: Duration = Duration::from_secs(1);
 const LONGEST: u64 = 1 << 20;
+pub const TURNS: [&str; 4] = ["upright", "right", "upside-down", "left"];
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Monitor {
@@ -29,6 +30,7 @@ pub struct Tablet {
 pub struct State {
     pub monitors: Vec<Monitor>,
     pub tablet: Option<Tablet>,
+    pub quarters: usize,
     pub area: Option<(u64, Option<Area>)>,
 }
 
@@ -120,10 +122,15 @@ pub fn state(answer: &str) -> Option<State> {
         })
     };
     let monitors = state.get("monitors")?.as_array()?.iter();
+    let turned = tablets.get("turned").and_then(Value::as_str);
     let chosen = tablets.get("area")?;
     Some(State {
         monitors: monitors.filter_map(monitor).collect(),
         tablet: tablets.get("all")?.as_array()?.first().and_then(tablet),
+        quarters: TURNS
+            .iter()
+            .position(|turn| Some(*turn) == turned)
+            .unwrap_or_default(),
         area: chosen
             .get("monitor")
             .and_then(Value::as_u64)

@@ -13,12 +13,19 @@ const PAD: f32 = 11.0;
 const ROUND: f32 = 20.0;
 const OFF: f64 = 14.0;
 const TABLET: (f32, f32) = (117.0, 72.0);
+const ON_ITS_SIDE: f32 = TABLET.1 / TABLET.0;
 const TABLET_ROUND: f32 = 11.0;
 const BODY: f32 = 0.12;
 const FEELS: (f32, f32) = (105.0, 60.0);
 const FEELS_ROUND: f32 = 5.0;
 const FEELS_EDGE: f32 = 1.5;
 const TINT: u8 = 3;
+const ARROW: [[(f32, f32); 2]; 3] = [
+    [(0.0, 9.0), (0.0, -9.0)],
+    [(-6.0, -3.0), (0.0, -9.0)],
+    [(6.0, -3.0), (0.0, -9.0)],
+];
+const ARROW_WIDE: f32 = 2.0;
 const GAP: f32 = 12.0;
 const NAME_TEXT: f32 = 14.0;
 const NAME_HIGH: f32 = 22.0;
@@ -38,6 +45,7 @@ type Boxed = [f32; 4];
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Press {
     Active,
+    Rotate,
     Save,
 }
 
@@ -51,6 +59,7 @@ pub struct Stands {
 pub struct Words {
     pub name: String,
     pub active: String,
+    pub rotate: String,
     pub save: String,
     pub hint: String,
 }
@@ -59,8 +68,10 @@ pub struct Panel {
     words: Words,
     leftwards: bool,
     wide: f32,
+    body: Boxed,
     feels: Boxed,
-    spots: [(Press, Boxed); 2],
+    quarters: usize,
+    spots: [(Press, Boxed); 3],
     drawn: Option<(Stands, Rc<Pixmap>)>,
 }
 
@@ -69,24 +80,22 @@ fn inside([x, y, wide, high]: Boxed, edge: f32) -> Boxed {
 }
 
 impl Panel {
-    pub fn new(faces: &Faces, words: Words, ratio: f64, leftwards: bool) -> Self {
+    pub fn new(faces: &Faces, words: Words, leftwards: bool) -> Self {
         let face = &faces.medium;
         let button = |text: &str| face.width(text, BUTTON_TEXT) + 2.0 * BUTTON_PAD;
-        let (active, save) = (button(&words.active), button(&words.save));
+        let (active, rotate) = (button(&words.active), button(&words.rotate));
         let begins = PAD + TABLET.0 + GAP;
-        let buttons = begins + active + BUTTON_GAP + save + PAD;
+        let turns = begins + active + BUTTON_GAP;
+        let after = turns + rotate + BUTTON_GAP;
+        let buttons = after + button(&words.save) + PAD;
         let hint = face.width(&words.hint, HINT_TEXT) + 2.0 * PAD;
         let wide = buttons.max(hint).max(LEAST);
         let name = face.broken(&words.name, NAME_TEXT, wide - PAD - begins, 1);
-        let ratio = ratio as f32;
-        let across = FEELS.0.min(FEELS.1 * ratio).max(1.0);
-        let down = (across / ratio).max(1.0);
-        let placed = |[x, y, long, high]: Boxed| {
-            let x = if leftwards { wide - x - long } else { x };
-            [x, y, long, high]
-        };
         let top = PAD + TABLET.1 - BUTTON_HIGH;
-        let after = begins + active + BUTTON_GAP;
+        let placed = |x: f32, long: f32| {
+            let x = if leftwards { wide - x - long } else { x };
+            [x, top, long, BUTTON_HIGH]
+        };
         Self {
             words: Words {
                 name: name.into_iter().next().unwrap_or_default(),
@@ -94,21 +103,42 @@ impl Panel {
             },
             leftwards,
             wide,
-            feels: placed([
-                PAD + (TABLET.0 - across) / 2.0,
-                PAD + (TABLET.1 - down) / 2.0,
-                across,
-                down,
-            ]),
+            body: Boxed::default(),
+            feels: Boxed::default(),
+            quarters: 0,
             spots: [
-                (Press::Active, placed([begins, top, active, BUTTON_HIGH])),
-                (
-                    Press::Save,
-                    placed([after, top, wide - PAD - after, BUTTON_HIGH]),
-                ),
+                (Press::Active, placed(begins, active)),
+                (Press::Rotate, placed(turns, rotate)),
+                (Press::Save, placed(after, wide - PAD - after)),
             ],
             drawn: None,
         }
+    }
+
+    pub fn lies(&mut self, ratio: f64, quarters: usize) {
+        let ratio = ratio as f32;
+        let turned = |(wide, high): (f32, f32)| {
+            if quarters % 2 == 1 {
+                (high * ON_ITS_SIDE, wide * ON_ITS_SIDE)
+            } else {
+                (wide, high)
+            }
+        };
+        let placed = |(wide, high): (f32, f32)| {
+            let x = PAD + (TABLET.0 - wide) / 2.0;
+            let x = if self.leftwards {
+                self.wide - x - wide
+            } else {
+                x
+            };
+            [x, PAD + (TABLET.1 - high) / 2.0, wide, high]
+        };
+        let room = turned(FEELS);
+        let across = room.0.min(room.1 * ratio).max(1.0);
+        let (body, feels) = (turned(TABLET), (across, (across / ratio).max(1.0)));
+        (self.body, self.feels) = (placed(body), placed(feels));
+        self.quarters = quarters;
+        self.drawn = None;
     }
 
     pub fn corner(&self, (wide, high): (f64, f64), taken: Option<Area>) -> (f64, f64) {
@@ -165,12 +195,20 @@ impl Panel {
             x + AROUND
         };
         canvas.glass(at([0.0, 0.0, self.wide, HIGH]), ROUND);
-        let body = [begins(PAD, TABLET.0), AROUND + PAD, TABLET.0, TABLET.1];
-        canvas.boxed(body, TABLET_ROUND, BODY);
+        canvas.boxed(at(self.body), TABLET_ROUND, BODY);
         canvas.bright(at(self.feels), FEELS_ROUND);
         let feels = inside(at(self.feels), FEELS_EDGE);
         let tint = between(colours.background, colours.accent, TINT);
         canvas.coloured(feels, FEELS_ROUND - FEELS_EDGE, tint);
+        let [x, y, wide, high] = feels;
+        let placed = |way: (f32, f32)| {
+            let turns = 0..self.quarters;
+            let way = turns.fold(way, |(across, down), _| (-down, across));
+            (x + wide / 2.0 + way.0, y + high / 2.0 + way.1)
+        };
+        for [from, to] in ARROW {
+            canvas.stroke(placed(from), placed(to), ARROW_WIDE, colours.text);
+        }
         let name = &self.words.name;
         let left = begins(PAD + TABLET.0 + GAP, face.width(name, NAME_TEXT));
         let down = AROUND + PAD + face.baseline(NAME_TEXT, NAME_HIGH);
@@ -179,13 +217,15 @@ impl Panel {
             let place = at(place);
             let (text, ink) = match press {
                 Press::Active => (&self.words.active, colours.text),
+                Press::Rotate => (&self.words.rotate, colours.text),
                 Press::Save => (&self.words.save, colours.on_accent),
             };
-            if press == Press::Save || stands.active {
+            let is_on = press == Press::Active && stands.active;
+            if press == Press::Save || is_on {
                 canvas.bright(place, BUTTON_ROUND);
             }
-            if press == Press::Active {
-                let inner = inside(place, if stands.active { EDGE } else { 0.0 });
+            if press != Press::Save {
+                let inner = inside(place, if is_on { EDGE } else { 0.0 });
                 let seen = if stands.under == Some(press) {
                     LIT
                 } else {

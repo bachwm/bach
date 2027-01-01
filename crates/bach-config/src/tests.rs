@@ -5,7 +5,7 @@ use crate::{
     MAX_COMMAND_WORD_BYTES, MAX_COMMAND_WORDS, MAX_ERRORS, MAX_MAIN_SCREENS, MAX_OUTPUT_NAME_BYTES,
     MAX_OUTPUTS, MAX_PROFILE_NAME_CHARACTERS, MAX_PROFILE_OUTPUTS, MAX_PROFILES, Mode, Output,
     Position, PowerButton, Profile, SCALE_ONE, SCALES, SHOWN_MOST, Settings, Switch, TURNS, Turned,
-    UnderLoad, X11Apps, profile_name_fits, read, value_in, with_value, with_value_in,
+    UnderLoad, X11Apps, profile_name_fits, read, value_in, with_value,
 };
 
 fn refused(text: &str) -> Vec<String> {
@@ -1957,16 +1957,14 @@ fn tablet(text: &str) -> Option<crate::Tablet> {
 }
 
 #[test]
-fn a_tablet_block_gives_the_hand_and_the_keys_of_each_button() {
+fn a_tablet_block_gives_the_keys_of_each_button() {
     use crate::wm::{ALT, CTRL, SHIFT, SUPER};
     assert_eq!(tablet(""), None);
     assert_eq!(tablet("tablet {\n}\n"), Some(crate::Tablet::default()));
     let block = tablet(
-        "tablet {\n    button 32 \"Shift\"\n    left-handed yes\n    button 1 \"Ctrl+Shift+z\"\n    button 2 \"space\"\n    button 3 \"Super+Alt\"\n}\n",
+        "tablet {\n    button 32 \"Shift\"\n    button 1 \"Ctrl+Shift+z\"\n    button 2 \"space\"\n    button 3 \"Super+Alt\"\n}\n",
     );
-    let block = block.unwrap();
-    assert_eq!(block.left_handed, Some(true));
-    let buttons = block.buttons.iter();
+    let buttons = block.iter().flat_map(|block| &block.buttons);
     let buttons: Vec<_> = buttons
         .map(|(button, keys)| (*button, keys.modifiers, keys.keysym))
         .collect();
@@ -1995,12 +1993,11 @@ fn a_tablet_block_knows_only_its_own_settings_and_each_button_once() {
     );
     assert_eq!(
         refused(
-            "version 1\ntablet {\n    button 1 \"a\"\n    button 2 \"a\"\n    speed 1\n    button 1 \"b\"\n    left-handed no\n    left-handed no\n}\n"
+            "version 1\ntablet {\n    button 1 \"a\"\n    button 2 \"a\"\n    speed 1\n    button 1 \"b\"\n}\n"
         ),
         [
             "5:5: a `tablet` block has no setting `speed`",
             "6:5: `button 1` is set twice in this block; the first time is on line 3",
-            "8:5: `left-handed` is set twice in this block; the first time is on line 7",
         ]
     );
     let expects = crate::tablet::BUTTON_TAKES;
@@ -3141,44 +3138,6 @@ fn the_main_screen_of_a_profile_is_one_of_its_monitors() {
         let errors = profile_errors(text);
         assert_eq!(errors.len(), 1, "{text}: {errors:?}");
         assert!(errors[0].contains(wanted), "{text}: {errors:?}");
-    }
-}
-
-#[test]
-fn a_value_in_a_block_is_changed_and_nothing_else_in_the_file() {
-    for (before, after) in [
-        ("version 1", "version 1\ntablet {\n    left-handed yes\n}\n"),
-        (
-            "version 1\nmouse {\n    left-handed no\n}\n/-tablet { left-handed no; }\n",
-            "version 1\nmouse {\n    left-handed no\n}\n/-tablet { left-handed no; }\ntablet {\n    left-handed yes\n}\n",
-        ),
-        (
-            "version 1\ntablet {\n    // mine\n    left-handed no // for now\n    button 1 \"a\"\n}\n",
-            "version 1\ntablet {\n    // mine\n    left-handed yes // for now\n    button 1 \"a\"\n}\n",
-        ),
-        (
-            "version 1\nmouse { }\ntablet {\n    button 1 \"a\"\n}\n",
-            "version 1\nmouse { }\ntablet {\n    left-handed yes\n    button 1 \"a\"\n}\n",
-        ),
-        (
-            "version 1; tablet { button 1 \"a\"; }",
-            "version 1; tablet {\n    left-handed yes\n button 1 \"a\"; }",
-        ),
-        (
-            "version 1\r\ntablet { }\r\n",
-            "version 1\r\ntablet {\n    left-handed yes\n }\r\n",
-        ),
-        (
-            "version 1\ntablet /- { left-handed no; } /* { */ {\n    button 1 \"a\"\n}\n",
-            "version 1\ntablet /- { left-handed no; } /* { */ {\n    left-handed yes\n    button 1 \"a\"\n}\n",
-        ),
-    ] {
-        let changed = |text: &str| with_value_in(text, "tablet", "left-handed", "yes");
-        assert_eq!(changed(before), after);
-        assert_eq!(changed(after), after);
-        let tablet = read(after.as_bytes()).unwrap().tablet.unwrap();
-        assert_eq!(tablet.left_handed, Some(true));
-        assert_eq!(tablet.buttons.len(), before.matches("button").count());
     }
 }
 

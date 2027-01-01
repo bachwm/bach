@@ -15,7 +15,7 @@ use crate::control::changing::{self, Done, No, Tried, What};
 use crate::control::profiles::Asked as Asks;
 use crate::control::spoken::Code;
 use crate::control::state::{self, Origin};
-use crate::kept::{DrawsOn, Kept};
+use crate::kept::{Kept, Tablet};
 
 use super::repeats::{Looks, Repeats};
 use super::{
@@ -120,7 +120,7 @@ pub struct Driver<D: Display> {
     written_profiles: Vec<Profile>,
     file_main: Vec<String>,
     main: Option<PlaceId>,
-    draws_on: Option<DrawsOn>,
+    tablet: Tablet,
     trying: Option<saving::Trying>,
     untold_profile: Option<String>,
     spots_due: BTreeSet<String>,
@@ -206,7 +206,7 @@ impl<D: Display> Driver<D> {
             written_profiles: Vec::new(),
             file_main: Vec::new(),
             main: None,
-            draws_on: None,
+            tablet: Tablet::default(),
             trying: None,
             untold_profile: None,
             spots_due: BTreeSet::new(),
@@ -346,7 +346,7 @@ impl<D: Display> Driver<D> {
     pub fn restore(&mut self, display: &mut D, kept: Kept) {
         self.shelve();
         self.written = kept.clone();
-        self.draws_on.clone_from(&kept.draws_on);
+        self.tablet.clone_from(&kept.tablet);
         self.shelves = kept;
         self.gather_profiles();
         self.drop_what_the_file_gives();

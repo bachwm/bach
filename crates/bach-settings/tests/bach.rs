@@ -175,18 +175,24 @@ mod bach {
             }
         }
         assert_eq!(greeting, "bach-control 1 00ff");
+        let (last, answers) = match first.split(' ').next() {
+            Some("change") => ("apply".to_owned(), 1),
+            Some("tablet") => ("tablet keep".to_owned(), 2),
+            _ => (first.clone(), 1),
+        };
         let mut request = vec![first];
-        while request[0].starts_with("change") && request.last()? != "apply" {
+        while *request.last()? != last {
             request.push(lines.next()?.ok()?);
         }
         let mut kept = shared.0.lock().unwrap();
         kept.asked.push(request.join("\n"));
         let refused = kept.refuses.take();
         drop(kept);
-        says(&refused.map_or_else(
+        let answer = refused.map_or_else(
             || json!({"done": {"trial": 7}}),
             |text| json!({"refused": {"code": "taken", "text": text}}),
-        ))
+        );
+        (0..answers).try_for_each(|_| says(&answer))
     }
 
     struct Stage {
@@ -518,7 +524,6 @@ mod bach {
     #[test]
     fn the_tablet_page_turns_the_tablet_and_says_that_the_picker_is_missing() {
         let mut stage = Stage::new();
-        let config = stage.control.path.with_extension("config");
         stage.clicks(On::Tab(Tab::Tablet));
         stage.page.press(On::Tab(Tab::Tablet), Instant::now());
         stage.page.under = Some(On::Tab(Tab::Tablet));
@@ -529,20 +534,16 @@ mod bach {
             state["tablets"] = json!({"all": [tablet], "area": null, "kept": true});
         });
         stage.reads("the tablet");
-        stage.clicks(On::LeftHanded(true));
-        stage.page.under = Some(On::LeftHanded(true));
-        stage.page.hand.left_handed = true;
-        stage.page.saved = Some(Ok("config.kdl"));
-        stage.reads("the tablet lies the other way round");
-        let saved = fs::read_to_string(config.join("bach/config.kdl")).unwrap();
-        assert_eq!(saved, "version 1\ntablet {\n    left-handed yes\n}\n");
+        stage.clicks(On::Rotate(Turn::Right));
+        stage.page.under = Some(On::Rotate(Turn::Right));
+        stage.asks("tablet turned right\ntablet keep");
+        stage.hears(|state| state["tablets"]["turned"] = json!("right"));
+        stage.reads("the tablet stands on its side");
         stage.clicks(On::Select);
         stage.page.under = Some(On::Select);
-        stage.page.saved = None;
         let why = std::io::Error::from_raw_os_error(2);
         stage.page.trouble = Some(format!("bach-tablet: {why}"));
         stage.reads("the picker is not there");
-        fs::remove_dir_all(&config).unwrap();
     }
 
     #[test]

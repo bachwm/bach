@@ -7,7 +7,6 @@ use crate::asked::{self, Change, PERCENTS, Wish};
 use crate::desk::{Stand, Way, dropped};
 use crate::dialog::{About, Dialog};
 use crate::power::{MANAGE, Power, Setting};
-use crate::tablet::Hand;
 use crate::told::{Mode, Monitor, Profile, Refused, State, Turn};
 use crate::words::{self, Speech};
 
@@ -59,8 +58,8 @@ pub enum Spot {
     Theme(&'static str),
     Mode(Shade),
     Manage(bool),
-    LeftHanded(bool),
     Select,
+    Rotate(Turn),
     Screen(u64),
     Lit(bool),
     Opens(List),
@@ -98,6 +97,7 @@ pub enum Does {
     Change(Change),
     Keep(u64),
     Revert(u64),
+    Rotate(Turn),
     Use {
         name: Option<String>,
         trial: Option<u64>,
@@ -156,8 +156,6 @@ pub struct Page {
     pub picked: Option<(String, Shade)>,
     pub power: Power,
     pub sets: Option<(&'static Setting, &'static str)>,
-    pub hand: Hand,
-    pub turns: Option<bool>,
     pub selects: bool,
     pub saved: Option<Result<&'static str, String>>,
     pub line: Line,
@@ -186,8 +184,6 @@ impl Default for Page {
             picked: None,
             power: Power::default(),
             sets: None,
-            hand: Hand::default(),
-            turns: None,
             selects: false,
             saved: None,
             line: Line::Waiting,
@@ -269,7 +265,6 @@ impl Page {
             picked: self.picked.take(),
             power: std::mem::take(&mut self.power),
             sets: self.sets.take(),
-            hand: std::mem::take(&mut self.hand),
             saved: self.saved.take(),
             open: self.open.filter(|_| stays),
             focus: self.focus.filter(|_| stays),
@@ -479,7 +474,7 @@ impl Page {
             Spot::Manage(_) => self.power.knows_what_runs(),
             Spot::Opens(List::Profiles) => !self.rows(List::Profiles).is_empty(),
             Spot::Yes => self.dialog.as_ref().and_then(Dialog::does).is_some(),
-            Spot::Select => {
+            Spot::Select | Spot::Rotate(_) => {
                 let tablets = self.state.as_ref().and_then(|state| state.tablets.as_ref());
                 tablets.is_some_and(|tablets| !tablets.all.is_empty())
             }
@@ -563,14 +558,14 @@ impl Page {
                 self.sets = Some((&MANAGE, if on { "yes" } else { "no" }));
                 None
             }
-            Spot::LeftHanded(on) => {
-                self.turns = Some(on);
-                None
-            }
             Spot::Select => {
                 self.selects = self.can(spot);
                 self.trouble = None;
                 None
+            }
+            Spot::Rotate(turn) => {
+                let does = self.can(spot).then_some(Does::Rotate(turn))?;
+                self.sends(does, now)
             }
             Spot::Screen(id) => {
                 self.chosen = Some(id);

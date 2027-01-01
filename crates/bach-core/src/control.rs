@@ -197,6 +197,17 @@ fn monitor(word: &str) -> Option<Who> {
     plain.then(|| Who::Named(word.to_string()))
 }
 
+pub(crate) fn turn(word: &str) -> Option<Turn> {
+    if word == "upright" {
+        return Some(Turn::Upright);
+    }
+    bach_config::turned_written(word).map(|turned| match turned {
+        Turned::Right => Turn::Right,
+        Turned::Left => Turn::Left,
+        Turned::UpsideDown => Turn::UpsideDown,
+    })
+}
+
 pub(crate) fn setting(words: &[&str]) -> Result<Setting, &'static str> {
     match words {
         ["mode", text] => bach_config::mode_written(text)
@@ -214,16 +225,7 @@ pub(crate) fn setting(words: &[&str]) -> Result<Setting, &'static str> {
             .map(Setting::Scale)
             .ok_or(UNCLEAR_SCALE),
         ["scale", ..] => Err(UNCLEAR_SCALE),
-        ["turned", "upright"] => Ok(Setting::Turn(Turn::Upright)),
-        ["turned", text] => bach_config::turned_written(text)
-            .map(|turned| {
-                Setting::Turn(match turned {
-                    Turned::Right => Turn::Right,
-                    Turned::Left => Turn::Left,
-                    Turned::UpsideDown => Turn::UpsideDown,
-                })
-            })
-            .ok_or(UNCLEAR_TURN),
+        ["turned", text] => turn(text).map(Setting::Turn).ok_or(UNCLEAR_TURN),
         ["turned", ..] => Err(UNCLEAR_TURN),
         ["position", x, y] => {
             let at = |word: &str, key: &str| {

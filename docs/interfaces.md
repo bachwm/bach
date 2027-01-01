@@ -189,11 +189,11 @@ Another program can answer to `org.freedesktop.ScreenSaver` in Bach's place, as 
 
 A laptop's own screen is dark while its lid is closed, and nothing but the lid or the setting `lid-closed-panel` lights it then (ADR 0500). While another monitor is plugged in, Bach holds logind's lock `handle-lid-switch`, unless logind's setting `HandleLidSwitchDocked` is something other than `ignore`; a program that puts the machine to sleep when the lid closes has to look at the lid itself. With `lid-closed-on-battery` or `lid-closed-on-charger` in `config.kdl` Bach holds that lock also without a monitor and asks logind for the sleep itself. It holds `handle-power-key` with `power-button`, and without it when logind's setting `HandlePowerKey` is `poweroff`, which Bach asks for when it starts and when logind starts anew (ADR 0713, 0720). Another menu than ours gets the button with `power-button nothing` and a line for the key `XF86PowerOff` in `wm.kdl`.
 
-Bach's own settings window is `bach-settings` (ADR 0482). For the monitors it uses `bach-control 1` alone. A theme or a mode picked there is written into `theme.kdl` (ADR 0683), and a choice for power into `power.kdl` or `config.kdl`; what works on the computer it asks `bach-power works` (ADR 0715). For a [drawing tablet](#drawing-tablets) it writes `left-handed` into `config.kdl`, and its button starts `bach-tablet` (ADR 0734). So another window can do all that it does.
+Bach's own settings window is `bach-settings` (ADR 0482). For the monitors it uses `bach-control 1` alone. A theme or a mode picked there is written into `theme.kdl` (ADR 0683), and a choice for power into `power.kdl` or `config.kdl`; what works on the computer it asks `bach-power works` (ADR 0715). It turns a [drawing tablet](#drawing-tablets) over `bach-control` as well, and a button there starts `bach-tablet` (ADR 0734, 0735). So another window can do all that it does.
 
 ## The control socket: `bach-control`
 
-With this interface a program asks Bach about the monitors and the session, hears about changes, and changes the monitors and the area on which a drawing tablet draws. It is **stable** [from the beta on](#what-the-promises-mean-from-the-beta-on). [`examples/bach-monitors.py`](../examples/bach-monitors.py) is a small settings program that uses nothing but what stands here.
+With this interface a program asks Bach about the monitors and the session, hears about changes, and changes the monitors, the area on which a drawing tablet draws and the way the tablet lies. It is **stable** [from the beta on](#what-the-promises-mean-from-the-beta-on). [`examples/bach-monitors.py`](../examples/bach-monitors.py) is a small settings program that uses nothing but what stands here.
 
 **Where.** `BACH_SOCKET` holds the path of a Unix stream socket. It is there only with `bach --tty`. When it is unset or empty, there is no such socket. Only programs of the same user are answered.
 
@@ -288,6 +288,7 @@ A program that does not watch and says nothing for 10 seconds, or does not read 
                          {"layout":"ru","variant":"phonetic","name":"Russian (phonetic)"}],
               "active":0},
   "tablets":{"all":[{"name":"Wacom Intuos S Pen","width_um":152000,"height_um":95000}],
+             "turned":"upright",
              "area":{"monitor":3,"name":"DEL-U2720Q-7XYZ",
                      "part":{"x":320,"y":180,"width":640,"height":400}},
              "kept":true},
@@ -344,7 +345,7 @@ At least 32 monitors with a place are told, those with a setting on trial before
 | `settings` | `source` is where the settings come from: `file`, `copy` (the last ones that worked) or `built in`. `trouble` says what is wrong with the file: `unreadable`, `mistakes`, `not read`, `gone` or `null`. `mistakes` is how many it has |
 | `session` | `locked` is true from the moment a lock is asked for, and stays true when the lock program goes away. It does not say that every screen shows the lock already |
 | `keyboard` | The keyboard layouts, and `null` when apps get no keyboard. An older Bach does not tell it. `layouts` are those of the settings in their order, at most 4, or the usual one. `layout` and `variant` are the words of the settings, such as `us`, and `null` where the settings name none or could not be used. `name` is for people. `active` says which one is on, counted from 0, so it is `layouts[active]`. While the session is locked it is the one the password is typed in |
-| `tablets` | The [drawing tablets](#drawing-tablets). An older Bach does not tell it. `all` are those that are plugged in, each with its name, which is text from a device, and the size of the part that feels the pen, in thousandths of a millimetre, or `null` for both sides when the tablet does not say it. `area` is the drawing area: `null` is the active monitor. Otherwise `name` is what Bach calls the monitor by its hardware, `monitor` is its `id`, or `null` while it has none, and `part` is the part of it, or `null` for the whole monitor. `kept` says that this area is the one Bach remembers |
+| `tablets` | The [drawing tablets](#drawing-tablets). An older Bach does not tell it. `all` are those that are plugged in, each with its name, which is text from a device, and the size of the part that feels the pen, in thousandths of a millimetre, or `null` for both sides when the tablet does not say it. The size is that of the tablet lying `upright`. `turned` is the way in which the tablets lie: `upright`, `right`, `upside-down` or `left`. `area` is the drawing area: `null` is the active monitor. Otherwise `name` is what Bach calls the monitor by its hardware, `monitor` is its `id`, or `null` while it has none, and `part` is the part of it, or `null` for the whole monitor. `kept` says that Bach remembers this area and this way |
 | `captured` | The `id`s of the monitors that an app captures now or captured within the last second. A single picture taken by a screenshot tool counts too |
 | `captured_windows` | How many single windows an app captures now or captured within the last second |
 | `window_manager` | `in control`, `starting`, `waiting` (for its next start), `stopped`, `gave up`, `not configured`, `taken by hand`, `dropped` (one taken by hand went away) or `failed by hand` |
@@ -442,24 +443,26 @@ Names stand in quotes. A name has 1 to 32 letters or digits of any script, space
 
 ### Drawing tablets
 
-A pen on a drawing tablet draws on one part of the screens, the drawing area. By itself this is the active monitor, the one on which a launcher opens (ADR 0730). These requests choose another one (ADR 0731):
+A pen on a drawing tablet draws on one part of the screens, the drawing area. By itself this is the active monitor, the one on which a launcher opens (ADR 0730). These requests choose another one (ADR 0731), and say which way the tablet lies (ADR 0735):
 
 | Request | What it does |
 |---|---|
 | `tablet area 3` | The tablet draws on the whole monitor with this `id`, whichever one is active |
 | `tablet area 3 x=320 y=180 width=640 height=400` | The tablet draws on this part of the monitor, in the desktop's units, counted from the monitor's top left corner |
 | `tablet area active` | The tablet draws on the active monitor again |
-| `tablet keep` | Bach remembers the drawing area as it is now, also after a restart |
-| `tablet revert` | Goes back to the area that Bach remembers |
+| `tablet turned right` | The tablet lies on its side: its own upper edge points to the right. The other words are `left`, `upside-down`, and `upright` for a tablet that is not turned |
+| `tablet keep` | Bach remembers the drawing area and the way the tablet lies as they are now, also after a restart |
+| `tablet revert` | Goes back to what Bach remembers |
 
 All answer `{"done":{}}`. A part is refused with `setting` unless it lies wholly on its monitor and the monitor is on the desktop.
 
-- **An area counts at once,** so a person can try it before it is kept. Only a stroke that has begun goes on where it began. An area that nobody keeps or reverts stays until Bach ends.
-- **What a person draws keeps its proportions.** To use the whole tablet, give the area the proportions of `width_um` and `height_um`. With any other shape, a strip along two edges of the tablet does nothing.
+- **Both count at once,** so a person can try them before they are kept. Only a stroke that has begun goes on in its area. What nobody keeps or reverts stays until Bach ends.
+- **What a person draws keeps its proportions.** To use the whole tablet, give the area the proportions of `width_um` and `height_um`, and of `height_um` and `width_um` while the tablet lies to the `right` or to the `left`. With any other shape, a strip along two edges of the tablet does nothing.
 - **When the monitor is not there,** or another one has the same hardware name, the tablet draws on the active monitor until that is over. When the monitor's size on the desktop changes, the area keeps its share of it, and the state tells the new numbers.
-- There is one drawing area for all tablets.
+- **A part turns with the tablet.** When the tablet goes onto one of its sides, or back, the part turns around its middle. It gets smaller where the monitor has no room for it. The state tells the new numbers.
+- There is one drawing area for all tablets, and all of them lie the same way.
 
-`bach-tablet`, the frame over the screens with which a person chooses the area, needs no other requests than these, the state and [the windows](#the-windows) (ADR 0732).
+`bach-tablet`, the frame over the screens with which a person chooses the area and turns the tablet, needs no other requests than these, the state and [the windows](#the-windows) (ADR 0732).
 
 ### Logging out
 
