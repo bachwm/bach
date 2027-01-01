@@ -2,7 +2,7 @@ use crate::autoname::{self, Autoname, Icon};
 use crate::lock::{CONTRACTS, HOLDERS, Lock, NEVER};
 use crate::login::{self, LOGIN_CONTRACT, Login};
 use crate::look::{self, Look};
-use crate::power::{self, Power};
+use crate::power::{self, PROFILES, Power};
 use crate::theme::{self, Choice, PARTS, SHADES, Shade};
 use crate::{
     FLIPS, Keyboard, LID_CLOSED_PANELS, LIDS_CLOSED, Manager, Mode, Mouse, NO_MANAGER, Name,
@@ -360,15 +360,36 @@ fn the_template_of_login_kdl_shows_every_setting_with_the_values_of_config_kdl()
 fn the_template_of_power_kdl_shows_every_setting_as_it_is_without_the_file() {
     assert_eq!(power::read(POWER.as_bytes()).unwrap(), Power::default());
     let on = all_on(POWER);
-    assert_eq!(power::read(on.as_bytes()).unwrap(), Power::default());
+    let shown = power::read(on.as_bytes()).unwrap();
+    let Power {
+        profile_on_battery,
+        profile_on_the_charger,
+        ..
+    } = shown;
+    shows(&[
+        ("profile-on-battery", profile_on_battery.is_some()),
+        ("profile-on-charger", profile_on_the_charger.is_some()),
+    ]);
+    says(POWER, PROFILES.map(|(word, _)| word));
+    let without_a_profile = Power {
+        profile_on_battery: None,
+        profile_on_the_charger: None,
+        ..shown
+    };
+    assert_eq!(without_a_profile, Power::default());
     let Power {
         manage,
+        profile_on_battery: None,
+        profile_on_the_charger: None,
         on_battery_after_minutes,
         on_the_charger_after_minutes,
         low,
         very_low,
         sleeps_at,
-    } = Power::default();
+    } = Power::default()
+    else {
+        panic!("without the file bach-power leaves the profile alone");
+    };
     shows(&[("manage", manage && on.contains("\nmanage yes\n"))]);
     for (name, value) in [
         ("sleep-on-battery-after-minutes", on_battery_after_minutes),

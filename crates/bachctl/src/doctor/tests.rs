@@ -3485,6 +3485,30 @@ fn a_lid_or_a_button_that_the_system_kept_is_a_problem() {
 }
 
 #[test]
+fn a_power_profile_that_nobody_can_switch_is_a_warning() {
+    let fake = Fake::healthy();
+    fake.works("sleep yes\\nbattery 83\\nprofile balanced\\nprofiles power-saver balanced");
+    let fine = "the power profile is balanced";
+    fake.finds(POWER, Verdict::Fine, fine, "");
+    let sets = |fake: &Fake, on_battery: &str| {
+        let text = format!("version 1\nprofile-on-battery {on_battery}\n");
+        fake.put("/h/.config/bach/power.kdl", &text);
+    };
+    sets(&fake, "power-saver");
+    fake.finds(POWER, Verdict::Fine, fine, "");
+    sets(&fake, "performance");
+    let lacks = "sets the power profile performance, which this computer does not have";
+    fake.finds(POWER, Verdict::Warning, lacks, "power-saver balanced");
+    fake.works("sleep yes\\nbattery 83\\nprofile none\\nprofiles none");
+    let nobody = "power.kdl sets a power profile, but no program here can switch it";
+    let installs = "power-profiles-daemon, or start it if it is installed";
+    fake.finds(POWER, Verdict::Warning, nobody, installs);
+    fake.take("/h/.config/bach/power.kdl");
+    let offers = "no program here offers power profiles";
+    fake.finds(POWER, Verdict::Fine, offers, "");
+}
+
+#[test]
 fn a_laptop_that_nobody_watches_is_a_warning_unless_another_program_does() {
     let fake = Fake::healthy();
     fake.works(OF_A_LAPTOP);

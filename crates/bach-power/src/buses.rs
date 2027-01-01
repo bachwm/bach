@@ -2,7 +2,7 @@ use std::collections::HashMap;
 use std::fmt::Display;
 use std::time::Duration;
 
-use bach_config::power::Power;
+use bach_config::power::{PROFILES, Power, Profile};
 use bach_locale::Texts;
 use zbus::connection::Builder;
 use zbus::{Connection, OwnedVariant, Variant};
@@ -15,9 +15,12 @@ const MANAGER: &str = "org.freedesktop.login1.Manager";
 const OWN_SESSION: &str = "/org/freedesktop/login1/session/auto";
 const SESSION: &str = "org.freedesktop.login1.Session";
 const PROPERTIES: &str = "org.freedesktop.DBus.Properties";
+const SWITCHER: &str = "org.freedesktop.UPower.PowerProfiles";
+const SWITCHER_PATH: &str = "/org/freedesktop/UPower/PowerProfiles";
 const NOTICES: &str = "org.freedesktop.Notifications";
 const NOTICES_PATH: &str = "/org/freedesktop/Notifications";
 const ANSWER_WITHIN: Duration = Duration::from_secs(5);
+const TOLD_WITHIN: Duration = Duration::from_secs(1);
 const NORMAL: u8 = 1;
 const CRITICAL: u8 = 2;
 const AS_LONG_AS_USUAL: i32 = -1;
@@ -30,6 +33,20 @@ pub struct Buses {
 }
 
 pub type Inhibitor = (String, String, String, String, u32, u32);
+
+type Properties = HashMap<String, OwnedVariant>;
+
+#[derive(Debug, Default, PartialEq, Eq)]
+pub struct Profiles {
+    pub now: Option<Profile>,
+    pub offers: Vec<Profile>,
+}
+
+fn known(word: OwnedVariant) -> Option<Profile> {
+    let word = String::try_from(word).ok()?;
+    let mut profiles = PROFILES.into_iter();
+    profiles.find_map(|(known, profile)| (known == word).then_some(profile))
+}
 
 #[derive(Debug, PartialEq, Eq)]
 struct Notice {
@@ -85,9 +102,17 @@ fn keeps_awake(inhibitors: &[Inhibitor]) -> Option<String> {
 }
 
 async fn connected(address: Option<&str>, own: Builder<'_>) -> zbus::Result<Connection> {
+    answering(ANSWER_WITHIN, address, own).await
+}
+
+async fn answering(
+    within: Duration,
+    address: Option<&str>,
+    own: Builder<'_>,
+) -> zbus::Result<Connection> {
     address
         .map_or(own, Builder::address)
-        .method_timeout(ANSWER_WITHIN)
+        .method_timeout(within)
         .build()
         .await
 }
@@ -125,6 +150,48 @@ impl Buses {
                 .map_err(because("logind did not say whether the computer can sleep"))?;
             Ok((can, inhibitors(&bus).await?))
         })
+    }
+
+    pub fn profiles(&self) -> Profiles {
+        let all = zbus::block_on(async {
+            let system = self.system.as_deref();
+            let bus = answering(TOLD_WITHIN, system, Builder::system()).await?;
+            bus.call_method(
+                Some(SWITCHER),
+                SWITCHER_PATH,
+                Some(PROPERTIES),
+                "GetAll",
+                &(SWITCHER,),
+            )
+            .await?
+            .body()
+            .deserialize::<Properties>()
+        });
+        let mut all = all.unwrap_or_default();
+        let offers = all.remove("Profiles").map(Vec::<Properties>::try_from);
+        let offers = offers.and_then(Result::ok).unwrap_or_default().into_iter();
+        Profiles {
+            now: all.remove("ActiveProfile").and_then(known),
+            offers: offers
+                .filter_map(|mut one| known(one.remove("Profile")?))
+                .collect(),
+        }
+    }
+
+    pub fn takes(&self, profile: Profile) -> Result<(), String> {
+        zbus::block_on(async {
+            let bus = connected(self.system.as_deref(), Builder::system()).await?;
+            bus.call_method(
+                Some(SWITCHER),
+                SWITCHER_PATH,
+                Some(PROPERTIES),
+                "Set",
+                &(SWITCHER, "ActiveProfile", Variant::from(profile.word())),
+            )
+            .await
+        })
+        .map(drop)
+        .map_err(because("the power profile stays as it is"))
     }
 
     pub fn may_sleep(&self, why: Why) -> Result<Cleared, String> {

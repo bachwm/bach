@@ -76,6 +76,7 @@ package_bach() {
     'greetd: Bach as the login, drawn or as text'
     'kitty: the terminal that Super+Return opens; foot and alacritty do as well'
     'playerctl: the keys for music and films'
+    'power-profiles-daemon: a power profile for battery and one for the charger'
     'slurp: to click the screen or the window to share'
     'waybar: a bar, for which Bach brings a picture of the workspaces'
     'wireplumber: the keys for the volume'

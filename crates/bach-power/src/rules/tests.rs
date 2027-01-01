@@ -27,6 +27,8 @@ fn warns(level: Level, percent: u8) -> Option<Due> {
     Some(Due::Warn { level, percent })
 }
 
+const SAVER: Option<Due> = Some(Due::Profile(Profile::PowerSaver));
+const BALANCED: Option<Due> = Some(Due::Profile(Profile::Balanced));
 const UNUSED: Option<Due> = Some(Due::Sleep(Why::Unused));
 const EMPTY: Option<Due> = Some(Due::Sleep(Why::Empty));
 
@@ -296,6 +298,8 @@ fn the_time_without_use_depends_on_the_charger() {
 fn a_zero_switches_each_thing_off() {
     let never = Power {
         manage: true,
+        profile_on_battery: None,
+        profile_on_the_charger: None,
         on_battery_after_minutes: 0,
         on_the_charger_after_minutes: 0,
         low: 0,
@@ -318,17 +322,69 @@ fn a_zero_switches_each_thing_off() {
 
 #[test]
 fn who_leaves_it_to_another_program_gets_no_warning_and_no_sleep() {
+    let saves = Power {
+        profile_on_battery: Some(Profile::PowerSaver),
+        ..Power::default()
+    };
     let nothing = Power {
         manage: false,
-        ..Power::default()
+        ..saves
     };
     let mut bench = Bench::new(nothing);
     bench.rules.unused(true);
     assert_eq!(bench.at(battery(3)), None);
     assert_eq!(bench.rules.wants(), None);
+    for _ in 0..2 {
+        bench.rules.follow(saves);
+        assert_eq!(bench.at(battery(10)), SAVER);
+        assert_eq!(bench.at(battery(10)), warns(Level::Low, 10));
+        bench.rules.follow(nothing);
+        assert_eq!(bench.does(true), Some(Due::TakeBack));
+        assert_eq!(bench.does(true), None);
+    }
+}
+
+#[test]
+fn a_profile_is_set_once_and_again_when_the_charger_or_its_own_setting_changes() {
+    let mut bench = Bench::new(Power {
+        profile_on_battery: Some(Profile::PowerSaver),
+        ..Power::default()
+    });
+    assert_eq!(bench.at(battery(80)), SAVER);
+    assert_eq!(bench.at(battery(79)), None);
+    assert_eq!(bench.at(charging(79)), BALANCED);
+    assert_eq!(bench.at(charging(80)), None);
+    bench.rules.follow(Power {
+        low: 20,
+        ..bench.rules.settings()
+    });
+    assert_eq!(bench.does(true), None);
+    bench.rules.follow(Power {
+        profile_on_battery: Some(Profile::Balanced),
+        ..bench.rules.settings()
+    });
+    assert_eq!(bench.does(true), None);
+    assert_eq!(bench.at(battery(80)), BALANCED);
+    bench.passes(600);
+    assert_eq!(bench.does(true), None);
     bench.rules.follow(Power::default());
-    assert_eq!(bench.at(battery(10)), warns(Level::Low, 10));
-    bench.rules.follow(nothing);
-    assert_eq!(bench.does(true), Some(Due::TakeBack));
+    assert_eq!(bench.does(true), None);
+}
+
+#[test]
+fn a_profile_that_nobody_set_is_tried_again_after_a_minute_or_with_the_charger() {
+    let mut bench = Bench::new(Power {
+        profile_on_battery: Some(Profile::PowerSaver),
+        ..Power::default()
+    });
+    bench.rules.power(battery(80));
+    assert_eq!(bench.does(false), SAVER);
+    bench.passes(59);
+    assert_eq!(bench.does(true), None);
+    bench.rules.power(charging(80));
+    assert_eq!(bench.does(false), BALANCED);
+    bench.passes(60);
+    assert_eq!(bench.does(true), BALANCED);
+    bench.passes(60);
     assert_eq!(bench.does(true), None);
 }

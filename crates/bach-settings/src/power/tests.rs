@@ -3,10 +3,8 @@ use std::sync::atomic::{AtomicU32, Ordering};
 
 use super::*;
 
-pub const LAPTOP: &str =
-    "sleep yes\nbattery 64\ncharger no\nwatts 9\nlid bach\nbutton bach\nruns yes";
-pub const DESKTOP: &str =
-    "sleep yes\nbattery none\ncharger yes\nwatts none\nlid none\nbutton system\nruns yes";
+pub const LAPTOP: &str = "sleep yes\nbattery 64\ncharger no\nwatts 9\nprofile balanced\nprofiles power-saver balanced\nlid bach\nbutton bach\nruns yes";
+pub const DESKTOP: &str = "sleep yes\nbattery none\ncharger yes\nwatts none\nprofile none\nprofiles none\nlid none\nbutton system\nruns yes";
 pub const PROGRAMS: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/bin");
 const IN_WM: &str = "version 1\nautostart \"waybar\"\n";
 
@@ -113,7 +111,7 @@ fn a_computer_shows_only_what_it_has_and_what_bach_does() {
     assert_eq!(names(&laptop), by_bach_itself);
     let stopped = power(&LAPTOP.replace("runs yes", "runs no"));
     assert_eq!(names(&stopped), by_bach_itself);
-    let desktop = ["sleep-on-charger-after-minutes"]
+    let desktop = ["profile-on-charger", "sleep-on-charger-after-minutes"]
         .iter()
         .chain(&by_bach_itself[2..]);
     assert!(names(&power(DESKTOP)).iter().eq(desktop));
@@ -171,19 +169,43 @@ fn a_lid_or_a_button_that_the_system_keeps_is_named_only_when_it_was_set() {
 }
 
 #[test]
-fn the_battery_is_told_in_a_few_words() {
+fn one_profile_stands_for_both_and_only_what_the_computer_has_is_offered() {
+    let speech = Speech::named(|_| None);
+    let [battery, charger] = ["profile-on-battery", "profile-on-charger"].map(named);
+    let mut power = power(LAPTOP);
+    assert_eq!((power.value(battery), power.value(charger)), ("", ""));
+    power.set.insert(battery.name, "power-saver".to_owned());
+    assert_eq!(power.value(charger), "balanced", "one line stands for both");
+    let can: Vec<bool> = power
+        .rows(&speech, battery)
+        .iter()
+        .map(|row| row.can)
+        .collect();
+    assert_eq!(can, [true, true, false]);
+    assert_eq!((power.why_not(battery), power.lacks()), (None, false));
+    power.works.insert("profiles".to_owned(), "none".to_owned());
+    assert_eq!(power.why_not(battery), Some("no-profiles"));
+    assert!(power.lacks());
+}
+
+#[test]
+fn the_battery_and_the_profile_are_told_in_a_few_words() {
     let speech = Speech::named(|_| None);
     let says = |told: &str| power(told).state(&speech);
-    assert_eq!(says(LAPTOP), "64%, using 9 W");
+    let laptop = LAPTOP.replace("profile balanced", "profile none");
+    assert_eq!(says(LAPTOP), "64%, using 9 W · Balanced");
+    assert_eq!(says(&laptop), "64%, using 9 W");
     assert_eq!(
-        says(&LAPTOP.replace("watts 9", "watts none")),
+        says(&laptop.replace("watts 9", "watts none")),
         "64%, on battery"
     );
     assert_eq!(
-        says(&LAPTOP.replace("charger no", "charger yes")),
+        says(&laptop.replace("charger no", "charger yes")),
         "64%, on the charger"
     );
     assert_eq!(says(DESKTOP), "");
+    let desktop = DESKTOP.replace("profile none", "profile performance");
+    assert_eq!(says(&desktop), "Performance");
     assert_eq!(says(""), "");
 }
 

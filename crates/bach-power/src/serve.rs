@@ -88,6 +88,7 @@ struct Program {
     shown: Option<u32>,
     no_notice: Option<String>,
     no_sleep: Option<String>,
+    no_profile: Option<String>,
 }
 
 fn once<T>(said: &mut Option<String>, result: Result<T, String>, say: impl Fn(&str)) -> Option<T> {
@@ -164,10 +165,7 @@ impl Program {
     }
 
     fn due(&mut self, now: Instant) -> Option<Due> {
-        let due = self.rules.due(now)?;
-        if !matches!(due, Due::Sleep(_)) {
-            return Some(due);
-        }
+        self.rules.due(now)?;
         self.reads_power(now);
         self.watches();
         self.rules.due(now)
@@ -180,6 +178,13 @@ impl Program {
         };
         let Surroundings { buses, say, .. } = &self.around;
         let worked = match due {
+            Due::Profile(profile) => {
+                let taken = once(&mut self.no_profile, buses.takes(profile), say).is_some();
+                if taken {
+                    say(&format!("the power profile is now {}", profile.word()));
+                }
+                taken
+            }
             Due::Warn { level, percent } => {
                 let settings = self.rules.settings();
                 let warned = buses.warns((level, percent), &settings, &self.texts, self.shown);
@@ -287,6 +292,7 @@ fn begins(
         shown: None,
         no_notice: None,
         no_sleep: None,
+        no_profile: None,
         texts: Texts::of_the_power(&around.named),
         around,
     };
