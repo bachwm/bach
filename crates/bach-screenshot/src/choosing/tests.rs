@@ -192,6 +192,18 @@ fn the_button_turns_the_tablet_by_a_quarter_and_takes_the_area_as_bach_turned_it
 }
 
 #[test]
+fn a_bach_that_does_not_tell_how_the_tablet_lies_after_a_turn_ends_it() {
+    let mut picker = picker(TABLET, "null");
+    let silent = picker.state.borrow().replace("\"state\"", "\"\"");
+    *picker.state.borrow_mut() = silent;
+    picker.clicks(ON_THE_ROTATE_BUTTON);
+    picker.clicks(ON_THE_SAVE_BUTTON);
+    assert_eq!(picker.heard(), ["tablet turned right"]);
+    let silent = Err("Bach does not answer".to_owned());
+    assert_eq!(picker.choosing.ended(), silent);
+}
+
+#[test]
 fn it_begins_with_the_tablet_as_it_lies() {
     for (word, wide, high) in [
         ("upright", 320, 200),

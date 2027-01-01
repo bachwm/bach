@@ -11,6 +11,7 @@ use crate::pick::{Area, Window};
 const GREETS: &str = "bach-control 1";
 const ANSWERS_WITHIN: Duration = Duration::from_secs(1);
 const LONGEST: u64 = 1 << 20;
+pub const NO_ANSWER: &str = "Bach does not answer";
 pub const TURNS: [&str; 4] = ["upright", "right", "upside-down", "left"];
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -148,7 +149,7 @@ pub fn done(answer: Option<&str>) -> Result<(), String> {
     }
     let refused = answer.get("refused");
     let why = refused.and_then(|refused| refused.get("text")?.as_str());
-    Err(why.unwrap_or("Bach does not answer").to_owned())
+    Err(why.unwrap_or(NO_ANSWER).to_owned())
 }
 
 #[cfg(test)]

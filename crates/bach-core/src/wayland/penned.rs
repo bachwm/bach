@@ -646,19 +646,20 @@ fn a_pen_draws_on_the_area_that_was_chosen_whichever_monitor_is_in_use() {
 }
 
 #[test]
-fn another_area_counts_only_after_the_stroke() {
+fn another_area_and_another_turn_count_only_after_the_stroke() {
     let mut server = server();
     server.screens(&beside());
     tablet_comes(&mut server);
     server.draws_on(half(2));
     touches(&mut server, (0.5, 0.5));
     server.draws_on(half(1));
+    server.tablet_turned(Turn::UpsideDown);
     draws(&mut server, (0.75, 0.25));
     assert_eq!(stands(&server), (2400.0, 270.0));
     lifts(&mut server, (0.0, 0.0));
     assert_eq!(stands(&server), (1920.0, 180.0));
-    hovers(&mut server, (0.5, 0.5));
-    assert_eq!(stands(&server), (960.0, 360.0));
+    hovers(&mut server, (0.75, 0.25));
+    assert_eq!(stands(&server), (800.0, 450.0));
 }
 
 #[test]

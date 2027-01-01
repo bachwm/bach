@@ -47,6 +47,7 @@ pub(super) struct Pen {
     tool: TabletToolHandle<Server>,
     tablet: Tablet,
     draws_on: Option<DrawsOn>,
+    turned: Turn,
     at: (f64, f64),
     axes: AxisFrame,
     leads: bool,
@@ -197,11 +198,14 @@ impl Server {
         let Some((on, screen)) = draws_on.and_then(|on| Some((on, lit(&on)?))) else {
             return;
         };
+        if !pressed {
+            pen.turned = self.hands.turned;
+        }
         let area = on.1.map_or(screen, |area| area.on(&screen));
-        let target = under_the_pen(&area, self.hands.turned, sides, stroke.at);
+        let target = under_the_pen(&area, pen.turned, sides, stroke.at);
         pen.draws_on = Some(on);
         pen.at = stroke.at;
-        pen.axes = leans(self.hands.turned, stroke.axes);
+        pen.axes = leans(pen.turned, stroke.axes);
         pen.leads = true;
         pen.fresh = true;
         self.pointer_goes(target);
@@ -225,6 +229,7 @@ impl Server {
             tool,
             tablet,
             draws_on: None,
+            turned: self.hands.turned,
             at: stroke.at,
             axes: AxisFrame::default(),
             leads: true,

@@ -57,8 +57,8 @@ impl DrawingArea {
         let share = (room.0 / wide).min(room.1 / high).min(1.0);
         let along = |from: i32, before: u32, now: f64, room: f64| {
             let now = (now * share).round().max(1.0);
-            let from = f64::from(from) + (f64::from(before) - now) / 2.0;
-            (from.round().min(room - now).max(0.0) as i32, now as u32)
+            let from = f64::from(from) + ((f64::from(before) - now) / 2.0).trunc();
+            (from.min(room - now).max(0.0) as i32, now as u32)
         };
         let (x, width) = along(at.x, size.width, wide, room.0);
         let (y, height) = along(at.y, size.height, high, room.1);
@@ -302,14 +302,19 @@ mod tests {
             ),
             (
                 rect(80, 0, 1440, 900),
-                rect(519, 0, 563, 900),
-                rect(351, 169, 900, 563),
+                rect(518, 0, 563, 900),
+                rect(350, 168, 900, 563),
+            ),
+            (
+                rect(100, 100, 401, 250),
+                rect(175, 25, 250, 401),
+                rect(100, 100, 401, 250),
             ),
             (rect(7, 7, 1, 1), rect(7, 7, 1, 1), rect(7, 7, 1, 1)),
             (
                 rect(0, 0, 1600, 1),
-                rect(800, 0, 1, 900),
-                rect(351, 450, 900, 1),
+                rect(799, 0, 1, 900),
+                rect(350, 449, 900, 1),
             ),
         ] {
             let turned = DrawingArea::new(before, of).unwrap().on_its_side();

@@ -143,6 +143,25 @@ fn a_tablet_is_turned_with_its_drawing_area_and_both_are_kept_together() {
 }
 
 #[test]
+fn a_drawing_area_is_turned_as_it_stands_on_its_monitor_now() {
+    let mut bench = using(vec![], vec![], &BOTH);
+    let second = told_number(&bench, 2);
+    let area = Asked::Area(second, Some(part(320, 180, 640, 360)));
+    assert!(asks(&mut bench, area).is_ok());
+    let monitor = [sets(second, Setting::Turn(Turn::Right))];
+    assert!(changes(&mut bench, None, &monitor).is_ok());
+    for (turned, on) in [
+        (Turn::Upright, part(180, 320, 360, 640)),
+        (Turn::Right, part(40, 460, 640, 360)),
+        (Turn::UpsideDown, part(180, 320, 360, 640)),
+    ] {
+        assert!(asks(&mut bench, Asked::Turned(turned)).is_ok());
+        let on = told(Some(second), EIGHT, Some(on));
+        assert_eq!(bench.driver.area_told().0, on);
+    }
+}
+
+#[test]
 fn a_drawing_area_that_is_not_on_its_monitor_is_refused_and_leaves_the_one_before() {
     let mut bench = using(vec![], vec![], &BOTH);
     let second = told_number(&bench, 2);

@@ -11,7 +11,7 @@ What a person draws keeps its proportions (ADR 0730, rule 5). So a tablet on its
 ## Decision
 
 1. **Bach holds the way in which the tablet lies beside the drawing area.** A program changes it over `bach-control 1` with `tablet turned upright|right|upside-down|left`, the words for a turned monitor. The word says where the tablet's own upper edge points. The state tells it as `turned`, and the sizes of the tablets stay those of a tablet that lies `upright`, as the mode of a monitor does.
-2. **It counts at once, and the area and the turn are kept together.** `tablet keep` writes both down, `tablet revert` takes both back (ADR 0731, rules 2 and 3).
+2. **It counts at once, and the area and the turn are kept together.** `tablet keep` writes both down, `tablet revert` takes both back (ADR 0731, rules 2 and 3). A stroke that has begun goes on as it began (rule 7 there).
 3. **A part turns with the tablet.** When the tablet goes onto one of its sides, or back, the part turns around its middle. It moves only as far as it must to stay on the monitor, and gets smaller only where the monitor has no room for it. Bach does that, so each program gets the same answer and a choice of the whole monitor needs no case of its own.
 4. **The places turn, and with them the way the pen leans and its rotation,** before the tablet is laid over the area. Bach does it itself: libinput turns only by half, and only the tablets that the library libwacom lists as made for it.
 5. **`bach-tablet` turns the tablet by a quarter with the button "Rotate" and the key R.** The small tablet in its bar stands as the real one does, with an arrow to its own upper edge, and the frames that a drag makes have the proportions of the tablet as it lies.

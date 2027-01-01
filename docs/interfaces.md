@@ -456,7 +456,7 @@ A pen on a drawing tablet draws on one part of the screens, the drawing area. By
 
 All answer `{"done":{}}`. A part is refused with `setting` unless it lies wholly on its monitor and the monitor is on the desktop.
 
-- **Both count at once,** so a person can try them before they are kept. Only a stroke that has begun goes on in its area. What nobody keeps or reverts stays until Bach ends.
+- **Both count at once,** so a person can try them before they are kept. Only a stroke that has begun goes on as it began. What nobody keeps or reverts stays until Bach ends.
 - **What a person draws keeps its proportions.** To use the whole tablet, give the area the proportions of `width_um` and `height_um`, and of `height_um` and `width_um` while the tablet lies to the `right` or to the `left`. With any other shape, a strip along two edges of the tablet does nothing.
 - **When the monitor is not there,** or another one has the same hardware name, the tablet draws on the active monitor until that is over. When the monitor's size on the desktop changes, the area keeps its share of it, and the state tells the new numbers.
 - **A part turns with the tablet.** When the tablet goes onto one of its sides, or back, the part turns around its middle. It gets smaller where the monitor has no room for it. The state tells the new numbers.

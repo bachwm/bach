@@ -30,10 +30,11 @@ impl<D: Display> Driver<D> {
                 });
             }
             Asked::Turned(turn) => {
-                let quarter = on_its_side(turn) != on_its_side(self.tablet.turned);
-                let area = self.tablet.draws_on.as_mut();
-                if let Some(area) = area.and_then(|on| on.area.as_mut()).filter(|_| quarter) {
-                    *area = area.on_its_side();
+                if on_its_side(turn) != on_its_side(self.tablet.turned) {
+                    let area = self.area_now().map(|area| area.on_its_side());
+                    if let Some(draws_on) = &mut self.tablet.draws_on {
+                        draws_on.area = area;
+                    }
                 }
                 self.tablet.turned = turn;
             }
@@ -62,21 +63,23 @@ impl<D: Display> Driver<D> {
 
     pub fn area_told(&self) -> (Option<Area>, bool) {
         let place = self.draws_on().map(|(place, _)| place);
-        let spot = place.and_then(|place| self.spot(place));
-        let part = |area: DrawingArea| match spot {
-            Some(spot) => {
-                let at = Point::default();
-                let Spot { at, size, .. } = area.on(&Spot { at, ..spot });
-                Rect { at, size }
-            }
-            None => area.rect(),
-        };
         let area = self.tablet.draws_on.as_ref().map(|wanted| Area {
             monitor: place.and_then(|place| self.number_of(place.0)),
             name: wanted.monitor.clone(),
-            part: wanted.area.map(part),
+            part: self.area_now().map(|area| area.rect()),
         });
         (area, self.tablet == self.shelves.tablet)
+    }
+
+    fn area_now(&self) -> Option<DrawingArea> {
+        let area = self.tablet.draws_on.as_ref()?.area?;
+        let spot = self.draws_on().and_then(|(place, _)| self.spot(place));
+        let now = spot.and_then(|spot| {
+            let at = Point::default();
+            let Spot { at, size, .. } = area.on(&Spot { at, ..spot });
+            DrawingArea::new(Rect { at, size }, spot.size)
+        });
+        now.or(Some(area))
     }
 
     fn spot(&self, place: PlaceId) -> Option<Spot> {

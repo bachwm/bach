@@ -308,8 +308,9 @@ impl Choosing {
         self.changed = true;
         self.says(&format!("tablet turned {next}"));
         let state = (self.asks)("state").and_then(|answer| told::state(&answer));
-        if let Some(state) = state {
-            self.hears(&state);
+        match state {
+            Some(state) => self.hears(&state),
+            None => _ = self.ended.get_or_insert(Err(told::NO_ANSWER.to_owned())),
         }
     }
 
