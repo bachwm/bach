@@ -758,8 +758,9 @@ fn walk(text: &str, frames: &mut Vec<Frame>) -> Result<(), Fault> {
                         open(frames, true, target.at)?;
                     }
                     Kind::Word(_) | Kind::Text(_) | Kind::Number(_) if !pending.blocks => {
-                        entry(&mut lexer, target)?;
+                        let read = entry(&mut lexer, target);
                         frame.current = Some(pending);
+                        read?;
                     }
                     _ => {
                         return Err(Fault::new(
@@ -794,9 +795,10 @@ fn walk(text: &str, frames: &mut Vec<Frame>) -> Result<(), Fault> {
                 if !token.spaced {
                     return Err(Fault::new(token.at, "a space is missing before this value"));
                 }
-                let entry = entry(&mut lexer, token)?;
-                pending.node.entries.push(entry);
+                let read = entry(&mut lexer, token);
+                let read = read.map(|entry| pending.node.entries.push(entry));
                 frame.current = Some(pending);
+                read?;
             }
             Kind::Equals => {
                 return Err(Fault::new(
@@ -816,9 +818,10 @@ pub(crate) fn parse(text: &str) -> Result<Vec<Node>, Fault> {
 
 pub(crate) fn nodes_before_a_fault(mut text: &str) -> Vec<Node> {
     let mut frames = vec![Frame::new(false, 0)];
-    while let Err(fault) = walk(text, &mut frames) {
-        let last = text.char_indices().next_back().map_or(0, |(at, _)| at);
-        text = text.get(..fault.at.min(last)).unwrap_or("");
+    while let Err(fault) = walk(text, &mut frames)
+        && fault.at < text.len()
+    {
+        text = text.get(..fault.at).unwrap_or("");
         frames = vec![Frame::new(false, 0)];
     }
     let mut inner = None;

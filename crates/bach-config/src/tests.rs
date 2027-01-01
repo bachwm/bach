@@ -2497,6 +2497,12 @@ fn another_mistake_does_not_hide_a_lock_program_that_checks_the_password_itself(
         let text = text.replace("lock {", "lock /-{");
         assert_eq!(crate::plain_lock(text.as_bytes()), None, "{text}");
     }
+    for rest in [" ", "/**/"] {
+        let rest = rest.repeat(50_000);
+        let text = format!("version 1\nlock {{ contract \"plain\" }}\nmouse key={rest}");
+        let found = crate::plain_lock(text.as_bytes());
+        assert_eq!(found.map(|found| found.line), Some(2));
+    }
     let not_text = [
         b"version 1\nlock { contract \"plain\" }\n".as_slice(),
         &[0xff],
