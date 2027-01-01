@@ -63,17 +63,32 @@ fn hex([red, green, blue]: Colour) -> String {
     format!("{red:02x}{green:02x}{blue:02x}")
 }
 
-fn parts(followed: &Followed) -> [(&'static str, String); 4] {
+fn parts(followed: &Followed) -> [(&'static str, String); 5] {
     [
         ("bar.css", Part::Bar),
         ("mako.conf", Part::Notifications),
         ("fuzzel.ini", Part::Launcher),
         ("kitty.conf", Part::Terminal),
+        ("colours.json", Part::Apps),
     ]
     .map(|(name, part)| {
         let (shade, colours) = (followed.mode_of(part), followed.colours_of(part));
         (name, in_colours(part, shade, &colours))
     })
+}
+
+fn in_json(shade: Shade, colours: &Colours) -> String {
+    let shade = match shade {
+        Shade::Dark => "dark",
+        Shade::Light => "light",
+    };
+    let colours: String = colours
+        .named()
+        .iter()
+        .map(|(name, colour)| (name.replace('-', "_"), hex(*colour)))
+        .map(|(name, colour)| format!(",\n  \"{name}\": \"#{colour}\""))
+        .collect();
+    format!("{{\n  \"version\": 1,\n  \"shade\": \"{shade}\"{colours}\n}}\n")
 }
 
 fn neon(colours: &Colours, ground: Colour) -> [Colour; 3] {
@@ -104,6 +119,7 @@ fn in_colours(part: Part, shade: Shade, colours: &Colours) -> String {
     let error = hex(colours.error);
     let warning = hex(colours.warning);
     match part {
+        Part::Apps => in_json(shade, colours),
         Part::Terminal => {
             let sixteen: String = TERMINAL
                 .iter()
