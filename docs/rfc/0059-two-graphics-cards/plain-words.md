@@ -14,7 +14,7 @@ Today Bach drives one chip. So on such a laptop the built-in panel works and the
 
 **If the other chip has trouble, the rest goes on.** Bach talks to it beside its main work. So when it hangs, or takes ten seconds to wake up, only its own monitors wait.
 
-**The lock covers every monitor.** When the session locks, each chip shows black at once, by itself.
+**The lock covers every monitor.** When the session locks, each chip shows black by itself and waits for no other chip.
 
 **The strong chip sleeps** when no monitor hangs on it, so the battery lasts as long as before.
 
@@ -48,7 +48,7 @@ Sessions that you use from another computer come later. This plan helps them. Wi
 
 1. Bach learns to keep two chips apart. Nobody notices anything.
 2. **All monitors light,** and an unused chip sleeps. The processor carries the pictures over. That costs some of its time.
-3. The strong chip copies the pictures itself. This is measured against step 2 and kept only if it is better.
+3. The chip with the monitor copies the pictures itself. This is measured against step 2 and kept only if it is better.
 
 After that the measurements say what comes next.
 
