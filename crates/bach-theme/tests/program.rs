@@ -83,6 +83,7 @@ mod program {
     const DARK: &str = "color-scheme prefer-dark\naccent-color teal\ngtk-theme adw-gtk3-dark\n";
     const LIGHT: &str = "color-scheme prefer-light\naccent-color teal\ngtk-theme adw-gtk3\n";
     const RELOADS_MAKO: &str = "--user call --auto-start=no org.freedesktop.Notifications /fr/emersion/Mako fr.emersion.Mako Reload\n";
+    const PAGE: &str = include_str!("../../../docs/interfaces.md");
     const ORANGE: &str = "color-scheme prefer-light\naccent-color orange\ngtk-theme adw-gtk3\n";
 
     #[test]
@@ -130,11 +131,17 @@ mod program {
             let file = home.0.join("config/bach/theme.kdl");
             fs::write(&file, format!("version 1\nmode {mode}\n")).unwrap();
             assert!(home.runs(&["write"]).status.success());
+            let written = |name: &str| fs::read_to_string(home.0.join("run/bach-theme").join(name));
             let part = |name: &str| {
                 assert!(fs::exists(format!("{shipped}/{name}")).unwrap());
-                fs::read_to_string(home.0.join("run/bach-theme").join(name)).unwrap()
+                written(name).unwrap()
             };
             let bar = part("bar.css");
+            let colours = written("colours.json").unwrap();
+            assert!(
+                colours.contains(&format!("\"shade\": \"{mode}\"")),
+                "{colours}"
+            );
             assert!(bar.contains(&format!("bach_ground #{ground};")), "{bar}");
             if mode == "dark" {
                 for line in bar.lines().skip(1) {
@@ -147,17 +154,35 @@ mod program {
             assert!(!home.runs(&["write"]).status.success());
             assert_eq!(part("bar.css"), bar);
             assert!(part("kitty.conf").contains(&format!("color0 #{black}\n")));
+            assert_eq!(written("colours.json").unwrap(), colours);
         }
         let file = home.0.join("config/bach/theme.kdl");
-        fs::write(file, "version 1\nalways-light \"bar\"\n").unwrap();
+        fs::write(&file, "version 1\nalways-light \"bar\"\n").unwrap();
         assert!(home.runs(&["write"]).status.success());
         let part = |name: &str| fs::read_to_string(home.0.join("run/bach-theme").join(name));
         assert!(part("bar.css").unwrap().contains("bach_ground #ffffff;"));
         assert!(part("kitty.conf").unwrap().contains("color0 #1c2430\n"));
         assert_eq!(
             fs::read_dir(home.0.join("run/bach-theme")).unwrap().count(),
-            4
+            5
         );
+        let colours = part("colours.json").unwrap();
+        assert!(
+            PAGE.contains(&format!("```jsonc\n{colours}```\n")),
+            "{colours}"
+        );
+        let light = "version 1\nmode dark\nalways-light \"apps\"\naccent \"#ff8800\"\n";
+        fs::write(file, light).unwrap();
+        assert!(home.runs(&["write"]).status.success());
+        assert!(part("bar.css").unwrap().contains("bach_ground #0b0f16;"));
+        let colours = part("colours.json").unwrap();
+        for line in [
+            "\"shade\": \"light\"",
+            "\"background\": \"#eff2f7\"",
+            "\"accent\": \"#ff8800\"",
+        ] {
+            assert!(colours.contains(line), "{colours}");
+        }
     }
 
     #[test]

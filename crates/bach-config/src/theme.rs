@@ -193,6 +193,10 @@ pub fn between(from: Colour, to: Colour, steps: u8) -> Colour {
 }
 
 impl Colours {
+    pub fn named(mut self) -> [(&'static str, Colour); ROLES.len()] {
+        ROLES.map(|(name, of)| (name, *of(&mut self)))
+    }
+
     pub fn is_dark(&self) -> bool {
         brightness(self.background) < brightness(self.text)
     }
