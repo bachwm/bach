@@ -49,8 +49,8 @@ allow = ["bach-signs", "libloading", "rustix", "serde_json", "tiny-skia"]
 allow = ["png", "resvg", "rustix", "serde_json", "tiny-skia"]
 
 [crates.bach-settings]
-allow = ["bach-config", "bach-file", "bach-kit", "bach-locale", "bach-theme", "bach-version", "png", "rustix", "serde_json", "tiny-skia", "wayland-client", "wayland-protocols", "xkbcommon"]
-allow-in-tests = ["bach-core", "bach-model"]
+allow = ["bach-config", "bach-file", "bach-kit", "bach-locale", "bach-theme", "bach-version", "rustix", "serde_json", "tiny-skia", "wayland-client", "wayland-protocols", "xkbcommon"]
+allow-in-tests = ["bach-core", "bach-model", "png"]
 
 [crates.bach-status]
 allow = ["bach-config", "serde", "serde_json"]
