@@ -213,7 +213,7 @@ A program that wants to look like the rest of the desktop reads `$XDG_RUNTIME_DI
 - **The names** are those of a theme's file, with `_` in place of `-`. `/usr/share/bach/themes/aurora.kdl` says what each is for. `shade` is `dark` or `light`.
 - **They are the colours that `bach-theme` showed last.** The person's own accent is in them, and the shade is that of the part `apps` in `theme.kdl`.
 - **After a change the file is replaced by a new one** of the same name, never written in place. To follow the theme, read it again about once a second, or watch its folder and not the file.
-- **`bach-theme` writes it,** which `wm.kdl` starts with `autostart "bach-theme"`. While it runs, the file follows the theme within a second or two. When it ends, the file stays as it was until the person logs out. Where it never ran there is no file, and a program uses colours of its own. It does the same when `version` is not 1 or the file cannot be read. A name that it does not know it passes over, as later versions of Bach can add some.
+- **`bach-theme` writes it,** which `wm.kdl` starts with `autostart "bach-theme"`. While it runs, it looks at the theme once a second, so the file follows a change after a moment. When it ends, the file stays as it was until the person logs out. Where it never ran there is no file, and a program uses colours of its own. It does the same when `version` is not 1 or the file cannot be read. A name that it does not know it passes over, as later versions of Bach can add some.
 
 ## Settings windows and screen tools
 

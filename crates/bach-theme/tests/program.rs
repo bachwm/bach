@@ -138,6 +138,10 @@ mod program {
             };
             let bar = part("bar.css");
             let colours = written("colours.json").unwrap();
+            assert!(
+                colours.contains(&format!("\"shade\": \"{mode}\"")),
+                "{colours}"
+            );
             assert!(bar.contains(&format!("bach_ground #{ground};")), "{bar}");
             if mode == "dark" {
                 for line in bar.lines().skip(1) {
