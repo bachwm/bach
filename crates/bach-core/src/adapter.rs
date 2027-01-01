@@ -10,6 +10,30 @@ use bach_model::{
 pub mod driver;
 mod repeats;
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct CardId(pub u32);
+
+impl CardId {
+    pub fn socket(self, connector: ConnectorId) -> Socket {
+        Socket {
+            card: self,
+            connector,
+        }
+    }
+}
+
+impl std::fmt::Display for CardId {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "card {}", self.0)
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct Socket {
+    pub card: CardId,
+    pub connector: ConnectorId,
+}
+
 pub const EDID_KEPT: usize = 128;
 pub const PATH_KEPT: usize = 128;
 pub const PLACES_TOLD: usize = 32;
@@ -553,6 +577,7 @@ impl Probing {
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Request {
+    pub card: CardId,
     pub scan: ScanId,
     pub asked: u64,
     pub probe_all: bool,
@@ -617,6 +642,7 @@ impl Rereads {
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Answer<M> {
+    pub card: CardId,
     pub scan: ScanId,
     pub asked: u64,
     pub probed_all: bool,

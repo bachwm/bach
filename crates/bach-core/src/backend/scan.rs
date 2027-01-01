@@ -65,6 +65,7 @@ fn serve(
             },
         );
         let answer = Answer {
+            card: request.card,
             scan: request.scan,
             asked: request.asked,
             probed_all: request.probe_all,
