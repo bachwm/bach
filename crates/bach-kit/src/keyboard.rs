@@ -27,7 +27,7 @@ impl Keyboard {
         match event {
             Event::Keymap { format, fd, size } => {
                 let known = format == WEnum::Value(KeymapFormat::XkbV1);
-                let keymap = handed(&fd, size).filter(|_| known);
+                let keymap = known.then(|| handed(&fd, size)).flatten();
                 let locale = locale(|name| env::var_os(name));
                 self.has_keys(keymap.and_then(|keymap| Keys::read(keymap, &locale)));
             }

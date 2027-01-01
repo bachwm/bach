@@ -1,4 +1,3 @@
-mod board;
 mod clock;
 mod entry;
 mod events;

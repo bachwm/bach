@@ -105,7 +105,7 @@ pub struct Stands {
     pub keypad_off: bool,
 }
 
-pub fn handed(from: &OwnedFd, size: u32) -> Option<String> {
+pub(crate) fn handed(from: &OwnedFd, size: u32) -> Option<String> {
     let size = usize::try_from(size).ok().filter(|size| *size <= LARGEST)?;
     let mut bytes = vec![0; size];
     let mut filled = 0;
@@ -309,7 +309,7 @@ fn taken(letters: impl Iterator<Item = char>, takes: &mut impl FnMut(char)) -> P
     pressed
 }
 
-pub fn locale(named: impl Fn(&str) -> Option<OsString>) -> OsString {
+pub(crate) fn locale(named: impl Fn(&str) -> Option<OsString>) -> OsString {
     ["LC_ALL", "LC_CTYPE", "LANG"]
         .into_iter()
         .filter_map(named)

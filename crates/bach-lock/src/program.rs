@@ -5,22 +5,18 @@ use std::os::unix::net::UnixStream;
 use std::rc::Rc;
 use std::time::{Duration, Instant, SystemTime};
 
-use bach_kit::keys::locale;
+use bach_kit::hands::Hands;
 use bach_kit::window::{flushed, listens, lost, waits};
 use bach_locale::{Dates, Texts};
 use bach_secret::Secret;
 use rustix::event::PollFlags;
 use wayland_client::globals::registry_queue_init;
-use wayland_client::protocol::wl_keyboard::WlKeyboard;
 use wayland_client::protocol::wl_output::WlOutput;
-use wayland_client::protocol::wl_pointer::WlPointer;
 use wayland_client::protocol::wl_seat::WlSeat;
 use wayland_client::{Connection, EventQueue, Proxy};
 use wayland_protocols::ext::session_lock::v1::client::ext_session_lock_manager_v1::ExtSessionLockManagerV1;
 use wayland_protocols::ext::session_lock::v1::client::ext_session_lock_v1::ExtSessionLockV1;
-use wayland_protocols::wp::cursor_shape::v1::client::wp_cursor_shape_device_v1::{
-    Shape, WpCursorShapeDeviceV1,
-};
+use wayland_protocols::wp::cursor_shape::v1::client::wp_cursor_shape_device_v1::Shape;
 use wayland_protocols::wp::cursor_shape::v1::client::wp_cursor_shape_manager_v1::WpCursorShapeManagerV1;
 
 use crate::clock::{Clock, Minutes};
@@ -36,7 +32,6 @@ pub type Named<'a> = &'a dyn Fn(&str) -> Option<OsString>;
 
 pub struct Given {
     backdrop: Backdrop,
-    locale: OsString,
     texts: Rc<Texts>,
     clock: Clock,
 }
@@ -46,7 +41,6 @@ impl Given {
         let zone = named("TZ");
         Self {
             backdrop,
-            locale: locale(named),
             texts: Rc::clone(texts),
             clock: Clock::local(zone.as_deref().and_then(OsStr::to_str), Dates::named(named)),
         }
@@ -129,10 +123,9 @@ fn begins(
             Rc::new(given.backdrop),
         ),
         shapes: globals.bind(&handle, 1..=1, ()).ok(),
-        pointer: None,
-        keyboard: None,
+        hands: Hands::default(),
+        moved: None,
         front,
-        locale: given.locale,
         clock: given.clock,
         faces,
     };
@@ -156,85 +149,55 @@ pub struct Program {
     pub(crate) finished: bool,
     pub(crate) screens: Screens,
     pub(crate) shapes: Option<WpCursorShapeManagerV1>,
-    pub(crate) pointer: Option<Pointer>,
-    pub(crate) keyboard: Option<WlKeyboard>,
+    pub(crate) hands: Hands<()>,
+    pub(crate) moved: Option<Instant>,
     pub(crate) front: Box<dyn Front>,
-    pub(crate) locale: OsString,
     clock: Clock,
     faces: Rc<Faces>,
-}
-
-pub struct Pointer {
-    pub pointer: WlPointer,
-    pub shape: Option<WpCursorShapeDeviceV1>,
-    pub entered: u32,
-    pub at: (f64, f64),
-    pub moved: Option<Instant>,
-}
-
-impl Pointer {
-    pub fn is_on_a_screen(&mut self, serial: u32, at: (f64, f64)) {
-        self.entered = serial;
-        self.at = at;
-        if self.moved.is_some() {
-            self.shows();
-        } else {
-            self.hides();
-        }
-    }
-
-    pub fn moves(&mut self, now: Instant) {
-        if self.moved.replace(now).is_none() {
-            self.shows();
-        }
-    }
-
-    fn shows(&self) {
-        if let Some(shape) = &self.shape {
-            shape.set_shape(self.entered, Shape::Default);
-        }
-    }
-
-    fn hides(&mut self) {
-        self.moved = None;
-        self.pointer.set_cursor(self.entered, None, 0, 0);
-    }
-
-    fn hides_at(&self) -> Option<Instant> {
-        self.moved.map(|moved| moved + HIDDEN_AFTER)
-    }
 }
 
 impl Program {
     pub(crate) fn hears_a_key(&mut self, serial: u32, code: u32, now: Instant) {
         self.front.is_pressed(serial, code, now);
-        if let Some(pointer) = self.pointer.as_mut().filter(|there| there.moved.is_some()) {
-            pointer.hides();
+        if self.moved.is_some() {
+            self.hides();
         }
     }
 
-    pub(crate) fn has_the_pointer_at(&mut self, at: (f64, f64), now: Instant) {
-        if let Some(pointer) = &mut self.pointer {
-            pointer.at = at;
-            pointer.moves(now);
-            self.front.is_pointed_at(self.screens.spot(at));
+    fn hides(&mut self) {
+        self.moved = None;
+        self.hands.hides();
+    }
+
+    pub(crate) fn is_on_a_screen(&mut self) {
+        if self.moved.is_some() {
+            self.hands.points(Shape::Default);
+        } else {
+            self.hands.hides();
         }
+    }
+
+    fn moves(&mut self, now: Instant) {
+        self.moved = Some(now);
+        self.hands.points(Shape::Default);
+    }
+
+    pub(crate) fn has_the_pointer(&mut self, now: Instant) {
+        self.moves(now);
+        self.front.is_pointed_at(self.screens.spot(self.hands.at));
     }
 
     pub(crate) fn is_clicked(&mut self, now: Instant) {
-        let Some(pointer) = &mut self.pointer else {
-            return;
-        };
-        let was_seen = pointer.moved.is_some();
-        pointer.moves(now);
+        let was_seen = self.moved.is_some();
+        self.moves(now);
         if was_seen {
-            let spot = self.screens.spot(pointer.at);
+            let spot = self.screens.spot(self.hands.at);
             self.front.is_clicked(spot, now);
         }
     }
 
-    pub(crate) fn is_scrolled(&mut self, by: f64) {
-        self.front.is_scrolled(by);
+    fn hides_at(&self) -> Option<Instant> {
+        self.moved.map(|moved| moved + HIDDEN_AFTER)
     }
 
     fn hears_bach(&mut self, bach: &Line) -> Result<bool, String> {
@@ -264,13 +227,10 @@ impl Program {
     }
 
     fn goes_on(&mut self, now: Instant) -> Result<(), String> {
-        if let Some(pointer) = &mut self.pointer
-            && pointer.hides_at().is_some_and(|at| now >= at)
-        {
-            pointer.hides();
+        if self.hides_at().is_some_and(|at| now >= at) {
+            self.hides();
         }
-        let shown = self.pointer.as_ref().filter(|there| there.moved.is_some());
-        let spot = shown.and_then(|pointer| self.screens.spot(pointer.at));
+        let spot = self.moved.and_then(|_| self.screens.spot(self.hands.at));
         self.front.is_under_the_pointer(spot);
         self.front.goes_on(now)
     }
@@ -286,7 +246,7 @@ impl Program {
             login,
         };
         let changes = self.front.changes_at(now);
-        let hides = self.pointer.as_ref().and_then(Pointer::hides_at);
+        let hides = self.hides_at();
         (scene, hides.map_or(changes, |hides| hides.min(changes)))
     }
 }
