@@ -2,12 +2,12 @@ use std::os::fd::{AsFd, BorrowedFd, OwnedFd};
 use std::rc::Rc;
 use std::time::{Duration, Instant};
 
+use bach_kit::keyboard::Keyboard;
 use bach_kit::keys::{Goes, Pressed};
 use bach_locale::Texts;
 use bach_secret::Secret;
 
 use super::shared;
-use crate::board::Board;
 use crate::entry::Entry;
 use crate::front::Front;
 use crate::lines::{Heard, Line};
@@ -76,7 +76,7 @@ pub struct Asking {
     guard: Line,
     texts: Rc<Texts>,
     entry: Entry,
-    board: Board,
+    board: Keyboard,
     stage: Stage,
     last: Option<String>,
     who: Option<String>,
@@ -104,7 +104,7 @@ impl Asking {
             guard,
             texts,
             entry: Entry::from(typed),
-            board: Board::default(),
+            board: Keyboard::default(),
             stage: Stage::Quiet,
             last: None,
             who: None,
@@ -604,7 +604,7 @@ impl Front for Asking {
         self.power.take()
     }
 
-    fn board(&mut self) -> &mut Board {
+    fn board(&mut self) -> &mut Keyboard {
         &mut self.board
     }
 
@@ -613,7 +613,6 @@ impl Front for Asking {
         (self.pressed, self.used) = (now, now);
         self.undone = None;
         if let Some(goes) = self.board.goes(code) {
-            self.board.stops_repeating();
             self.goes(goes);
             return;
         }
@@ -687,7 +686,7 @@ impl Front for Asking {
 
     fn goes_on(&mut self, now: Instant) -> Result<(), String> {
         self.forgets(now);
-        if self.board.is_pressed_again(now) {
+        if self.board.again(now) {
             (self.pressed, self.used) = (now, now);
             self.entry.loses_the_last_letter();
             if self.entry.is_empty() {
@@ -729,7 +728,6 @@ mod tests {
     use rustix::net::{AddressFamily, SocketFlags, SocketType, socketpair};
 
     use super::*;
-    use crate::board::Repeats;
 
     const RULES: &str = include_str!("../../../bach-guard/src/login/rules.rs");
     const NOT_RIGHT: &str = "wrong The name or the password is not right.";
@@ -750,10 +748,7 @@ mod tests {
             let begun = Instant::now();
             let mut asking = Asking::new(Line::from(ours), Secret::empty(), texts, begun);
             asking.board().has_keys(trying::keys("us", "", ""));
-            asking.board().repeats(Some(Repeats {
-                after: MOMENT,
-                every: MOMENT,
-            }));
+            asking.board().repeats(1, 1_000);
             Self {
                 asking,
                 guard: Line::from(guard),

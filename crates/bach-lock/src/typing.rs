@@ -5,12 +5,12 @@ use std::time::{Duration, Instant};
 use bach_locale::Texts;
 use bach_secret::Secret;
 
-use crate::board::Board;
 use crate::entry::Entry;
 use crate::front::Front;
 use crate::lines::{Heard, Line};
 use crate::look::{Field, Login};
 use crate::talk::Talk;
+use bach_kit::keyboard::Keyboard;
 use bach_kit::keys::Pressed;
 
 const FORGOTTEN_AFTER: Duration = Duration::from_secs(30);
@@ -20,7 +20,7 @@ pub struct Typing {
     guard: Line,
     talk: Talk,
     entry: Entry,
-    board: Board,
+    board: Keyboard,
     handled: u32,
     pressed: Instant,
     told: Told,
@@ -39,7 +39,7 @@ impl Typing {
             guard,
             talk: Talk::new(texts, now),
             entry: Entry::from(typed),
-            board: Board::default(),
+            board: Keyboard::default(),
             handled: 0,
             pressed: now,
             told: Told {
@@ -94,7 +94,7 @@ impl Front for Typing {
         }
     }
 
-    fn board(&mut self) -> &mut Board {
+    fn board(&mut self) -> &mut Keyboard {
         &mut self.board
     }
 
@@ -141,7 +141,7 @@ impl Front for Typing {
 
     fn goes_on(&mut self, now: Instant) -> Result<(), String> {
         self.forgets(now);
-        if self.board.is_pressed_again(now) {
+        if self.board.again(now) {
             self.pressed = now;
             self.entry.loses_the_last_letter();
             if self.entry.is_empty() {
@@ -190,7 +190,6 @@ mod tests {
     use rustix::net::{AddressFamily, SocketFlags, SocketType, socketpair};
 
     use super::*;
-    use crate::board::Repeats;
     use bach_kit::keys::Keys;
     use bach_kit::keys::trying::{
         self, KEY_A, KEY_BACKSPACE, KEY_E, KEY_ENTER, KEY_QUOTE, KEY_SHIFT,
@@ -224,10 +223,7 @@ mod tests {
                 begun,
             );
             typing.board().has_keys(Some(keys));
-            typing.board().repeats(Some(Repeats {
-                after: AFTER,
-                every: EVERY,
-            }));
+            typing.board().repeats(25, 600);
             let mut desk = Self {
                 typing,
                 guard: Line::from(guard),
