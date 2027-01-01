@@ -1073,6 +1073,14 @@ fn a_give_back_the_kernel_denies_changes_nothing_while_the_display_is_in_use() {
     assert_eq!(bench.fake.calls.len(), before);
     assert!(bench.driver.draws(ONE));
 
+    rescan(&mut bench, 1_900, &[(7, Some(FULL_HD))]);
+    let before = bench.fake.calls.len();
+    bench.later(100);
+    let now = bench.now();
+    assert!(!bench.driver.confirmed(&mut bench.fake, now));
+    bench.settle();
+    assert_eq!(bench.fake.calls.len(), before);
+
     bench.driver.paused(&mut bench.fake, now);
     bench.settle();
     assert_eq!(bench.fake.calls.len(), before);
@@ -3954,7 +3962,7 @@ fn a_place_whose_time_is_over_is_not_brought_back_by_a_pause() {
 fn a_give_back_with_no_take_away_before_it_holds_every_place_too() {
     let mut bench = Bench::lit(&[(7, Some(FULL_HD))]);
     rescan(&mut bench, 100, &[(7, None)]);
-    bench.later(2_900);
+    bench.later(GRACE - 100);
     let now = bench.now();
     assert!(bench.driver.resumed(&mut bench.fake, now));
     bench.settle();

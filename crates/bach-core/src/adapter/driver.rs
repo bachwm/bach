@@ -148,6 +148,7 @@ pub struct Driver<D: Display> {
     around: bool,
     requested: bool,
     stopped: bool,
+    places_held: bool,
     asleep: bool,
     naps: Naps,
     unannounced: bool,
@@ -221,6 +222,7 @@ impl<D: Display> Driver<D> {
             around: false,
             requested: true,
             stopped: false,
+            places_held: false,
             asleep: false,
             naps: Naps::default(),
             unannounced: false,
@@ -1331,6 +1333,7 @@ impl<D: Display> Driver<D> {
     }
 
     pub fn resumed(&mut self, display: &mut D, now: Instant) -> bool {
+        self.places_held = false;
         let mut back = false;
         for id in self.ids() {
             if display.owned(id) {
@@ -1371,14 +1374,15 @@ impl<D: Display> Driver<D> {
                 continue;
             }
             if last {
-                if let Some(card) = self.card_mut(id) {
+                let withheld = self.card_mut(id).is_some_and(|card| {
                     card.offer = None;
-                }
+                    card.away
+                });
                 display.remark(
                     "the kernel still says the display is not Bach's; waiting for the seat to give it again",
                 );
                 for other in self.ids() {
-                    if self.card(other).is_some_and(|card| !card.away) {
+                    if withheld && self.card(other).is_some_and(|card| !card.away) {
                         self.handle(other, Event::Hotplug, self.time(now));
                         self.requested = true;
                     }
@@ -1390,7 +1394,6 @@ impl<D: Display> Driver<D> {
 
     fn take_back(&mut self, display: &mut D, id: CardId, now: Instant) {
         self.watch(display, now);
-        let first = self.away();
         if let Some(card) = self.card_mut(id) {
             card.offer = None;
             card.away = false;
@@ -1398,7 +1401,7 @@ impl<D: Display> Driver<D> {
             card.dark_asleep = false;
             card.probing.something_changed();
         }
-        if first {
+        if !std::mem::replace(&mut self.places_held, true) {
             self.places.freeze(self.time(now));
         }
         self.handle(id, Event::Resumed, self.time(now));
