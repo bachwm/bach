@@ -63,6 +63,7 @@ impl LeftOut {
 pub struct Status {
     pub version: String,
     pub card: Option<String>,
+    pub card_passed_over: Option<String>,
     pub other_cards: Vec<(String, bool)>,
     pub drawing: Option<Drawing>,
     pub left_out: Option<LeftOut>,
@@ -130,6 +131,13 @@ impl Status {
 
     pub fn lines(&self) -> Vec<Line> {
         let mut lines = vec![rest("version: ", &self.version), self.card_line()];
+        lines.extend(self.card_passed_over.as_ref().map(|card| {
+            Said::degraded(
+                "",
+                format!("{card} is not there or cannot be used, so Bach took another card"),
+            )
+            .line(About::Card, "drawing-card in the settings: ")
+        }));
         lines.extend(self.other_card_lines());
         let drawing = self.drawing.as_ref();
         lines.extend(drawing.map(|drawing| {
@@ -217,7 +225,7 @@ impl Status {
                     "not used, so a monitor connected to it stays dark",
                 )
             } else {
-                Said::well(format!("{card}; not used, no monitor is connected to it"))
+                Said::well(format!("{card}; not used, no monitor detected on it"))
             };
             said.line(About::Card, "other graphics card: ")
         })

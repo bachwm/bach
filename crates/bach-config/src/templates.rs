@@ -5,9 +5,9 @@ use crate::look::{self, Look};
 use crate::power::{self, PROFILES, Power};
 use crate::theme::{self, Choice, PARTS, SHADES, Shade};
 use crate::{
-    FLIPS, Keyboard, LID_CLOSED_PANELS, LIDS_CLOSED, Manager, Mode, Mouse, NO_MANAGER, Name,
-    Output, POWER_BUTTONS, Profile, SCALES, SCROLLS, SWITCHES, Settings, TURNS, Tablet, Touchpad,
-    UNDER_LOADS, X11_APPS, read,
+    DrawingCard, FLIPS, Keyboard, LID_CLOSED_PANELS, LIDS_CLOSED, Manager, Mode, Mouse, NO_MANAGER,
+    Name, Output, POWER_BUTTONS, Profile, SCALES, SCROLLS, SWITCHES, Settings, TURNS, Tablet,
+    Touchpad, UNDER_LOADS, X11_APPS, read,
 };
 
 const CONFIG: &str = include_str!("../../../share/bach/templates/config.kdl");
@@ -100,7 +100,7 @@ fn the_template_of_config_kdl_shows_every_setting() {
         ("name", !names.is_empty()),
         ("output", !outputs.is_empty()),
         ("main-screen", main_screen.len() > 1),
-        ("drawing-card", drawing_card.is_some()),
+        ("drawing-card", drawing_card == Some(DrawingCard::Auto)),
         ("profile", !profiles.is_empty()),
         ("x11-apps", x11_apps.is_some()),
         ("lid-closed-panel", lid_closed_panel.is_some()),

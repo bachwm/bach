@@ -5190,6 +5190,10 @@ impl State {
                     None => gpu.path.display().to_string(),
                 }
             }),
+            card_passed_over: self.inventory.passed_over(
+                Path::new(DRM_CLASS),
+                self.card.gpu.as_ref().map(|gpu| gpu.path.as_path()),
+            ),
             other_cards: self.inventory.others(
                 Path::new(DRM_CLASS),
                 self.card.gpu.as_ref().map(|gpu| gpu.path.as_path()),
@@ -5918,6 +5922,13 @@ impl Inventory {
         )
     }
 
+    fn passed_over(&self, class: &Path, driven: Option<&Path>) -> Option<String> {
+        let driven = address(class, driven?);
+        self.named
+            .clone()
+            .filter(|named| driven.as_ref() != Some(named))
+    }
+
     fn others(&self, class: &Path, driven: Option<&Path>) -> Vec<(String, bool)> {
         self.known
             .values()
@@ -6362,6 +6373,15 @@ mod tests {
         assert_eq!(tried(Some(DrawingCard::Auto)), tried(None));
         assert_eq!(tried(at("0000:02:00.0")), tried(None));
         assert_eq!(tried(at("0000:01:00.0")), [path(0), path(1), path(2)]);
+        let passed_over = |named: Option<DrawingCard>| {
+            Inventory::new(std::iter::empty(), named.as_ref()).passed_over(&class, Some(&path(1)))
+        };
+        assert_eq!(passed_over(None), None);
+        assert_eq!(passed_over(at("0000:00:02.0")), None);
+        assert_eq!(
+            passed_over(at("0000:01:00.0")),
+            Some("0000:01:00.0".to_string())
+        );
         assert_eq!(
             Inventory::new((0..3).map(|n| (n, path(n))), None).others(&class, Some(&path(1))),
             [

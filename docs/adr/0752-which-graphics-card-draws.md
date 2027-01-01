@@ -18,7 +18,7 @@ RFC 0059 lights the monitors of all cards, and one card draws for all of them. S
 2. **What hangs on a card is read from `/sys/class/drm`.** That opens no card and wakes none. A socket whose state is unknown counts as empty.
 3. **The setting is `drawing-card` in `config.kdl`**, with the address of the card on its bus, or `auto`. The numbers in `/dev/dri` can change from one start to the next, the address does not. The setting counts from the next start of Bach. A card that is not there is passed over. Safe mode and the login screen do not read it.
 4. **The choice is made when Bach takes a card,** and not again while it has one. A monitor that is plugged in later moves nothing.
-5. **`bachctl status` names the address of the card in use, and each other card** with whether a monitor is connected to it.
+5. **`bachctl status` names the address of the card in use, and each other card** with whether a monitor is detected on it. It also says when the card of the setting was passed over.
 6. **Who draws will be asked for each screen.** Nothing outside the drawing may count on one answer for all screens. This is INV-16 in the roadmap. While one card is open there is only one answer, so the function gives an order of cards; the next parts of step 2 ask it for a screen.
 
 ## Consequences

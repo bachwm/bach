@@ -114,6 +114,7 @@ fn without_names(status: &Status) -> Status {
     Status {
         version: status.version,
         card: status.card,
+        card_passed_over: status.card_passed_over,
         other_cards: status.other_cards,
         drawing: status.drawing,
         left_out: status.left_out,

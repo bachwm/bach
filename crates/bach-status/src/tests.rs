@@ -12,6 +12,7 @@ fn status() -> Status {
         version: "0.1.0, built from commit 0123456789ab".to_string(),
         captured_windows: 0,
         card: Some("/dev/dri/card0".to_string()),
+        card_passed_over: None,
         other_cards: Vec::new(),
         drawing: Some(Drawing {
             chosen: Chosen::Gpu("Mesa Intel".to_string()),
@@ -1628,7 +1629,11 @@ fn each_graphics_card_that_is_not_used_has_a_line_and_a_dark_monitor_on_it_count
         ("0000:0f:00.0".to_string(), false),
     ];
     assert!(status.text().contains(
-        "\nother graphics card: 0000:01:00.0; degraded: not used, so a monitor connected to it stays dark\nother graphics card: 0000:0f:00.0; not used, no monitor is connected to it\ndrawing: "
+        "\nother graphics card: 0000:01:00.0; degraded: not used, so a monitor connected to it stays dark\nother graphics card: 0000:0f:00.0; not used, no monitor detected on it\ndrawing: "
+    ));
+    status.card_passed_over = Some("0000:09:00.0".to_string());
+    assert!(status.text().contains(
+        "\ndrawing-card in the settings: degraded: 0000:09:00.0 is not there or cannot be used, so Bach took another card\nother graphics card: "
     ));
     assert_eq!(
         Status::read(status.clone().told().strip_suffix(END).unwrap()),

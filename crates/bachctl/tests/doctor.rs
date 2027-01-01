@@ -49,6 +49,7 @@ mod tests {
         std::fs::set_permissions(&program, may_run).unwrap();
         let status = Status {
             version: bach_version::line(),
+            card_passed_over: None,
             other_cards: Vec::new(),
             drawing: Some(Drawing {
                 chosen: Chosen::Gpu("Mesa".to_string()),
