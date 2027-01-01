@@ -8,11 +8,11 @@ To install Bach on Arch, a person had to enter a fingerprint of 40 characters an
 
 ## Decision
 
-1. **`curl -L https://bachwm.org/install | bash` installs Bach.** The script says what it will change and asks once. It lets `pacman` trust the key, adds the repository `[bach]` unless it is there, and runs `pacman -Syu bach-desktop`.
-2. **The script names the fingerprint of the key.** When the download is another key, it stops before the repository is added. The signatures of packages are checked as before (ADR 0582).
+1. **`curl -L https://bachwm.org/install | bash` installs Bach.** The script says what it will change and asks once. It lets `pacman` trust the key, runs `pacman -Syu bach-desktop` with the repository `[bach]`, and adds that repository to `/etc/pacman.conf` once Bach is installed. So a failed attempt leaves the computer's updates as they were. A repository that is there already stays as it is.
+2. **The script names the fingerprint of the key.** When the download is another key, or more than that one, it stops before anything is changed. The signatures of packages are checked as before (ADR 0582).
 3. **Without a login screen it runs `bachctl login setup gui`**, which explains itself and asks. Where a login screen is turned on, it stays.
 4. **The script lies in the repository of the website and nowhere else.** A second copy here could differ from the one that people run.
-5. **Only Arch.** The other distributions have no packages of Bach, and there the script points to the README.
+5. **Only Arch, and EndeavourOS, which uses Arch's own packages.** Others with `pacman`, such as Manjaro, have packages of another age, and Bach's are built for the newest Arch. The rest have no packages of Bach. On all of these the script changes nothing and points to the README.
 6. **The steps by hand stay** in `docs/install.md`.
 
 ## Consequences

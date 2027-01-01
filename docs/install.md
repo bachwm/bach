@@ -27,11 +27,15 @@ The command in the README does these steps for you. First the key that signs the
 
 ```bash
 curl -LO https://github.com/bachwm/bach/releases/latest/download/bach.asc
+gpg --show-keys --fingerprint bach.asc
+```
+
+When that shows one key with the fingerprint `AE73 F53E 6D1E 06AD A449  D123 BE19 80BF F48D ED06`, let `pacman` trust it:
+
+```bash
 sudo pacman-key --add bach.asc
 sudo pacman-key --lsign-key AE73F53E6D1E06ADA449D123BE1980BFF48DED06
 ```
-
-The last command names the key's fingerprint, so it fails if the download holds another key.
 
 Add this at the end of `/etc/pacman.conf`:
 

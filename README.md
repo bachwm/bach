@@ -58,7 +58,7 @@ curl -L https://bachwm.org/install | bash
 
 The command is short enough to type at a text console. It says what it will change and asks first. Then it lets `pacman` trust the key that signs Bach, adds Bach's repository, and installs the whole desktop with a bar, a launcher, a terminal and notifications. It also updates the rest of your system, because Arch does not support installing new packages on an outdated one.
 
-Log out and choose "Bach" at your login screen. On a computer without a login screen, the command offers you Bach's own. `Super+F1` shows the most important keys. Later updates come with `sudo pacman -Syu`.
+Log out and choose "Bach" at your login screen. On a computer without one, the command offers you Bach's own, which you see after a restart. `Super+F1` shows the most important keys. Later updates come with `sudo pacman -Syu`.
 
 You keep the login screen you have. If you would like Bach's own instead, run `sudo bachctl login setup gui`. It says what it will change and asks first. [More about it](docs/install.md#bach-as-the-login-screen).
 
