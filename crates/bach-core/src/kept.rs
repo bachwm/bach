@@ -3,9 +3,9 @@ use std::fmt::Write as _;
 use std::path::{Path, PathBuf};
 
 use bach_config::{MAX_MAIN_SCREENS, MAX_PROFILE_OUTPUTS, MAX_PROFILES, profile_name_fits};
-use bach_model::{COMMANDED, DrawingArea, Point, Rect, Setting, Size};
+use bach_model::{COMMANDED, DrawingArea, Point, Rect, Setting, Size, Turn};
 
-use crate::adapter::driver::setting_as_written;
+use crate::adapter::driver::{setting_as_written, turn_as_written};
 use crate::adapter::{Saved, laid_over, wish_settings, wishing};
 use crate::control;
 use crate::remembered::{Keeper, Unusable, hex, unhex};
@@ -23,6 +23,7 @@ const MONITOR: &str = "monitor";
 const GIVES: &str = "gives";
 const PICKED: &str = "picked";
 const TABLET: &str = "tablet";
+const TURNED: &str = "turned";
 const NO_PROFILE: &str = "-";
 pub const PICKS_KEPT: usize = 64;
 const PICKED_MONITORS: usize = 64;
@@ -38,6 +39,12 @@ pub struct Kept {
     pub within: BTreeMap<String, Changes>,
     pub saved: Vec<Saved>,
     pub picks: Vec<Pick>,
+    pub tablet: Tablet,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Tablet {
+    pub turned: Turn,
     pub draws_on: Option<DrawsOn>,
 }
 
@@ -93,7 +100,7 @@ fn names_a_main_screen(kept: &Kept) -> bool {
 }
 
 fn heading(kept: &Kept) -> &'static str {
-    if kept.draws_on.is_some() {
+    if kept.tablet != Tablet::default() {
         return HEADING_WITH_TABLET;
     }
     if names_a_main_screen(kept) {
@@ -155,7 +162,10 @@ pub fn encode(kept: &Kept) -> Vec<u8> {
         }
         body.push('\n');
     }
-    if let Some(DrawsOn { monitor, area }) = &kept.draws_on {
+    if let Some(turned) = turn_as_written(kept.tablet.turned) {
+        let _ = writeln!(body, "{TABLET} {TURNED} {turned}");
+    }
+    if let Some(DrawsOn { monitor, area }) = &kept.tablet.draws_on {
         let _ = write!(body, "{TABLET} {}", hex(monitor.as_bytes()));
         if let Some(area) = area {
             let (Rect { at, size }, of) = (area.rect(), area.of());
@@ -246,8 +256,9 @@ fn begins_with_a_word(kept: &mut Kept, line: &str) -> Option<bool> {
                 name => Some(named(name)?),
             },
         }),
+        [TABLET, TURNED, turned] => kept.tablet.turned = control::turn(turned)?,
         [TABLET, monitor, area @ ..] => {
-            kept.draws_on = Some(DrawsOn {
+            kept.tablet.draws_on = Some(DrawsOn {
                 monitor: named(monitor)?,
                 area: match area {
                     [] => None,

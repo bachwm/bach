@@ -49,7 +49,7 @@ struct Watching {
 
 struct Asking {
     line: Line,
-    greeted: bool,
+    awaited: u32,
     until: Instant,
 }
 
@@ -186,10 +186,10 @@ impl Asking {
             if let Some((code, text)) = refusal(&told) {
                 return Some(Some(Refused::new(code, text)));
             }
-            if self.greeted {
+            self.awaited = self.awaited.saturating_sub(1);
+            if self.awaited == 0 {
                 return Some(None);
             }
-            self.greeted = true;
         }
         if open { None } else { failed() }
     }
@@ -250,6 +250,7 @@ impl Bach {
             Does::Change(change) => change.written(),
             Does::Keep(trial) => format!("keep {trial}\n"),
             Does::Revert(trial) => format!("revert {trial}\n"),
+            Does::Rotate(turn) => format!("tablet turned {}\ntablet keep\n", turn.word()),
             Does::Use { name, trial } => {
                 let trial = trial.map_or_else(|| "none".to_owned(), |trial| trial.to_string());
                 match name {
@@ -264,7 +265,11 @@ impl Bach {
         let line = Line::to(&self.path, format!("{SPEAKS} {run}\n{request}"));
         self.asking = Some(Asking {
             line: line.map_err(|_| unanswered())?,
-            greeted: false,
+            awaited: if matches!(does, Does::Rotate(_)) {
+                3
+            } else {
+                2
+            },
             until: now + ANSWERS_WITHIN,
         });
         Ok(())

@@ -1,6 +1,6 @@
 # 0733: The buttons on a drawing tablet press keys
 
-Status: Accepted
+Status: Accepted, partly superseded by 0735 (rule 7: a tablet is turned by quarters, together with its drawing area, and `left-handed` is gone)
 
 ## Context
 

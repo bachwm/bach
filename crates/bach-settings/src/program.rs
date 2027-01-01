@@ -33,7 +33,7 @@ use crate::painter::Painter;
 use crate::plan::{Fitted, Plan, plan};
 use crate::power::Keeper;
 use crate::sheets::{Behind, fall_behind, filled};
-use crate::tablet;
+use crate::tablet::Picker;
 use crate::wheel::Wheel;
 use crate::words::Speech;
 
@@ -56,9 +56,9 @@ pub fn serves(
     let mut theme = Followed::named(&named);
     theme.looks(says);
     let keeper = Keeper::named(&named, Instant::now());
-    let tablet = tablet::Keeper::named(&named);
+    let picker = Picker::named(&named);
     let speech = Speech::named(named);
-    let (mut queue, mut program) = begins(wayland, socket, speech, theme, keeper, tablet)?;
+    let (mut queue, mut program) = begins(wayland, socket, speech, theme, keeper, picker)?;
     let handle = queue.handle();
     loop {
         queue.dispatch_pending(&mut program).map_err(lost)?;
@@ -90,7 +90,7 @@ fn begins(
     speech: Speech,
     theme: Followed,
     keeper: Keeper,
-    tablet: tablet::Keeper,
+    picker: Picker,
 ) -> Result<(EventQueue<Program>, Program), String> {
     let (globals, queue) = registry_queue_init(wayland).map_err(lost)?;
     let handle = queue.handle();
@@ -144,7 +144,7 @@ fn begins(
         painter: Painter::new(Rc::new(faces), theme.colours_of(Part::Settings)),
         theme,
         keeper,
-        tablet,
+        picker,
         looks_at: now + LOOKS_EVERY,
         sheets: Sheets::default(),
         now,
@@ -171,7 +171,7 @@ pub struct Program {
     painter: Painter,
     theme: Followed,
     keeper: Keeper,
-    tablet: tablet::Keeper,
+    picker: Picker,
     looks_at: Instant,
     now: Instant,
 }
@@ -227,13 +227,11 @@ impl Program {
             if on_power {
                 self.keeper.looks(&mut self.page.power);
             }
-            if self.page.tab == Tab::Tablet {
-                self.tablet.looks(&mut self.page.hand);
-                if let Some(why) = self.tablet.failed() {
-                    says(&why);
-                    self.page.saved = None;
-                    self.page.trouble = Some(why);
-                }
+            if self.page.tab == Tab::Tablet
+                && let Some(why) = self.picker.failed()
+            {
+                says(&why);
+                self.page.trouble = Some(why);
             }
             if self.theme.looks(says) || self.page.tab == Tab::Colours {
                 self.painter.wears(self.theme.colours_of(Part::Settings));
@@ -338,12 +336,8 @@ impl Program {
             let saved = self.keeper.sets(power, setting, value, now);
             self.is_saved(setting.file, saved);
         }
-        if let Some(left_handed) = self.page.turns.take() {
-            let saved = self.tablet.turns(left_handed);
-            self.is_saved(tablet::FILE, saved);
-        }
         if std::mem::take(&mut self.page.selects) {
-            self.tablet.selects();
+            self.picker.starts();
         }
         self.looks_at = now;
         let (Some(does), Some(bach)) = (does, &mut self.bach) else {

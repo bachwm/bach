@@ -655,21 +655,21 @@ fn in_every_language_the_page_of_the_tablet_fits_and_offers_what_can_be_done() {
     in_each_language_and_layout(|speech, board| {
         for (told, can) in &states {
             let (mut page, now) = at_the_tablet(told, speech);
-            for trouble in [None, Some("config.kdl:2 ".repeat(40))] {
-                page.hand.trouble = trouble;
+            for trouble in [None, Some("bach-tablet: no ".repeat(40))] {
+                page.trouble = trouble;
                 let plan = plan(&page, &faces, board, now);
                 fits(&plan, &faces, board);
                 all_apart(&plan, board);
                 assert_eq!(plan.area(Spot::Select).is_some(), *can);
-                let hands = [true, false].map(Spot::LeftHanded);
-                assert!(hands.iter().all(|spot| plan.area(*spot).is_some()));
+                let mut turns = Turn::ALL.map(Spot::Rotate).into_iter();
+                assert!(turns.all(|spot| plan.area(spot).is_some() == *can));
             }
         }
     });
 }
 
 #[test]
-fn the_tablet_is_drawn_in_its_own_proportions_and_named() {
+fn the_tablet_is_drawn_in_its_own_proportions_as_it_lies_and_named() {
     let faces = faces();
     let english = Rc::new(Speech::named(|_| None));
     let sizes = [
@@ -678,21 +678,30 @@ fn the_tablet_is_drawn_in_its_own_proportions_and_named() {
         (json!(0), json!(95_000), 0.5, "0.0 by 9.5 cm"),
         (Value::Null, Value::Null, 1.6, "Wacom"),
     ];
-    for (width, height, wanted, said) in sizes {
+    for ((width, height, wanted, said), turn) in sizes.iter().zip(Turn::ALL) {
         let one = json!({"name": "Wacom Intuos S Pen", "width_um": width, "height_um": height});
-        let told = with_tablets(told(vec![big()]), &[one], Value::Null);
-        let (page, now) = at_the_tablet(&told, &english);
-        let plan = plan(&page, &faces, WIDE, now);
-        let mut shapes = plan.shapes.iter();
-        let feels = shapes.find_map(|shape| match shape {
-            Shape::Plate { area, edge, .. } if *edge == Edge::Glow(2.0) => Some(*area),
-            _ => None,
-        });
-        let feels = feels.unwrap();
-        let ratio = feels.width / feels.height;
-        assert!((ratio - wanted).abs() < 0.001, "{ratio} {wanted}");
-        assert!(says(&plan, "Wacom Intuos S Pen") && says(&plan, said));
-        assert!(feels.width <= BODY.0 && feels.height <= BODY.1);
+        let mut told = with_tablets(told(vec![big()]), &[one], Value::Null);
+        for turn in [Turn::Upright, turn] {
+            told["state"]["tablets"]["turned"] = json!(turn.word());
+            let (page, now) = at_the_tablet(&told, &english);
+            let plan = plan(&page, &faces, WIDE, now);
+            let mut shapes = plan.shapes.iter();
+            let feels = shapes.find_map(|shape| match shape {
+                Shape::Plate { area, edge, .. } if *edge == Edge::Glow(2.0) => Some(*area),
+                _ => None,
+            });
+            let feels = feels.unwrap();
+            let ratio = feels.width / feels.height;
+            let wanted = if turn.lies() { 1.0 / wanted } else { *wanted };
+            assert!((ratio - wanted).abs() < 0.001, "{ratio} {wanted}");
+            assert!(says(&plan, "Wacom Intuos S Pen") && says(&plan, said));
+            assert!(feels.width <= BODY.0 && feels.height <= BODY.1);
+            let points = Shape::Arrow {
+                middle: feels.middle(),
+                turn,
+            };
+            assert!(plan.shapes.contains(&points), "{turn:?}");
+        }
     }
 }
 
@@ -708,8 +717,6 @@ fn the_tablet_page_says_why_nothing_can_be_chosen() {
     let (mut none, _) = at_the_tablet(&none, &english);
     assert!(said(&none, "No drawing tablet is plugged in"));
     assert!(said(&none, "Is yours plugged in?"));
-    none.hand.trouble = Some("config.kdl:3:17 is wrong".to_owned());
-    assert!(said(&none, "config.kdl:3:17"));
     none.trouble = Some("bach-tablet: not there".to_owned());
     assert!(said(&none, "bach-tablet: not there"));
     none.is_lost("lost-no-session");

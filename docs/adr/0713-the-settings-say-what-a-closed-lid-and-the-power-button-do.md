@@ -37,7 +37,7 @@ ADR 0500 already takes the lid from logind, but only while another monitor is pl
 - Another menu can take the button: `power-button nothing` and a line for `XF86PowerOff` in `wm.kdl`.
 - Safe mode reads no settings, and Bach in a window hears no lid and no such key, so both leave everything to logind.
 - **Tests.** What a press does at which moment: `backend/button.rs`. When a closed lid asks for a sleep, and both locks at a stand-in logind on a real bus: `backend/lid.rs`. The question for the charger: `backend/power.rs`. The menu, and a menu that cannot open: `wayland/lives.rs`. The settings: `bach-config`. The VM test (`--unused`) plugs in a lid and a power button: Bach must take both locks, ask for a sleep when the last monitor is gone from beside the closed lid, and ask for one at a press. Two planted bugs watch over that.
-- Not tried on a real laptop yet.
+- Tried on one laptop. Closing the lid puts it to sleep. Its firmware reports the power button only when it is held for about a second: the kernel's own counter for the button stays as it is after a shorter press, so neither logind nor Bach can hear one. The template and the page "Power" say so.
 
 ## In plain words
 

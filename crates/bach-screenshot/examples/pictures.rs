@@ -108,13 +108,17 @@ fn over(under: &Picture, rows: &[u8]) -> Option<Picture> {
     Picture::new(width, height, seen.collect())
 }
 
-fn choosing(look: &Look, language: &str) -> Option<Picture> {
+fn choosing(look: &Look, language: &str, turned: &str) -> Option<Picture> {
     let monitor =
         r#""id":1,"port":"DP-1","shows":{"mode":{"width":1920,"height":1080},"turned":"upright"}"#;
     let tablet = r#"{"name":"Drawing tablet","width_um":160000,"height_um":100000}"#;
-    let part = r#""part":{"x":300,"y":190,"width":720,"height":450}"#;
+    let part = match turned {
+        "left" | "right" => r#""part":{"x":435,"y":55,"width":450,"height":720}"#,
+        _ => r#""part":{"x":300,"y":190,"width":720,"height":450}"#,
+    };
+    let lies = format!(r#""all":[{tablet}],"turned":"{turned}""#);
     let state = format!(
-        r#"{{"state":{{"monitors":[{{{monitor}}}],"tablets":{{"all":[{tablet}],"area":{{"monitor":1,{part}}}}}}}}}"#
+        r#"{{"state":{{"monitors":[{{{monitor}}}],"tablets":{{{lies},"area":{{"monitor":1,{part}}}}}}}}}"#
     );
     let windows = r#"{"windows":[{"seen":{"x":1330,"y":130,"width":500,"height":640}}]}"#;
     let asks = Box::new(move |request: &str| match request {
@@ -142,12 +146,12 @@ fn main() -> Result<(), Box<dyn Error>> {
     let folder = Path::new(&folder);
     fs::create_dir_all(folder)?;
     let looks = [
-        ("en", BUILT_IN.dark),
-        ("ru", BUILT_IN.dark),
-        ("he", BUILT_IN.dark),
-        ("en-light", BUILT_IN.light),
+        ("en", BUILT_IN.dark, "upright"),
+        ("ru", BUILT_IN.dark, "right"),
+        ("he", BUILT_IN.dark, "left"),
+        ("en-light", BUILT_IN.light, "upside-down"),
     ];
-    for (name, colours) in looks {
+    for (name, colours, turned) in looks {
         let look = Look::new(colours).ok_or("no font")?;
         let faces = &look.faces;
         let language = name.trim_end_matches("-light");
@@ -247,7 +251,7 @@ fn main() -> Result<(), Box<dyn Error>> {
         }
         let seen = Picture::new(size.0, size.1, rows).ok_or("no rows")?;
         fs::write(folder.join(format!("card-{name}.png")), seen.png()?)?;
-        let seen = choosing(&look, language).ok_or("no drawing area")?;
+        let seen = choosing(&look, language, turned).ok_or("no drawing area")?;
         fs::write(folder.join(format!("tablet-{name}.png")), seen.png()?)?;
     }
     Ok(())

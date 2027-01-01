@@ -3064,11 +3064,12 @@ impl State {
         let monitors = self.monitors_now(&lit);
         let changed = (lit != self.card.outputs).then_some(lit);
         let wanted = self.driver.main_wanted();
-        let draws_on = self.driver.draws_on();
+        let (turned, draws_on) = (self.driver.tablet_turned(), self.driver.draws_on());
         let Some(server) = self.server.as_mut() else {
             return;
         };
         server.draws_on(draws_on);
+        server.tablet_turned(turned);
         let mut named = monitors != self.card.monitors;
         if named {
             server.monitors(&monitors.0, &monitors.1);
@@ -5093,6 +5094,7 @@ impl State {
             keyboard,
             tablets: control::tablets::Tablets {
                 all: tablets.unwrap_or_default(),
+                turned: self.driver.tablet_turned(),
                 area,
                 kept,
             },

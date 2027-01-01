@@ -1,6 +1,6 @@
 # 0734: The settings window has a page for the drawing tablet
 
-Status: Accepted
+Status: Accepted, partly superseded by 0735 (rules 1 and 4: the page turns the tablet over the socket and writes no file)
 
 ## Context
 

@@ -284,16 +284,19 @@ fn main() -> Result<(), Box<dyn error::Error>> {
     let part = json!({"x": 320, "y": 180, "width": 640, "height": 400});
     let part = json!({"monitor": 1, "name": "DEL-S3221QS-ABC1", "part": part});
     let mut draws = tablet(json!({"all": [small], "area": part, "kept": true}), now)?;
-    let mut left = tablet(json!({"all": [small], "area": null, "kept": true}), now)?;
-    left.press(Spot::LeftHanded(true), now);
-    left.hand.left_handed = left.turns.take().unwrap_or_default();
-    left.saved = Some(Ok("config.kdl"));
+    let turned = |turned: &str| {
+        let told = json!({"all": [small], "area": null, "kept": true, "turned": turned});
+        tablet(told, now)
+    };
+    let (right, upside_down) = (turned("right")?, turned("upside-down")?);
     let without = tablet(json!({"all": [], "area": null, "kept": true}), now)?;
     draws.under = Some(Spot::Select);
     let pages = [
         ("tablet", &draws, WINDOW),
         ("tablet-narrow", &draws, NARROW),
-        ("tablet-left", &left, WINDOW),
+        ("tablet-right", &right, WINDOW),
+        ("tablet-right-narrow", &right, NARROW),
+        ("tablet-upside-down", &upside_down, WINDOW),
         ("tablet-none", &without, WINDOW),
         ("tablet-none-narrow", &without, NARROW),
         ("power", &laptop, WINDOW),

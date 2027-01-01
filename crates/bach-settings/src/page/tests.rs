@@ -558,18 +558,8 @@ fn the_tablet_page_turns_the_tablet_and_opens_the_picker_only_when_a_tablet_is_t
         assert_eq!(page.press(Spot::Select, now), None);
         assert_eq!(page.trouble, None);
         assert_eq!((page.selects, page.can(Spot::Select)), (can, can));
-        for left_handed in [true, false] {
-            page.press(Spot::LeftHanded(left_handed), now);
-            assert_eq!(page.turns.take(), Some(left_handed));
-        }
+        let (spot, does) = (Spot::Rotate(Turn::Left), Does::Rotate(Turn::Left));
+        assert_eq!(page.can(spot), can);
+        assert_eq!(page.press(spot, now), can.then_some(does));
     }
-}
-
-#[test]
-fn the_tablet_page_keeps_the_hand_when_bach_is_gone() {
-    let (mut page, now) = page(&told(vec![big()]));
-    page.press(Spot::Tab(Tab::Tablet), now);
-    page.hand.left_handed = true;
-    page.is_lost("lost-silent");
-    assert_eq!((page.tab, page.hand.left_handed), (Tab::Tablet, true));
 }

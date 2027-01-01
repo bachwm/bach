@@ -180,7 +180,7 @@ If something looks wrong, run `bachctl doctor` first.
 - [`config.kdl`](share/bach/templates/config.kdl): monitors, keyboard, mouse, touchpad, drawing tablet, locking and the window manager to run.
 - [`wm.kdl`](share/bach/templates/wm.kdl): keys, layouts, workspaces, window rules and appearance.
 
-`bach-tablet` chooses where on your screens a drawing tablet draws. Give it a key in `wm.kdl`.
+`bach-tablet` chooses where on your screens a drawing tablet draws, and turns the tablet. Give it a key in `wm.kdl`.
 
 Each has a [template](share/bach/templates) that lists every setting with an explanation. Copy the one you need and uncomment what you want to change.
 
