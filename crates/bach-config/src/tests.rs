@@ -2172,14 +2172,12 @@ fn lock(text: &str) -> Option<crate::Lock> {
 fn a_lock_block_names_the_lock_program_and_how_often_it_comes_back() {
     assert_eq!(lock(""), None);
     assert_eq!(
-        lock("lock {\n    program \"hyprlock\"\n    contract \"plain\"\n}\n"),
+        lock("lock {\n    program \"my-lock\"\n    contract \"guarded 1\"\n}\n"),
         Some(crate::Lock {
             program: Some(Command {
-                program: "hyprlock".to_string(),
+                program: "my-lock".to_string(),
                 args: Vec::new(),
             }),
-            contract: crate::LockContract::Plain,
-            fallback: false,
             key: LOCK_KEY,
             after_minutes: None,
             held_off_by: None,
@@ -2189,14 +2187,14 @@ fn a_lock_block_names_the_lock_program_and_how_often_it_comes_back() {
         })
     );
     assert_eq!(
-        lock("lock { restarts 0; contract \"plain\"; program \"swaylock\" \"-c\" \"/tmp/a b\" }"),
+        lock(
+            "lock { restarts 0; contract \"guarded 1\"; program \"my-lock\" \"-c\" \"/tmp/a b\" }"
+        ),
         Some(crate::Lock {
             program: Some(Command {
-                program: "swaylock".to_string(),
+                program: "my-lock".to_string(),
                 args: vec!["-c".to_string(), "/tmp/a b".to_string()],
             }),
-            contract: crate::LockContract::Plain,
-            fallback: false,
             key: LOCK_KEY,
             after_minutes: None,
             held_off_by: None,
@@ -2206,22 +2204,17 @@ fn a_lock_block_names_the_lock_program_and_how_often_it_comes_back() {
         })
     );
     assert_eq!(
-        lock("lock { program \"swaylock\"; contract \"plain\"; restarts 100 }")
+        lock("lock { program \"my-lock\"; contract \"guarded 1\"; restarts 100 }")
             .unwrap()
             .restarts,
         Some(100)
     );
     for minutes in [0, 5, 1_440] {
-        let written =
-            format!("lock {{ program \"swaylock\"; contract \"plain\"; after-minutes {minutes} }}");
+        let written = format!(
+            "lock {{ program \"my-lock\"; contract \"guarded 1\"; after-minutes {minutes} }}"
+        );
         assert_eq!(lock(&written).unwrap().after_minutes, Some(minutes));
     }
-    assert_eq!(
-        lock("lock { program \"my-lock\"; contract \"guarded 1\" }")
-            .unwrap()
-            .contract,
-        crate::LockContract::Guarded
-    );
 }
 
 #[test]
@@ -2238,12 +2231,12 @@ fn a_lock_block_is_written_in_one_line_as_a_settings_file_has_it() {
             "lock { key \"Super+Prior\"; after-minutes 5; restarts 0; console-keys no }",
         ),
         (
-            "lock {\n    after-minutes 0\n    contract \"plain\"\n    fallback yes\n    program \"hyprlock\" \"-c\" \"/h/a b.conf\"\n    held-off-by any-app\n}\n",
-            "lock { program \"hyprlock\" \"-c\" \"/h/a b.conf\"; contract \"plain\"; fallback yes; after-minutes 0; held-off-by any-app }",
+            "lock {\n    after-minutes 0\n    contract \"guarded 1\"\n    program \"my-lock\" \"-c\" \"/h/a b.conf\"\n    held-off-by any-app\n}\n",
+            "lock { program \"my-lock\" \"-c\" \"/h/a b.conf\"; contract \"guarded 1\"; after-minutes 0; held-off-by any-app }",
         ),
         (
-            "lock { program \"sh\" \"-c\" \"echo \\\"\\\\\\n\\u{202e}\\\"\"; contract \"plain\"; fallback no; held-off-by nothing; }",
-            "lock { program \"sh\" \"-c\" \"echo \\\"\\\\\\u{a}\\u{202e}\\\"\"; contract \"plain\"; held-off-by nothing }",
+            "lock { program \"sh\" \"-c\" \"echo \\\"\\\\\\n\\u{202e}\\\"\"; contract \"guarded 1\"; held-off-by nothing; }",
+            "lock { program \"sh\" \"-c\" \"echo \\\"\\\\\\u{a}\\u{202e}\\\"\"; contract \"guarded 1\"; held-off-by nothing }",
         ),
     ] {
         let meant = lock(read).unwrap();
@@ -2277,27 +2270,18 @@ fn whatever_a_lock_block_holds_is_written_so_that_the_same_block_is_read_back() 
             program: word(),
             args: vec![word(), word()],
         };
-        let contract = match dice.chance(50) {
-            true => crate::LockContract::Plain,
-            false => crate::LockContract::Guarded,
-        };
-        let named = contract == crate::LockContract::Plain || dice.chance(50);
         let after_minutes = dice.chance(70).then(|| dice.roll(1_441) as u64);
         let by = [crate::HeldOffBy::AnyApp, crate::HeldOffBy::Nothing];
         let by = by[dice.roll(if after_minutes == Some(0) { 1 } else { 2 })];
         let key = dice.pick(&KEYS);
-        let fallback = contract == crate::LockContract::Plain && dice.chance(50);
         let meant = crate::Lock {
-            program: named.then_some(command),
-            contract,
-            fallback,
+            program: dice.chance(50).then_some(command),
             key: lock(&format!("lock {{ key \"{key}\"; }}")).unwrap().key,
             after_minutes,
             held_off_by: dice.chance(50).then_some(by),
             restarts: dice.chance(50).then(|| dice.roll(101) as u64),
             console_keys: dice.chance(50).then(|| dice.chance(50)),
-            show_on_login: (contract == crate::LockContract::Guarded || fallback)
-                && dice.chance(50),
+            show_on_login: dice.chance(50),
         };
         let written = meant.to_string();
         assert!(!written.contains(char::is_control), "{written:?}");
@@ -2368,7 +2352,7 @@ fn a_lock_block_says_whether_the_console_keys_work_at_the_lock() {
 }
 
 #[test]
-fn a_lock_block_shows_its_picture_on_the_login_only_when_it_says_so_and_has_one() {
+fn a_lock_block_shows_its_picture_on_the_login_only_when_it_says_so() {
     let with = |lines: &str| lock(&format!("lock {{ {lines} }}")).map(|lock| lock.show_on_login);
     for (lines, shows) in [
         ("", false),
@@ -2378,31 +2362,13 @@ fn a_lock_block_shows_its_picture_on_the_login_only_when_it_says_so_and_has_one(
             "program \"my-lock\"; contract \"guarded 1\"; show-on-login yes",
             true,
         ),
-        (
-            "program \"swaylock\"; contract \"plain\"; fallback yes; show-on-login yes",
-            true,
-        ),
-        (
-            "program \"swaylock\"; contract \"plain\"; show-on-login no",
-            false,
-        ),
     ] {
         assert_eq!(with(lines), Some(shows), "{lines}");
     }
-    let (takes, nobody) = (crate::lock::SHOW_ON_LOGIN, crate::lock::NOBODY_GIVES_IT);
+    let takes = crate::lock::SHOW_ON_LOGIN;
     for (lines, column, says) in [
         ("show-on-login \"yes\"", 22, takes),
         ("show-on-login", 8, takes),
-        (
-            "show-on-login yes; program \"swaylock\"; contract \"plain\"",
-            8,
-            nobody,
-        ),
-        (
-            "show-on-login yes; program \"swaylock\"; contract \"plain\"; fallback no",
-            8,
-            nobody,
-        ),
     ] {
         assert_eq!(
             refused(&format!("version 1\nlock {{ {lines} }}\n")),
@@ -2417,8 +2383,6 @@ fn a_lock_block_that_names_no_other_program_means_bach_s_own_lock() {
     let own = |restarts| {
         Some(crate::Lock {
             program: None,
-            contract: crate::LockContract::Guarded,
-            fallback: false,
             key: LOCK_KEY,
             after_minutes: None,
             held_off_by: None,
@@ -2449,80 +2413,59 @@ fn a_lock_block_that_names_no_other_program_means_bach_s_own_lock() {
 }
 
 #[test]
-fn a_program_that_checks_the_password_itself_may_have_bach_s_own_lock_stand_in() {
-    let plain = |line: &str| {
-        lock(&format!(
-            "lock {{ program \"hyprlock\"; contract \"plain\"; {line} }}"
-        ))
-    };
-    assert!(plain("fallback yes").unwrap().fallback);
-    assert!(!plain("fallback no").unwrap().fallback);
-    assert!(!plain("").unwrap().fallback);
-    let (takes, guarded) = (crate::lock::FALLBACK, crate::lock::FALLBACK_OF_GUARDED);
-    for (written, column) in [("maybe", 55), ("\"yes\"", 55), ("1", 55), ("", 46)] {
-        let line = format!("fallback {written}");
-        assert_eq!(
-            refused(&format!(
-                "version 1\nlock {{ program \"hyprlock\"; contract \"plain\"; {} }}\n",
-                line.trim_end()
-            )),
-            [format!("2:{column}: {takes}")],
-            "{written}"
-        );
-    }
+fn a_lock_program_that_checks_the_password_itself_is_refused_and_the_way_out_is_said() {
+    let gone = crate::lock::PLAIN_IS_GONE;
     for (block, column) in [
-        ("fallback yes", 8),
-        ("fallback no", 8),
-        ("program \"bach-lock\"; fallback yes", 29),
-        (
-            "program \"my-lock\"; contract \"guarded 1\"; fallback yes",
-            49,
-        ),
+        ("contract \"plain\"", 8),
+        ("program \"bach-lock\"; contract \"plain\"", 29),
+        ("program \"hyprlock\"; contract \"plain\"", 28),
+        ("contract \"plain\"; program \"hyprlock\"", 8),
+        ("program \"hyprlock\"; contract \"plain\" \"1\"", 28),
     ] {
-        assert_eq!(
-            refused(&format!("version 1\nlock {{ {block} }}\n")),
-            [format!("2:{column}: {guarded}")],
-            "{block}"
-        );
+        let text = format!("version 1\nlock {{ {block} }}\n");
+        assert_eq!(refused(&text), [format!("2:{column}: {gone}")], "{block}");
+        let errors = read(text.as_bytes()).unwrap_err();
+        assert_eq!(crate::plain_lock(&errors), errors.first(), "{block}");
+    }
+    let before = "lock { program \"hyprlock\"; contract \"plain\"; fallback yes; grace 5 }";
+    assert_eq!(
+        refused(&format!("version 1\n{before}\n")),
+        [
+            format!("2:28: {gone}"),
+            "2:46: a `lock` block has no setting `fallback`".to_string(),
+            "2:60: a `lock` block has no setting `grace`".to_string(),
+        ]
+    );
+    for other in [
+        "lock { program \"hyprlock\" }",
+        "lock { contract \"bare\" }",
+    ] {
+        let errors = read(format!("version 1\n{other}\n").as_bytes()).unwrap_err();
+        assert_eq!(crate::plain_lock(&errors), None, "{other}");
     }
 }
 
 #[test]
 fn a_lock_block_says_what_bach_cannot_keep() {
-    let (block, own, contract) = (
-        crate::lock::BLOCK,
-        crate::lock::OWN_IS_GUARDED,
-        crate::lock::CONTRACT,
-    );
+    let (block, contract) = (crate::lock::BLOCK, crate::lock::CONTRACT);
     assert_eq!(refused("version 1\nlock\n"), [format!("2:1: {block}")]);
     assert_eq!(
-        refused("version 1\nlock \"hyprlock\" { program \"hyprlock\"; contract \"plain\" }\n"),
+        refused("version 1\nlock \"my-lock\" { program \"my-lock\"; contract \"guarded 1\" }\n"),
         [format!("2:1: {block}")]
     );
     assert_eq!(
-        refused("version 1\nlock { program \"hyprlock\" }\n"),
+        refused("version 1\nlock { program \"my-lock\" }\n"),
         [format!("2:1: {contract}")]
     );
-    for written in ["contract \"plain\"", "contract \"plain\"; fallback yes"] {
-        assert_eq!(
-            refused(&format!("version 1\nlock {{ {written} }}\n")),
-            [format!("2:8: {own}")]
-        );
-    }
-    assert_eq!(
-        refused("version 1\nlock { program \"bach-lock\"; contract \"plain\" }\n"),
-        [format!("2:29: {own}")]
-    );
     for (written, column) in [
-        ("\"guarded\"", 37),
-        ("\"guarded 2\"", 37),
-        ("\"guarded  1\"", 37),
-        ("plain", 37),
-        ("\"plain\" \"1\"", 45),
+        ("\"guarded\"", 36),
+        ("\"guarded 2\"", 36),
+        ("\"guarded  1\"", 36),
+        ("plain", 36),
     ] {
         assert_eq!(
             refused(&format!(
-                "version 1\nlock {{ program \"hyprlock\"; contract {written} }}\n"
+                "version 1\nlock {{ program \"my-lock\"; contract {written} }}\n"
             )),
             [format!("2:{column}: {contract}")],
             "{written}"
@@ -2534,7 +2477,7 @@ fn a_lock_block_says_what_bach_cannot_keep() {
 fn a_lock_block_knows_only_its_own_settings_and_says_which_do_nothing_yet() {
     let with = |line: &str| {
         refused(&format!(
-            "version 1\nlock {{\n    program \"hyprlock\"\n    contract \"plain\"\n    {line}\n}}\n"
+            "version 1\nlock {{\n    program \"my-lock\"\n    contract \"guarded 1\"\n    {line}\n}}\n"
         ))
     };
     assert_eq!(
@@ -2550,7 +2493,7 @@ fn a_lock_block_knows_only_its_own_settings_and_says_which_do_nothing_yet() {
         );
     }
     assert_eq!(
-        with("program \"swaylock\""),
+        with("program \"my-lock\""),
         ["5:5: `program` is set twice in this block; the first time is on line 3"]
     );
     let after = "`after-minutes` takes one whole number from 0 to 1440: after how many minutes without use the session locks, where 0 means never";
@@ -2570,14 +2513,14 @@ fn a_lock_block_knows_only_its_own_settings_and_says_which_do_nothing_yet() {
     assert_eq!(with("restarts"), [format!("5:5: {restarts}")]);
     assert_eq!(with("restarts 5 { }"), ["5:5: `restarts` takes no block"]);
     assert_eq!(
-        refused("version 1\nlock { program \"\"; contract \"plain\" }\n"),
+        refused("version 1\nlock { program \"\"; contract \"guarded 1\" }\n"),
         [
             "2:16: `program` takes a program and its arguments, each in quotes, 1 to 64 of them, each 1 to 1024 bytes with no NUL"
         ]
     );
     assert_eq!(
         refused(
-            "version 1\nlock { program \"a\"; contract \"plain\" }\nlock { program \"b\"; contract \"plain\" }\n"
+            "version 1\nlock { program \"a\"; contract \"guarded 1\" }\nlock { program \"b\"; contract \"guarded 1\" }\n"
         ),
         ["3:1: `lock` is set twice; the first time is on line 2"]
     );
@@ -2585,7 +2528,7 @@ fn a_lock_block_knows_only_its_own_settings_and_says_which_do_nothing_yet() {
 
 fn with_key(written: &str) -> Result<crate::wm::Chord, Vec<String>> {
     let text = format!(
-        "version 1\nlock {{\n    program \"hyprlock\"\n    contract \"plain\"\n    key {written}\n}}\n"
+        "version 1\nlock {{\n    program \"my-lock\"\n    contract \"guarded 1\"\n    key {written}\n}}\n"
     );
     match read(text.as_bytes()) {
         Ok(settings) => Ok(settings.lock.block().unwrap().key),

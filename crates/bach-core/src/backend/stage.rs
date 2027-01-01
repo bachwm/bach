@@ -9,7 +9,7 @@ use std::path::Path;
 use std::time::{Duration, Instant};
 
 use bach_config::login::{Login, OWN_LOGIN};
-use bach_config::{Command, Keyboard, LOCK_KEY, Lock, LockContract};
+use bach_config::{Command, Keyboard, LOCK_KEY, Lock};
 use calloop::signals::Signals;
 use calloop::{EventLoop, LoopHandle, LoopSignal};
 use smithay::utils::Transform;
@@ -101,16 +101,13 @@ impl Windowed for State {
 pub fn locks(
     starter: Starter,
     program: Option<Command>,
-    contract: LockContract,
     keyboard: Option<&Keyboard>,
     stop: Signals,
 ) -> Result<u64, String> {
     let shown = program.as_ref().map_or(OWN_LOCK, |named| &named.program);
-    let told = told(shown, contract);
+    let told = told(shown);
     let lock = Lock {
         program,
-        contract,
-        fallback: false,
         key: LOCK_KEY,
         after_minutes: Some(0),
         held_off_by: None,
@@ -180,17 +177,12 @@ fn all_that_failed(in_order: [Option<String>; 3]) -> Option<String> {
     failed.reduce(|first, then| format!("{first}; and {then}"))
 }
 
-fn told(program: &str, contract: LockContract) -> [String; 4] {
+fn told(program: &str) -> [String; 4] {
     [
         format!(
             "this window is a stage: Bach in a window, locked by {program}. Your own session stays as it is"
         ),
-        match contract {
-            LockContract::Guarded => "the password here is `bach`. `slow` is right too but takes 5 seconds, `talk` says something first, `broken` cannot be checked, and anything else is wrong".to_string(),
-            LockContract::Plain => format!(
-                "{program} checks the password by itself, so it may ask for your real one"
-            ),
-        },
+        "the password here is `bach`. `slow` is right too but takes 5 seconds, `talk` says something first, `broken` cannot be checked, and anything else is wrong".to_string(),
         "F1, F2 and F3 plug a screen in or out, on many laptops together with Fn. F4 crashes the lock program or brings it back. Once the stage is open, any other key locks it again".to_string(),
         "close the window or press Ctrl+C here to end the stage".to_string(),
     ]
@@ -268,15 +260,11 @@ mod tests {
     }
 
     #[test]
-    fn the_stage_says_which_password_is_right_or_that_the_real_one_may_be_asked_for() {
-        let guarded = told("/a/lock", LockContract::Guarded).join("\n");
-        let plain = told("/a/lock", LockContract::Plain).join("\n");
-        for told in [&guarded, &plain] {
-            assert!(told.contains("locked by /a/lock. Your own session stays as it is"));
-            assert!(told.contains("F4 crashes") && told.contains("Ctrl+C"));
-        }
-        assert!(guarded.contains("the password here is `bach`") && !guarded.contains("real one"));
-        assert!(plain.contains("may ask for your real one") && !plain.contains("`bach`"));
+    fn the_stage_says_which_password_is_right() {
+        let told = told("/a/lock").join("\n");
+        assert!(told.contains("locked by /a/lock. Your own session stays as it is"));
+        assert!(told.contains("F4 crashes") && told.contains("Ctrl+C"));
+        assert!(told.contains("the password here is `bach`"));
         let login = told_of_a_login("/a/login").join("\n");
         assert!(login.contains("the login screen /a/login. Nobody is logged in or out"));
         assert!(login.contains("the password is `bach`") && login.contains("F4 crashes"));

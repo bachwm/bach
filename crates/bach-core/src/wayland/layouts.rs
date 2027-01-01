@@ -283,8 +283,8 @@ mod tests {
                 }
                 bench.app.heard(&mut bench.server);
                 bench.follow(20);
-                let locker = bench.holds(1, 30);
-                bench.opened_by(locker, 40);
+                let _locker = bench.holds(1, 30);
+                bench.opened(40);
                 let told = told(&mut bench.app, &mut bench.server);
                 assert_eq!(told, Some(before), "{options}");
             }

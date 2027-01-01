@@ -1,6 +1,6 @@
 # 0381: The lock program's life and what opens the session
 
-Status: Accepted
+Status: Accepted, partly superseded by 0660 (the settings name no `plain` program any more, and `fallback` is gone)
 
 ## Context
 

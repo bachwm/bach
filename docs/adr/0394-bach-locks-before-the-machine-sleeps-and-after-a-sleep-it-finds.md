@@ -1,6 +1,6 @@
 # 0394: Bach locks before the machine sleeps, and after a sleep it finds
 
-Status: Accepted
+Status: Accepted, partly superseded by 0660 (the settings name no `plain` program any more, and `fallback` is gone)
 
 ## Context
 

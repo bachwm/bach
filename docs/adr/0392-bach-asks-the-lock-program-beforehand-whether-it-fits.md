@@ -1,6 +1,6 @@
 # 0392: Bach asks the lock program beforehand whether it fits
 
-Status: Accepted
+Status: Accepted, partly superseded by 0660 (the settings name no `plain` program any more, and `fallback` is gone)
 
 ## Context
 

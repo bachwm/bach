@@ -4,7 +4,7 @@ use std::path::{Path, PathBuf};
 use std::sync::mpsc::channel;
 use std::time::{Duration, Instant};
 
-use bach_config::{Lock, LockContract};
+use bach_config::Lock;
 
 use super::guards::{End, checks, guard, guarded, is_own, joins, line, own, prepares, program};
 use super::life::looks::{PICTURE_BYTES, Work, on_a_thread, sealed};
@@ -101,16 +101,10 @@ fn a_guarded_program_is_asked_to_prepare_when_bach_starts() {
 
 #[test]
 fn everybody_who_may_come_at_a_lock_is_asked_one_after_the_other() {
-    let plain = |fallback| Lock {
-        fallback,
-        ..block("my-lock", None)
-    };
     for (lock, asked) in [
         (None, &[][..]),
         (Some(own(None)), &["bach-lock"]),
         (Some(guarded(None)), &["my-lock", "bach-lock"]),
-        (Some(plain(true)), &["bach-lock"]),
-        (Some(plain(false)), &[]),
     ] {
         let mut bench = Bench::fresh(lock.clone());
         for (index, asked) in asked.iter().enumerate() {
@@ -143,12 +137,8 @@ fn everybody_who_may_come_at_a_lock_is_asked_one_after_the_other() {
         };
         let stands = bench.stands(60_000);
         let fits = Some(Prepared::Fits(Vec::new()));
-        let guarded = lock.contract == LockContract::Guarded;
-        assert_eq!(stands.prepared, fits.clone().filter(|_| guarded));
-        assert_eq!(
-            stands.stands_in,
-            fits.filter(|_| lock.program.is_some() && !asked.is_empty())
-        );
+        assert_eq!(stands.prepared, fits);
+        assert_eq!(stands.stands_in, fits.filter(|_| lock.program.is_some()));
     }
 }
 
@@ -453,10 +443,7 @@ fn saved_settings_ask_again_when_the_block_changed_or_did_not_fit_before() {
     let mut bench = Bench::new(Some(guarded(None)));
     bench.settings(Some(guarded(None)), 10);
     assert_eq!(bench.started(), 0);
-    let other = |program: &str| Lock {
-        contract: LockContract::Guarded,
-        ..block(program, None)
-    };
+    let other = |program: &str| block(program, None);
     bench.settings(Some(other("their-lock")), 20);
     assert_eq!(
         (bench.started(), program(&bench, 0)),
@@ -488,8 +475,6 @@ fn saved_settings_ask_again_when_the_block_changed_or_did_not_fit_before() {
     prepares(&mut bench, 4, 75);
     bench.settings(Some(other("new-lock")), 76);
     assert_eq!(bench.started(), 5);
-    bench.settings(Some(block("new-lock", None)), 80);
-    assert_eq!((bench.started(), found(&bench, 80)), (5, None));
     bench.settings(None, 90);
     assert_eq!(bench.started(), 5);
 }
@@ -540,10 +525,7 @@ fn saved_settings_ask_again_until_nobody_tells_a_trouble() {
 
 #[test]
 fn a_program_that_still_prepares_for_the_block_before_is_gone_before_the_next_one_starts() {
-    let other = Lock {
-        contract: LockContract::Guarded,
-        ..block("new-lock", None)
-    };
+    let other = block("new-lock", None);
     let changed = || {
         let mut bench = Bench::whose_programs_linger(guarded(None));
         asked(&mut bench, 0, 10);
@@ -674,12 +656,8 @@ fn a_block_that_changes_under_a_lock_is_asked_about_after_the_opening() {
     let talk = line(&bench, 1);
     talk.says("guarded 1");
     bench.follow(5);
-    bench.settings(Some(block("plain-lock", None)), 10);
-    let changed = Lock {
-        contract: LockContract::Guarded,
-        ..block("their-lock", None)
-    };
-    bench.settings(Some(changed), 20);
+    bench.settings(Some(block("another-lock", None)), 10);
+    bench.settings(Some(block("their-lock", None)), 20);
     bench.tick(5_000);
     assert_eq!(bench.started(), 2);
     opens(&mut bench, 0, 5_010);
@@ -736,16 +714,8 @@ fn the_keys_stay_with_the_app_while_a_program_prepares() {
 }
 
 #[test]
-fn the_guard_is_asked_first_and_only_where_bachs_own_lock_may_come() {
-    let plain = |fallback| Lock {
-        fallback,
-        ..block("my-lock", None)
-    };
-    for (lock, next) in [
-        (own(None), "bach-lock"),
-        (guarded(None), "my-lock"),
-        (plain(true), "bach-lock"),
-    ] {
+fn the_guard_is_asked_first() {
+    for (lock, next) in [(own(None), "bach-lock"), (guarded(None), "my-lock")] {
         let (mut bench, look) = looks(lock);
         assert_eq!((bench.started(), bench.stands(10).guard), (0, None));
         answers(&mut bench, look, &["ready"], 20);
@@ -753,11 +723,6 @@ fn the_guard_is_asked_first_and_only_where_bachs_own_lock_may_come() {
         let says = "Bach's password guard can check a password";
         assert_eq!((bench.says(says), bench.notes(says)), (1, 1));
     }
-    let mut bench = Bench::new(None);
-    bench.fake.0.borrow_mut().looks_wait = true;
-    bench.settings(Some(plain(false)), 10);
-    assert!(bench.fake.0.borrow().looks.is_empty());
-    assert_eq!(bench.started(), 0);
 }
 
 #[test]
@@ -910,63 +875,6 @@ fn saved_settings_ask_again_when_the_guard_could_not_check_or_told_a_trouble() {
     }
 }
 
-#[test]
-fn a_guard_that_fails_costs_a_plain_program_only_its_stand_in() {
-    let plain = Lock {
-        fallback: true,
-        ..block("my-lock", None)
-    };
-    let (mut bench, look) = looks(plain);
-    answers(&mut bench, look, &["unable no file"], 20);
-    prepares(&mut bench, 0, 30);
-    let stands = bench.stands(30);
-    assert_eq!(stands.guard, None);
-    let line = stands.line();
-    let (open, more) = line.split_once('\n').unwrap();
-    assert!(open.starts_with("lock: open; "), "{line}");
-    assert_eq!(
-        more,
-        "lock: Bach's own lock could not stand in for `my-lock --quick`, because it needs Bach's password guard, which cannot check a password: no file"
-    );
-    bench.asks(40).unwrap();
-    assert_eq!((bench.started(), program(&bench, 1)), (2, "my-lock".into()));
-}
-
-#[test]
-fn what_troubles_the_guard_is_told_for_a_plain_program_once_bachs_own_lock_comes() {
-    let plain = Lock {
-        fallback: true,
-        ..block("my-lock", None)
-    };
-    let (mut bench, look) = looks(plain);
-    answers(&mut bench, look, &["trouble no module", "ready"], 20);
-    prepares(&mut bench, 0, 30);
-    let troubled = Some(Prepared::Fits(vec!["no module".to_string()]));
-    let stands = bench.stands(30);
-    assert_eq!((&stands.guard, &stands.stands_in), (&None, &troubled));
-    let says = "\nlock: Bach's own lock says: no module";
-    assert!(stands.line().ends_with(says), "{}", stands.line());
-    bench.asks(40).unwrap();
-    for (index, ms) in [(1, 50), (2, 60)] {
-        let locker = bench.holds(index, ms);
-        assert_eq!(bench.stands(ms).guard, None);
-        bench.crashes(index, locker, ms);
-    }
-    let told = |bench: &Bench, ms, state| {
-        let stands = bench.stands(ms);
-        assert_eq!((stands.state, &stands.guard), (state, &troubled));
-        let says = "\nlock: degraded: Bach's password guard says: no module";
-        assert!(stands.line().ends_with(says), "{}", stands.line());
-    };
-    told(&bench, 60, LockState::Waiting { in_ms: 1_000 });
-    bench.tick(1_060);
-    told(&bench, 1_060, LockState::Starting);
-    let guard = guard(&mut bench, 3, 1_070);
-    assert_eq!(guard.told(), ["lock 1 0"]);
-    let _pair = joins(&mut bench, guard, 4, 1_070);
-    told(&bench, 1_070, LockState::Held);
-}
-
 fn checks_the_lock(bench: &mut Bench, ms: u64) -> Result<(), String> {
     let now = bench.later(ms);
     let asked = bench.life.lock_check_asked(&mut bench.server, now);
@@ -1074,26 +982,6 @@ fn a_check_of_the_lock_waits_until_the_last_lock_is_gone() {
 
 #[test]
 fn a_check_of_the_lock_says_who_could_not_be_asked() {
-    let alone = "the lock program checks the password by itself, so Bach cannot ask it beforehand, and wrong passwords and fingers are its own business";
-    let ours = "its password guard and its own lock";
-    for (fallback, restarts, asked, may_follow) in [
-        (false, None, "nobody", "no other lock"),
-        (true, None, ours, "Bach's own lock"),
-        (true, Some(1), ours, "Bach's own lock"),
-        (true, Some(0), ours, "no other lock"),
-    ] {
-        let mut bench = Bench::new(Some(Lock {
-            fallback,
-            ..block("my-lock", restarts)
-        }));
-        assert_eq!(checks_the_lock(&mut bench, 10), Ok(()));
-        if fallback {
-            prepares(&mut bench, 0, 20);
-        }
-        let then = format!("if it keeps failing, the settings let {may_follow} take its place");
-        let told = format!("{}; {alone}; {then}", told_who_was_asked(asked));
-        assert_eq!(bench.life.lock_checked(), LockChecked::Asked(told));
-    }
     let mut bench = Bench::new(Some(guarded(None)));
     bench.fake.0.borrow_mut().gone = true;
     let now = bench.later(10);

@@ -2,7 +2,7 @@
 
 This [RFC 0055](rfc.md) guide describes how to write a lock or login screen. Bach’s own programs use the same interfaces. See [the interface list](../../interfaces.md) for their stability and [the RFC status](rfc.md#status) for progress.
 
-- `plain` lock programs check credentials themselves (ADR 0383).
+- The contract `plain`, for lock programs that check the password themselves, is gone (ADR 0660). Such a program works with `lock none` and is started by a key or an idle tool.
 - `bach-lock` uses `guarded 1` (ADR 0390, 0392, 0394, 0397). Fingerprint messages below describe planned support.
 - `bachctl lock check` checks the setup (ADR 0452). Fallback depends on the configured policy and whether the machine can check passwords (ADR 0450, 0451).
 - `bach --login` starts the guard and `bach-login` with `login 1` (ADR 0591, 0592, 0596). The optional login background uses the last user’s picture (ADR 0607).
@@ -17,12 +17,11 @@ This page is under the MIT licence ([LICENSE-MIT](../../../LICENSE-MIT)). The co
 - **Ours get nothing more.** What `bach-lock` can do, your program can do.
 - **Any language will do.** The messages are short words over a socket.
 
-## The three contracts
+## The two contracts
 
 | Contract | For | Who checks the password |
 |---|---|---|
 | `guarded 1` | A lock program made for Bach | Bach's guard |
-| `plain` | Any lock program there is, such as `hyprlock` or `swaylock` | The program itself |
 | `login 1` | A login program | The login service `greetd`, through Bach's guard |
 
 The settings name the program and the contract it speaks. Bach never asks what the program is called.
@@ -38,24 +37,15 @@ This stands in `config.kdl`. For a login program, `/etc/bach/login.kdl` has a `l
 
 ## What a lock can count on
 
-| | Every lock program | Only with `guarded 1` |
-|---|---|---|
-| The session is locked at once, before any program is started | Yes | |
-| No app is drawn, and no app hears a key or the pointer | Yes | |
-| A program that ends, crashes or is missing opens nothing | Yes | |
-| It is started again when it fails, as often as the settings say | Yes | |
-| From its second failure on, Bach's own lock stands in for it | Only with `fallback yes` | Yes |
-| Another program that asks for the lock is refused | Yes | |
-| The session is locked before the machine sleeps | Yes | |
-| No key that was pressed at the lock reaches an app after the opening | Yes | |
-| The lock program cannot read or set either clipboard, and screenshots are refused | Yes | |
-| Only the right password or a permitted fingerprint (planned) opens | The program decides | Yes |
-| Wrong tries are counted, and the waits hold over a restart | No | Yes |
-| An answer from before a sleep opens nothing | Bach ends the program at every sleep | Yes |
-| Each password is checked by a new process that ends after one try | No | Yes |
-| Planned: a finger counts only by the rules of the RFC, and `bachctl lock no-finger` keeps it out | No | Yes |
-| A program that hangs is noticed | No, the person presses `Ctrl+Alt+Shift+Return` | Yes |
-| A program that does not fit is noticed while the session is open | Only when it is not there | Yes |
+- The session is locked at once, before any program is started, and before the machine sleeps.
+- No app is drawn, and no app hears a key or the pointer. No key that was pressed at the lock reaches an app after the opening.
+- A program that ends, crashes or is missing opens nothing. It is started again as often as the settings say, and from its second failure on Bach's own lock stands in for it.
+- A program that hangs is noticed. One that does not fit is noticed while the session is open.
+- Another program that asks for the lock is refused.
+- The lock program cannot read or set either clipboard, and screenshots are refused.
+- Only the right password or a permitted fingerprint (planned) opens. An answer from before a sleep opens nothing.
+- Wrong tries are counted, and the waits hold over a restart. Each password is checked by a new process that ends after one try.
+- Planned: a finger counts only by the rules of the RFC, and `bachctl lock no-finger` keeps it out.
 
 ## Lines and messages
 
@@ -259,20 +249,9 @@ guard to you     starting
 
 **A login program for `greetd` that you use already,** such as `tuigreet` or one in a small compositor, needs none of this. `greetd` can start it in place of Bach. Then nothing on this page holds. `tuigreet`, for example, lets anyone at the keyboard type a command that runs as the person who logs in next.
 
-## `plain`
-
-Bach starts the program at the lock, with its Wayland connection in `WAYLAND_SOCKET`. The program asks for the lock, checks the password itself and unlocks through `ext-session-lock-v1`.
-
-- **It must have no grace time.** With `hyprlock --grace 5`, any key opens the session in the first 5 seconds of each start, and Bach may start it again.
-- Bach cannot see that it hangs. `Ctrl+Alt+Shift+Return` starts a new one.
-- At every sleep Bach ends it and starts it anew.
-- When it fails, Bach starts it again, as often as `restarts` says. Nobody else takes its place, because Bach does not know what your lock asks for.
-- **With `fallback yes`** Bach's own lock stands in from the second failure on, and also when the program is missing. It asks for the password of the person and for nothing else, and takes no finger then. So write that line only when your program asks for no more than that.
-- Fingers and wrong tries are the program's own business. `bachctl lock no-finger` and a second press of the lock key cannot keep a finger from it.
-
 ## When something goes wrong
 
-**While the session is open.** Your program is not there, names another version, is silent or breaks the form. `bachctl status` says why. At the next lock Bach's own stands in for it where it may. Where it may not, Bach starts yours all the same.
+**While the session is open.** Your program is not there, names another version, is silent or breaks the form. `bachctl status` says why. At the next lock Bach's own stands in for it. Where that one does not work either, Bach starts yours all the same.
 
 **Under a lock.** The session is locked and stays so. These are failures: an end or a crash, 15 seconds without `well`, a message of the wrong form, 10 seconds without asking for the lock, and a press of `Ctrl+Alt+Shift+Return`. Who comes next depends on the setting `restarts`:
 
@@ -282,8 +261,8 @@ Bach starts the program at the lock, with its Wayland connection in `WAYLAND_SOC
 | 1 | Bach's own lock | Nobody |
 | 2 and more; 5 when left out | Your program again | Bach's own lock, until no restart is left |
 
-- **Bach's own lock may stand in** for every guarded program, and for a `plain` one with `fallback yes`. Where it may not, or when one of its files is missing, your program is started each time instead.
-- The last start that is left is always Bach's own, where it may stand in, also when it was the guard that failed.
+- **When one of the files of Bach's own lock is missing,** your program is started each time instead.
+- The last start that is left is otherwise always Bach's own, also when it was the guard that failed.
 - A program that does not fit is not tried twice: Bach's own comes at once, and that uses up a restart.
 - When the guard fails, your program is started anew together with it, unless this is the last start. That uses up a restart as well, but is not counted as your failure.
 - When nobody is left to start, the screens say to log in on another console and run `bachctl lock take`. That starts the program from the settings again, or the one you name. With `console-keys no` in the settings the keys to another console stay off, and the screens say "over the network" instead. Whoever writes that line needs a way in over the network beforehand.
@@ -298,7 +277,7 @@ Our own programs run on `guarded 1` and `login 1`, and so does a second, small p
 
 ## Trying your program
 
-- `bachctl lock check` says whether Bach would take it, and why not. A `plain` program is not asked; there the command only looks whether it and what it needs is installed.
-- `cargo xtask lock-stage PROGRAM` opens Bach in a window, locked by your program (ADR 0399). The password there is `bach`; `slow`, `talk` and `broken` show you a check that takes long, one that says something, and one that fails. F1 to F3 plug screens in and out, and F4 crashes your program. No real password is asked for, and your session stays as it is. For a `plain` program put `--plain` before it; such a program checks the password itself.
+- `bachctl lock check` says whether Bach would take it, and why not.
+- `cargo xtask lock-stage PROGRAM` opens Bach in a window, locked by your program (ADR 0399). The password there is `bach`; `slow`, `talk` and `broken` show you a check that takes long, one that says something, and one that fails. F1 to F3 plug screens in and out, and F4 crashes your program. No real password is asked for, and your session stays as it is.
 - `cargo xtask login-stage PROGRAM` does the same for a login program (ADR 0603). Every name may log in there, with the password `bach`. `slow`, `talk` and `broken` mean the same, `code` asks a second question, and `new` asks for a new password. The sessions are those that are installed on your computer; nothing is started. When a login is done, the window is dark for 3 seconds, and your program is started anew.
-- `bachctl lock take ./my-lock`, from another console, gives the lock to a `plain` program while the session is locked (ADR 0385). It runs in that terminal, so you see what it writes. A program that speaks `guarded 1` cannot be run that way (ADR 0459): try it with `lock-stage`, then name it in the settings.
+- `bachctl lock take PROGRAM` is not for it: that command takes a program that checks the password itself (ADR 0385, 0459). Try yours with `lock-stage`, then name it in the settings.

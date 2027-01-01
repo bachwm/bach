@@ -1,8 +1,10 @@
 use std::collections::BTreeMap;
 use std::fs::{self};
 use std::io::{BufRead, Write};
+use std::os::fd::OwnedFd;
+use std::os::unix::net::UnixStream;
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::sync::{Arc, OnceLock};
 use std::time::{Duration, Instant};
 
@@ -29,6 +31,8 @@ use wayland_protocols::ext::session_lock::v1::client::{
 };
 
 use crate::client::{self, connected, picture};
+use crate::guarded::{self, Heard, Line};
+use crate::guest::guarded::PASSWORD;
 
 pub const LOCKED: &str = "wayland-lock: locked";
 pub const FINISHED: &str = "wayland-lock: finished";
@@ -78,6 +82,7 @@ struct Locker {
     finished: bool,
     unlocked: bool,
     locked: Arc<AtomicBool>,
+    serial: Arc<AtomicU32>,
 }
 
 struct Unlocking;
@@ -187,10 +192,22 @@ pub fn wanted(words: &[String]) -> Result<Wanted, String> {
 
 pub fn run(words: &[String]) -> Result<(), String> {
     let Wanted { tells_keys, folder } = wanted(words)?;
+    let guarded = std::env::var_os(guarded::LINE_VARIABLE).is_some();
+    let called = if guarded { called()? } else { None };
+    if guarded && called.is_none() {
+        return Ok(());
+    }
     if let Some(folder) = &folder {
         says_into(folder);
     }
-    let connection = connected()?;
+    let (connection, lines) = match called {
+        Some((bach, wayland, guard)) => {
+            let connection = Connection::from_socket(UnixStream::from(wayland))
+                .map_err(|e| format!("lost the compositor: {e}"))?;
+            (connection, Some((bach, guard)))
+        }
+        None => (connected()?, None),
+    };
     let mut queue = connection.new_event_queue();
     let handle = queue.handle();
     let mut locker = Locker {
@@ -217,13 +234,23 @@ pub fn run(words: &[String]) -> Result<(), String> {
         locker.face(name, &handle);
     }
     let asked = folder.map(|folder| folder.join(ASKED));
-    listen(
-        connection.clone(),
-        lock,
-        Arc::clone(&locker.locked),
-        handle,
-        asked,
-    );
+    match lines {
+        Some((bach, guard)) => {
+            let serial = Arc::clone(&locker.serial);
+            std::thread::spawn(move || {
+                if let Err(why) = talks(&bach, &guard, &serial, asked.as_deref()) {
+                    say(&format!("wayland-lock: {why}"));
+                }
+            });
+        }
+        None => listen(
+            connection.clone(),
+            lock.clone(),
+            Arc::clone(&locker.locked),
+            handle,
+            asked,
+        ),
+    }
     loop {
         if let Err(e) = queue.blocking_dispatch(&mut locker) {
             let lost = format!("lost the compositor: {e}");
@@ -234,9 +261,56 @@ pub fn run(words: &[String]) -> Result<(), String> {
             say(UNLOCKED);
             return Ok(());
         }
+        if locker.finished && guarded {
+            lock.unlock_and_destroy();
+            say(UNLOCKED);
+            return connection
+                .flush()
+                .map_err(|e| format!("lost the compositor: {e}"));
+        }
         if locker.finished {
             return Err("the compositor refused the lock".to_string());
         }
+    }
+}
+
+fn called() -> Result<Option<(Line, OwnedFd, Line)>, String> {
+    let bach = Line::handed(guarded::LINE_VARIABLE)?;
+    bach.says(&[guarded::CONTRACT.as_bytes()])?;
+    let called = guarded::called(&bach, None)?;
+    Ok(called.map(|(wayland, guard)| (bach, wayland, guard)))
+}
+
+fn talks(
+    bach: &Line,
+    guard: &Line,
+    serial: &AtomicU32,
+    asked: Option<&Path>,
+) -> Result<(), String> {
+    let is_empty = || {
+        let serial = serial.load(Ordering::Acquire);
+        guard.says(&[format!("empty {serial}").as_bytes()])
+    };
+    is_empty()?;
+    let mut well = Instant::now();
+    let (mut may_send, mut wants) = (false, false);
+    loop {
+        match guard.hears()? {
+            Heard::Said(said, _) => may_send = said == "ask",
+            Heard::Closed => return Ok(()),
+            Heard::Nothing => {}
+        }
+        if Instant::now() >= well {
+            bach.says(&[b"well"])?;
+            well = Instant::now() + guarded::WELL_EVERY;
+        }
+        wants |= asked.is_some_and(is_asked_to_unlock);
+        if wants && may_send {
+            guard.says(&[b"password ", PASSWORD.as_bytes()])?;
+            is_empty()?;
+            (may_send, wants) = (false, false);
+        }
+        std::thread::sleep(POLL);
     }
 }
 
@@ -457,7 +531,7 @@ impl Dispatch<WlPointer, ()> for Locker {
 
 impl Dispatch<WlKeyboard, ()> for Locker {
     fn event(
-        _: &mut Self,
+        locker: &mut Self,
         _: &WlKeyboard,
         event: wl_keyboard::Event,
         _: &(),
@@ -465,6 +539,7 @@ impl Dispatch<WlKeyboard, ()> for Locker {
         _: &QueueHandle<Self>,
     ) {
         if let wl_keyboard::Event::Key {
+            serial,
             key,
             state: WEnum::Value(state),
             ..
@@ -475,6 +550,7 @@ impl Dispatch<WlKeyboard, ()> for Locker {
                 wl_keyboard::KeyState::Released => UP,
                 _ => return,
             };
+            locker.serial.store(serial, Ordering::Release);
             say(&format!("{KEY}{key}{moved}"));
         }
     }

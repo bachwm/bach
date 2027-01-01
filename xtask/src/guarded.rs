@@ -58,10 +58,10 @@ pub const CONTRACT: &str = "guarded 1";
 pub const SPEAKS: &str = "--speaks";
 pub const TROUBLED: &str = "--trouble";
 pub const PREPARED: &str = "guarded-lock: prepared";
-const LINE_VARIABLE: &str = "BACH_LOCK_LINE";
+pub const LINE_VARIABLE: &str = "BACH_LOCK_LINE";
 const MESSAGE_MOST: usize = 1024;
 const HANDLES_MOST: usize = 2;
-const WELL_EVERY: Duration = Duration::from_secs(4);
+pub const WELL_EVERY: Duration = Duration::from_secs(4);
 const WIPED_AFTER: Duration = Duration::from_secs(30);
 const LOOKS_EVERY: Duration = Duration::from_millis(50);
 const BYTES: usize = 4;
@@ -72,16 +72,16 @@ const CHECKING: [u8; BYTES] = [96, 64, 32, 0];
 const WRONG: [u8; BYTES] = [32, 24, 96, 0];
 const LETTER: [u8; BYTES] = [230, 230, 230, 0];
 
-struct Line(OwnedFd);
+pub struct Line(OwnedFd);
 
-enum Heard {
+pub enum Heard {
     Nothing,
     Said(String, Vec<OwnedFd>),
     Closed,
 }
 
 impl Line {
-    fn handed(variable: &str) -> Result<Line, String> {
+    pub fn handed(variable: &str) -> Result<Line, String> {
         let number: RawFd = std::env::var(variable)
             .ok()
             .and_then(|number| number.parse().ok())
@@ -92,7 +92,7 @@ impl Line {
             .map_err(|e| format!("cannot take the line to Bach: {e}"))
     }
 
-    fn says(&self, parts: &[&[u8]]) -> Result<(), String> {
+    pub fn says(&self, parts: &[&[u8]]) -> Result<(), String> {
         let parts: Vec<IoSlice<'_>> = parts.iter().map(|part| IoSlice::new(part)).collect();
         let mut nothing = SendAncillaryBuffer::default();
         sendmsg(&self.0, &parts, &mut nothing, SendFlags::NOSIGNAL)
@@ -100,7 +100,7 @@ impl Line {
             .map_err(|e| format!("cannot say anything on a line: {e}"))
     }
 
-    fn hears(&self) -> Result<Heard, String> {
+    pub fn hears(&self) -> Result<Heard, String> {
         let mut bytes = [0; MESSAGE_MOST];
         let mut space = [MaybeUninit::uninit(); rustix::cmsg_space!(ScmRights(HANDLES_MOST))];
         let mut handed = RecvAncillaryBuffer::new(&mut space);
@@ -376,19 +376,26 @@ pub fn run(words: &[String]) -> Result<(), String> {
     if let Some(folder) = &wanted.folder {
         locker::says_into(folder);
     }
+    match called(&line, wanted.trouble.as_deref())? {
+        Some((wayland, guard)) => locks(line, wayland, guard, wanted.folder.as_deref()),
+        None => Ok(()),
+    }
+}
+
+pub fn called(line: &Line, trouble: Option<&str>) -> Result<Option<(OwnedFd, Line)>, String> {
     loop {
         waits(&[line.0.as_fd()], None)?;
         match line.hears()? {
             Heard::Nothing => {}
-            Heard::Closed => return Ok(()),
+            Heard::Closed => return Ok(None),
             Heard::Said(said, handles) => match said.split_once(' ') {
-                None if said == "prepare" => return prepares(&line, wanted.trouble.as_deref()),
+                None if said == "prepare" => return prepares(line, trouble).map(|()| None),
                 Some(("refused", spoken)) => return Err(format!("Bach speaks only {spoken}")),
                 Some(("lock", number)) => {
                     locker::say(&format!("{NUMBER}{number}"));
                     let [wayland, guard] = <[OwnedFd; 2]>::try_from(handles)
                         .map_err(|came| format!("two handles were to come, not {}", came.len()))?;
-                    return locks(line, wayland, Line(guard), wanted.folder.as_deref());
+                    return Ok(Some((wayland, Line(guard))));
                 }
                 _ => {}
             },

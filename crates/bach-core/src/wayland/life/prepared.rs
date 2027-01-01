@@ -3,13 +3,9 @@ use std::os::fd::{AsFd, OwnedFd};
 use std::path::PathBuf;
 use std::time::{Duration, Instant};
 
-use bach_config::LockContract;
-
 use super::guarded::{self, LOCKS, NAMES_WITHIN};
 use super::lines::{Line, Lines, MESSAGES_A_SECOND, Pace, Said, shown_up_to};
-use super::lock::{
-    ENDED_WITHIN, checks_by_itself, command_of, could_not_start, ours_may_come, ours_may_follow,
-};
+use super::lock::{ENDED_WITHIN, command_of, could_not_start};
 use super::looks::{Begins, Job, Kind, Leaf, Looks, on_a_thread};
 use super::unasked::Password;
 use super::{Life, Programs, Server, troubled};
@@ -25,10 +21,6 @@ const NO_PASSWORD: &str = "no-password ";
 const PASSWORD_UNKNOWN: &str = "password-unknown ";
 const READY_WITHIN: Duration = Duration::from_secs(10);
 const ASKS_AGAIN_AFTER: Duration = Duration::from_millis(250);
-const CHECKS_BY_ITSELF: &str = "the lock program checks the password by itself, so Bach cannot ask it beforehand, and wrong passwords and fingers are its own business";
-const OURS_MAY_FOLLOW: &str =
-    "if it keeps failing, the settings let Bach's own lock take its place";
-const NONE_MAY_FOLLOW: &str = "if it keeps failing, the settings let no other lock take its place";
 const NOBODY_GIVES_ONE: &str = "Bach can start no lock program any more";
 const TROUBLES_MOST: usize = 8;
 const TROUBLE_LETTERS_MOST: usize = 200;
@@ -385,14 +377,9 @@ impl<P: Programs> Life<P> {
         let Some(named) = &named.filter(|_| self.programs.is_some()) else {
             return VecDeque::new();
         };
-        let guarded = named.contract == LockContract::Guarded;
-        let asked = [
-            (ours_may_come(named), Asked::Guard),
-            (named.program.is_some() && guarded, Asked::Theirs),
-            (ours_may_come(named), Asked::Ours),
-        ];
-        let asked = asked.into_iter().filter(|(may, _)| *may);
-        asked.map(|(_, asked)| asked).collect()
+        let theirs = named.program.is_some().then_some(Asked::Theirs);
+        let asked = [Some(Asked::Guard), theirs, Some(Asked::Ours)];
+        asked.into_iter().flatten().collect()
     }
 
     pub(super) fn who_was_asked(&self) -> String {
@@ -403,17 +390,7 @@ impl<P: Programs> Life<P> {
             Some((last, [])) => last.to_string(),
             Some((last, before)) => format!("{} and {last}", before.join(", ")),
         };
-        let told = format!("Bach asked {who} whether the next lock would work");
-        match &self.lock.asked_about() {
-            Some(named) if checks_by_itself(named) => {
-                let then = match ours_may_follow(named) {
-                    true => OURS_MAY_FOLLOW,
-                    false => NONE_MAY_FOLLOW,
-                };
-                format!("{told}; {CHECKS_BY_ITSELF}; {then}")
-            }
-            _ => told,
-        }
+        format!("Bach asked {who} whether the next lock would work")
     }
 
     fn lock_asks_beforehand(&mut self, asked: Asked, now: Instant) -> Result<(), String> {

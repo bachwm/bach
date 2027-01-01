@@ -1,6 +1,6 @@
 # 0383: Bach starts the lock program that the settings name, and starts it again
 
-Status: Accepted; since 0461 Bach also locks without a `lock` block, where the password can open its own lock (rule 1)
+Status: Accepted; since 0461 Bach also locks without a `lock` block, where the password can open its own lock (rule 1); partly superseded by 0660 (the program is always a guarded one)
 
 ## Context
 

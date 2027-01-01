@@ -23,9 +23,6 @@ const LOCK: &str = "Lock and idle";
 const NO_WAY_PAST: &str = "no way past the lock was found";
 const ASKED: &str =
     "Bach asked its password guard and its own lock whether the next lock would work";
-const BY_ITSELF: &str = "Bach asked nobody whether the next lock would work; the lock program checks the password by itself, so Bach cannot ask it beforehand, and wrong passwords and fingers are its own business; if it keeps failing, the settings let no other lock take its place";
-const PLAIN: &str = "lock { program \"my-lock\"; contract \"plain\" }";
-const FALLBACK: &str = "lock { program \"my-lock\"; contract \"plain\"; fallback yes }";
 const GUARDED: &str = "lock { program \"my-lock\"; contract \"guarded 1\" }";
 const OWN: &str = "lock { }";
 const NEVER: &str = "lock none";
@@ -201,8 +198,8 @@ impl Fake {
             root,
             status: Some(Ok(usual())),
             unclear: None,
-            asked: Some(Ok(BY_ITSELF.to_string())),
-            block: PLAIN.to_string(),
+            asked: Some(Ok(ASKED.to_string())),
+            block: GUARDED.to_string(),
             environ: vec![
                 ("HOME", "/h".to_string()),
                 ("PATH", "/usr/bin".to_string()),
@@ -215,12 +212,18 @@ impl Fake {
     }
 
     fn healthy() -> Fake {
+        let fake = Fake::without_our_lock();
+        fake.has_our_lock();
+        fake
+    }
+
+    fn without_our_lock() -> Fake {
         let fake = Fake::new();
         fake.put(
             "/etc/os-release",
             "NAME=x\nID=endeavouros\nID_LIKE=\"arch\"\n",
         );
-        fake.saves(PLAIN);
+        fake.saves(GUARDED);
         for name in PROGRAMS {
             fake.tool(name, "exit 0");
         }
@@ -334,7 +337,6 @@ impl Fake {
 
     fn locks_with_ours() -> Fake {
         let mut fake = Fake::healthy();
-        fake.has_our_lock();
         fake.has(OWN);
         fake.locks(5, LockProgram::Own);
         fake.asked = Some(Ok(ASKED.to_string()));
@@ -951,7 +953,7 @@ fn programs_are_looked_for_where_the_running_bach_looks() {
     fake.program("/opt/x/my-lock", "");
     fake.finds(
         "Lock and idle",
-        Verdict::Problem,
+        Verdict::Warning,
         "the lock program `my-lock` is not installed",
         "",
     );
@@ -1100,7 +1102,6 @@ fn a_lock_program_that_would_fail_is_a_problem_only_when_nothing_stands_in() {
 #[test]
 fn a_lock_that_would_fail_or_be_stood_in_for_leads_and_is_not_called_the_one_bach_uses() {
     let mut fake = Fake::healthy();
-    fake.has_our_lock();
     fake.has(GUARDED);
     let fits = &fake.lock_group()[0];
     assert_eq!(fits.verdict, Verdict::Fine);
@@ -1157,9 +1158,9 @@ const LATER: &str = "after the next login: ";
 fn the_lock_that_bach_uses_is_named_with_its_time_whether_bach_runs_or_not() {
     let mut fake = Fake::healthy();
     let first = |fake: &Fake| fake.lock_group().remove(0);
-    let quoted = PLAIN.replace("\"my-lock\"", "\"/opt/my bin/lock.sh\" \"-x\"");
-    let never = PLAIN.replace("contract", "after-minutes 0; contract");
-    let ticks = PLAIN.replace(
+    let quoted = GUARDED.replace("\"my-lock\"", "\"/opt/my bin/lock.sh\" \"-x\"");
+    let never = GUARDED.replace("contract", "after-minutes 0; contract");
+    let ticks = GUARDED.replace(
         "\"my-lock\"",
         r#""sh" "-c" "i=`hostname`; exec my-lock \"$i\"""#,
     );
@@ -1170,7 +1171,7 @@ fn the_lock_that_bach_uses_is_named_with_its_time_whether_bach_runs_or_not() {
     fake.has_our_lock();
     for (block, minutes, program, says, brief) in [
         (
-            PLAIN,
+            GUARDED,
             5,
             named("my-lock"),
             "`my-lock`, after 5 minutes without use",
@@ -1238,7 +1239,7 @@ fn the_lock_is_judged_by_the_block_that_bach_goes_by_and_not_by_the_one_in_the_f
     fake.tool("hyprlock", "");
     let hyprlock = |file: &str| {
         format!(
-            "lock {{ program \"hyprlock\" \"-c\" \"{file}\"; contract \"plain\"; after-minutes 1 }}"
+            "lock {{ program \"hyprlock\" \"-c\" \"{file}\"; contract \"guarded 1\"; after-minutes 1 }}"
         )
     };
     let [old, new] = ["/h/old.conf", "/h/new.conf"].map(hyprlock);
@@ -1266,12 +1267,9 @@ fn the_lock_is_judged_by_the_block_that_bach_goes_by_and_not_by_the_one_in_the_f
 
 #[test]
 fn a_file_with_another_lock_block_adds_one_warning_and_changes_nothing_else() {
-    let never_again = FALLBACK.replace("yes", "yes; restarts 0");
     let blocks = [
-        PLAIN,
-        FALLBACK,
-        &never_again,
         GUARDED,
+        &GUARDED.replace("contract", "restarts 0; contract"),
         &GUARDED.replace("my-lock", "other-lock"),
         &GUARDED.replace("contract", "after-minutes 1; contract"),
         &GUARDED.replace("contract", "held-off-by nothing; contract"),
@@ -1287,7 +1285,6 @@ fn a_file_with_another_lock_block_adds_one_warning_and_changes_nothing_else() {
     for state in states {
         for missing in ["my-lock", "other-lock"] {
             let mut fake = Fake::healthy();
-            fake.has_our_lock();
             fake.tool("other-lock", "");
             fake.take(&format!("/usr/bin/{missing}"));
             fake.stands(state);
@@ -1353,7 +1350,7 @@ fn what_starts_another_lock_is_measured_by_the_lock_block_that_bach_goes_by() {
     fake.says_nothing_of("whether hypridle locks the screen");
     fake.status = locks_nothing;
     fake.goes_by(NEVER);
-    fake.saves(PLAIN);
+    fake.saves(GUARDED);
     let says_none = "the settings that Bach runs with say `lock none`";
     let found = fake.lock_group();
     let left = format!(
@@ -1523,7 +1520,7 @@ fn a_bach_whose_settings_say_lock_none_leaves_locking_to_others() {
 #[test]
 fn a_locked_session_is_told_in_bach_s_own_words_with_the_lock_that_comes_next() {
     let mut fake = Fake::healthy();
-    fake.has(&PLAIN.replace("my-lock", "other-lock"));
+    fake.has(&GUARDED.replace("my-lock", "other-lock"));
     fake.tool("other-lock", "");
     fake.stands(|lock| {
         lock.state = LockState::Held;
@@ -1540,7 +1537,7 @@ fn a_locked_session_is_told_in_bach_s_own_words_with_the_lock_that_comes_next() 
     fake.says_nothing_of(OTHER);
     fake.take("/usr/bin/other-lock");
     let gone = "the lock program `other-lock` is not installed";
-    fake.finds("Lock and idle", Verdict::Problem, gone, "");
+    fake.finds("Lock and idle", Verdict::Warning, gone, "");
     assert_eq!(fake.lock_group()[0].says, format!("lock: {held}"));
 }
 
@@ -1584,7 +1581,7 @@ fn what_bach_says_of_itself_is_told_in_its_group() {
 fn the_words_of_the_lock_program_s_command_are_no_trouble_of_bach() {
     for words in ["degraded: of a person", "safe mode until noon"] {
         let mut fake = Fake::healthy();
-        fake.has(&PLAIN.replace("\"my-lock\"", &format!("\"my-lock\" \"{words}\"")));
+        fake.has(&GUARDED.replace("\"my-lock\"", &format!("\"my-lock\" \"{words}\"")));
         fake.locks(5, named(&format!("my-lock \"{words}\"")));
         fake.now().awake.last_use = Some(LastUse {
             ago: Duration::from_secs(3),
@@ -1612,7 +1609,6 @@ fn the_words_of_the_lock_program_s_command_are_no_trouble_of_bach() {
 #[test]
 fn a_check_fails_when_neither_the_named_lock_nor_bach_s_own_is_ready_whatever_the_command_says() {
     let mut fake = Fake::healthy();
-    fake.has_our_lock();
     fake.asked = Some(Ok(ASKED.to_string()));
     let how = "was not ready within 10 s";
     fake.has(GUARDED);
@@ -2167,7 +2163,6 @@ const BESIDE: &str =
 #[test]
 fn a_lock_that_something_else_starts_beside_bach_s_own_is_told() {
     let mut fake = Fake::healthy();
-    fake.has_our_lock();
     fake.has("lock { after-minutes 1 }");
     fake.locks(1, LockProgram::Own);
     let ours = "Bach locks with its own lock screen, after a minute without use";
@@ -2189,22 +2184,6 @@ fn a_lock_that_something_else_starts_beside_bach_s_own_is_told() {
     fake.environ.retain(|(name, _)| *name != "BACH_SOCKET");
     fake.process(707, &["/usr/bin/hypridle"], "/usr/bin/hypridle");
     fake.says_nothing_of(BESIDE);
-}
-
-#[test]
-fn hyprlock_as_bach_s_lock_program_is_named_as_such_with_what_makes_it_crash() {
-    let mut fake = Fake::healthy();
-    fake.says_nothing_of("hyprlock");
-    fake.locks(5, named("hyprlock -c /h/lock.conf"));
-    fake.has(&PLAIN.replace("\"my-lock\"", "\"hyprlock\" \"-c\" \"/h/lock.conf\""));
-    fake.tool("hyprlock", "");
-    let locks = "Bach locks with `hyprlock -c /h/lock.conf`, after 5 minutes without use";
-    let crashes = "it can crash before it locks when `path = screenshot`";
-    for status in [fake.status.clone(), None] {
-        fake.status = status;
-        fake.finds("Lock and idle", Verdict::Fine, locks, "");
-        fake.finds("Lock and idle", Verdict::NotChecked, crashes, "");
-    }
 }
 
 #[test]
@@ -2310,8 +2289,8 @@ fn an_idle_tool_counts_only_while_it_runs_or_when_bach_will_start_it() {
 
 #[test]
 fn what_comes_after_the_next_login_is_told_by_the_saved_files_and_not_by_what_runs() {
-    let new = PLAIN.replace("my-lock", "new-lock");
-    let gone = FALLBACK.replace("my-lock", "gone-lock");
+    let new = GUARDED.replace("my-lock", "new-lock");
+    let gone = GUARDED.replace("my-lock", "gone-lock");
     let starts = |command: &str| format!("version 1\nautostart {command}\n");
     let bound = "version 1\nkeys {\n    bind \"Mod+x\" run \"hypridle\"\n}\n".to_string();
     let idle = starts("\"hypridle\" \"-c\" \"/h/idle.conf\"");
@@ -2344,7 +2323,6 @@ fn what_comes_after_the_next_login_is_told_by_the_saved_files_and_not_by_what_ru
         (&gone, &starts("\"kitty\""), vec![missing]),
     ] {
         let mut fake = Fake::healthy();
-        fake.has_our_lock();
         for name in ["new-lock", "hypridle"] {
             fake.tool(name, "");
         }
@@ -2380,11 +2358,11 @@ fn what_comes_after_the_next_login_is_told_by_the_saved_files_and_not_by_what_ru
 
 #[test]
 fn the_next_login_needs_what_lies_beside_the_installed_bach_and_not_beside_the_one_that_runs() {
-    let gone = FALLBACK.replace("my-lock", "gone-lock");
+    let gone = GUARDED.replace("my-lock", "gone-lock");
     let programs = PROGRAMS_OF_OUR_LOCK.map(|(program, _)| program);
     for block in [OWN, GUARDED, &gone] {
         let both = [true, false].map(|installed| {
-            let mut fake = Fake::healthy();
+            let mut fake = Fake::without_our_lock();
             fake.saves(block);
             fake.put("/usr/lib/pam.d/bach-lock", "");
             for program in programs.iter().filter(|_| installed) {
@@ -2473,7 +2451,7 @@ fn a_bach_whose_variables_are_hidden_is_not_judged_by_those_of_the_shell() {
 
 #[test]
 fn a_guarded_lock_needs_bach_s_guard_and_its_service_file() {
-    let mut fake = Fake::healthy();
+    let mut fake = Fake::without_our_lock();
     fake.has(GUARDED);
     fake.finds(
         "Lock and idle",
@@ -2500,15 +2478,6 @@ fn a_guarded_lock_needs_bach_s_guard_and_its_service_file() {
         "Bach locks with `my-lock`",
         "",
     );
-    fake.has(&PLAIN.replace("my-lock", "swaylock"));
-    fake.locks(5, named("swaylock"));
-    fake.tool("swaylock", "");
-    fake.finds(
-        "Lock and idle",
-        Verdict::Problem,
-        "no /etc/pam.d/swaylock",
-        "",
-    );
 }
 
 const SERVICE: &str = "how Bach checks your password is missing";
@@ -2519,7 +2488,7 @@ const PROGRAMS_OF_OUR_LOCK: [(&str, &str); 2] = [
 const LOG_IN_ANEW: &str = "log out and in again";
 
 fn needs_the_files_of_our_lock(block: &str, with: LockProgram, verdict: Verdict, fine: &str) {
-    let mut fake = Fake::healthy();
+    let mut fake = Fake::without_our_lock();
     fake.locks(5, with);
     fake.has(block);
     let from_source = "in Bach's source folder";
@@ -2553,97 +2522,53 @@ fn bach_s_own_lock_needs_its_two_programs_and_the_service_file() {
 }
 
 #[test]
-fn what_stands_in_for_a_plain_program_is_looked_at_only_when_the_settings_ask_for_it() {
-    let fine = "Bach locks with `my-lock`";
-    needs_the_files_of_our_lock(FALLBACK, named("my-lock"), Verdict::Warning, fine);
-    let fake = Fake::healthy();
-    fake.says_nothing_of(SERVICE);
-    for (_, called) in PROGRAMS_OF_OUR_LOCK {
-        fake.says_nothing_of(called);
-    }
-}
-
-#[test]
 fn a_lock_program_that_is_missing_is_a_problem_only_where_bach_s_own_lock_cannot_take_its_place() {
     let gone = "the lock program `my-lock` is not installed";
     let locked = format!("{gone}, so a locked session could not be opened");
     let instead = format!("{gone}, so Bach's own lock takes its place");
-    for (block, may) in [(GUARDED, true), (FALLBACK, true), (PLAIN, false)] {
-        let mut fake = Fake::healthy();
-        fake.has(block);
-        fake.take("/usr/bin/my-lock");
-        fake.finds("Lock and idle", Verdict::Problem, &locked, "install it");
-        fake.has_our_lock();
-        if !may {
-            fake.finds("Lock and idle", Verdict::Problem, &locked, "install it");
-            continue;
-        }
-        fake.finds("Lock and idle", Verdict::Warning, &instead, "install it");
-        fake.stands(|lock| {
-            lock.program = Some(instead_of("my-lock"));
-            lock.prepared = misfits("could not start: gone");
-        });
-        assert_eq!(fake.report().count(Verdict::Problem), 0);
-        for one in [
-            "/usr/bin/bach-lock",
-            "/usr/bin/bach-guard",
-            "/usr/lib/pam.d/bach-lock",
-        ] {
-            fake.take(one);
-            fake.finds("Lock and idle", Verdict::Problem, &locked, "install it");
-            fake.has_our_lock();
-        }
-        fake.stands(|lock| lock.stands_in = misfits(LATE_LOCK));
-        fake.finds("Lock and idle", Verdict::Problem, &locked, "install it");
-        fake.finds("Lock and idle", Verdict::Warning, LATE_LOCK, LOG_IN_ANEW);
-        let refuses = "PAM cannot load `pam_unix.so`, so the right password may be refused";
-        for guard in [
-            misfits("could not start: gone"),
-            misfits("cannot check a password: there is no service file 'bach-lock' for PAM"),
-            misfits("was not ready within 10 s"),
-            Some(Prepared::Fits(vec![refuses.to_string()])),
-        ] {
-            fake.stands(|lock| {
-                lock.state = LockState::Waiting { in_ms: 4_000 };
-                lock.program = Some(instead_of("my-lock"));
-                lock.guard = guard;
-            });
-            fake.finds("Lock and idle", Verdict::Problem, &locked, "install it");
-        }
-    }
-    let mut fake = Fake::healthy();
-    fake.has(&FALLBACK.replace("yes", "yes; restarts 0"));
-    fake.says_nothing_of("stand in");
-    fake.finds(
-        "Lock and idle",
-        Verdict::Fine,
-        "Bach locks with `my-lock`",
-        "",
-    );
-    fake.has_our_lock();
+    let mut fake = Fake::without_our_lock();
+    fake.has(GUARDED);
     fake.take("/usr/bin/my-lock");
     fake.finds("Lock and idle", Verdict::Problem, &locked, "install it");
-    fake.has(&FALLBACK.replace("yes", "yes; restarts 1"));
-    fake.finds("Lock and idle", Verdict::Warning, &instead, "install it");
-}
-
-#[test]
-fn a_lock_program_that_is_missing_needs_no_service_file_where_ours_takes_its_place() {
-    let mut fake = Fake::healthy();
     fake.has_our_lock();
-    fake.has(&FALLBACK.replace("my-lock", "swaylock"));
-    fake.locks(5, named("swaylock"));
-    let instead = "`swaylock` is not installed, so Bach's own lock takes";
-    fake.finds("Lock and idle", Verdict::Warning, instead, "install it");
+    fake.finds("Lock and idle", Verdict::Warning, &instead, "install it");
+    fake.stands(|lock| {
+        lock.program = Some(instead_of("my-lock"));
+        lock.prepared = misfits("could not start: gone");
+    });
     assert_eq!(fake.report().count(Verdict::Problem), 0);
-    fake.tool("swaylock", "");
-    assert_eq!(fake.report().count(Verdict::Problem), 1);
+    for one in [
+        "/usr/bin/bach-lock",
+        "/usr/bin/bach-guard",
+        "/usr/lib/pam.d/bach-lock",
+    ] {
+        fake.take(one);
+        fake.finds("Lock and idle", Verdict::Problem, &locked, "install it");
+        fake.has_our_lock();
+    }
+    fake.stands(|lock| lock.stands_in = misfits(LATE_LOCK));
+    fake.finds("Lock and idle", Verdict::Problem, &locked, "install it");
+    fake.finds("Lock and idle", Verdict::Warning, LATE_LOCK, LOG_IN_ANEW);
+    let refuses = "PAM cannot load `pam_unix.so`, so the right password may be refused";
+    for guard in [
+        misfits("could not start: gone"),
+        misfits("cannot check a password: there is no service file 'bach-lock' for PAM"),
+        misfits("was not ready within 10 s"),
+        Some(Prepared::Fits(vec![refuses.to_string()])),
+    ] {
+        fake.stands(|lock| {
+            lock.state = LockState::Waiting { in_ms: 4_000 };
+            lock.program = Some(instead_of("my-lock"));
+            lock.guard = guard;
+        });
+        fake.finds("Lock and idle", Verdict::Problem, &locked, "install it");
+    }
 }
 
 #[test]
 fn files_that_belong_beside_bach_are_not_called_fine_when_nobody_knows_where_bach_lies() {
     let unseen = "whether `bach-guard` and `bach-lock` are there";
-    for block in [OWN, GUARDED, FALLBACK] {
+    for block in [OWN, GUARDED] {
         let mut stopped = Fake::healthy();
         stopped.status = None;
         stopped.take("/usr/bin/bach");
@@ -2680,8 +2605,7 @@ const LATE_LOCK: &str = "could not start: `bach-lock` beside bach could not be u
 #[test]
 fn a_lock_that_stands_in_is_a_warning_while_it_can_start() {
     let mut fake = Fake::healthy();
-    fake.has_our_lock();
-    fake.has(FALLBACK);
+    fake.has(GUARDED);
     let states: [(Change, &str); 3] = [
         (
             |lock| lock.state = LockState::Held,
@@ -2721,7 +2645,6 @@ const LATE_GUARD: &str = "could not start: `bach-guard` beside bach could not be
 #[test]
 fn what_keeps_the_guard_from_checking_a_password_is_a_problem_before_the_first_lock() {
     let mut fake = Fake::healthy();
-    fake.has_our_lock();
     fake.has(OWN);
     fake.locks(5, LockProgram::Own);
     assert_eq!(fake.report().count(Verdict::Problem), 0);
@@ -2816,7 +2739,7 @@ fn a_check_of_the_lock_that_could_ask_nobody_fails_and_says_why() {
     );
     fake.says_nothing_of("whether the next lock would work");
     fake.take("/usr/bin/bach");
-    fake.saves(&PLAIN.replace("my-lock", "gone"));
+    fake.saves(&GUARDED.replace("my-lock", "gone"));
     fake.status = None;
     let (is_well, text) = fake.checked();
     assert!(!is_well, "{text}");
@@ -2829,7 +2752,6 @@ fn a_check_of_the_lock_that_could_ask_nobody_fails_and_says_why() {
 #[test]
 fn what_bach_found_earlier_is_told_and_counts_for_nothing_when_it_could_not_be_asked_anew() {
     let mut fake = Fake::healthy();
-    fake.has_our_lock();
     fake.has(GUARDED);
     let older = "the session is locked";
     let worst = |fake: &Fake| fake.lock_group().iter().map(|found| found.verdict).max();
@@ -2875,7 +2797,6 @@ fn what_bach_found_earlier_is_told_and_counts_for_nothing_when_it_could_not_be_a
 #[test]
 fn what_bach_found_earlier_does_not_keep_its_own_lock_from_taking_a_place() {
     let mut fake = Fake::healthy();
-    fake.has_our_lock();
     fake.has(&GUARDED.replace("my-lock", "gone"));
     fake.stands(|lock| {
         lock.program = Some(named("gone"));
@@ -2894,7 +2815,6 @@ fn what_bach_found_earlier_does_not_keep_its_own_lock_from_taking_a_place() {
 #[test]
 fn what_bach_says_of_a_lock_that_is_on_counts_although_it_can_ask_nobody_anew() {
     let mut fake = Fake::healthy();
-    fake.has_our_lock();
     fake.has(GUARDED);
     fake.asked = Some(Err("the session is locked".to_string()));
     let how = "could not start: no such file";
@@ -2924,23 +2844,16 @@ fn what_bach_says_of_a_lock_that_is_on_counts_although_it_can_ask_nobody_anew() 
 }
 
 #[test]
-fn a_lock_program_that_nobody_could_look_at_leaves_the_question_open() {
+fn a_lock_program_that_nobody_could_look_at_is_told_beside_bach_s_own_answer() {
     let ends = |fake: &Fake, well: bool, line: &str| {
         let (is_well, text) = fake.checked();
         assert_eq!(is_well, well, "{text}");
         assert!(text.ends_with(&format!("\n{line}\n")), "{text}");
     };
-    let mut fake = Fake::healthy();
+    let fake = Fake::healthy();
     ends(&fake, true, "Nothing speaks against the next lock.");
     fake.says_nothing_of("whether the next lock would work");
     fake.take(&format!("/proc/{PID}/environ"));
-    let why = "its lock program checks the password by itself, so Bach cannot ask it, and nobody looked whether it is installed";
-    let open = format!("hether the next lock would work: {why}");
-    ends(&fake, false, &format!("It is not known w{open}"));
-    let says = format!("w{open}");
-    fake.finds("Lock and idle", Verdict::NotChecked, &says, "");
-    fake.has(GUARDED);
-    fake.asked = Some(Ok(ASKED.to_string()));
     let but = "Nothing speaks against the next lock, but not everything could be checked.";
     ends(&fake, true, but);
 }
@@ -2984,7 +2897,6 @@ fn the_check_of_the_lock_is_drawn_in_a_terminal_with_a_mark_for_its_result() {
 #[test]
 fn a_file_that_bach_took_no_notice_of_since_its_start_asks_for_a_new_login() {
     let mut fake = Fake::healthy();
-    fake.has_our_lock();
     let gone = vec![(LockProgram::Own, LATE_LOCK.to_string())];
     let states: [Change; 3] = [
         |lock| lock.state = LockState::Waiting { in_ms: 8_000 },
@@ -3027,7 +2939,6 @@ fn a_file_that_bach_took_no_notice_of_since_its_start_asks_for_a_new_login() {
 #[test]
 fn the_words_of_a_lock_program_change_neither_what_is_found_nor_the_advice() {
     let mut fake = Fake::healthy();
-    fake.has_our_lock();
     let states: [fn(&str) -> Prepared; 2] = [
         |words| Prepared::Misfits(format!("could not start: {words}")),
         |words| Prepared::Fits(vec![words.to_string()]),
@@ -3433,7 +3344,7 @@ fn what_works_of_sleep_battery_lid_and_power_button_is_told_one_by_one() {
     let theirs = "the system decides what the power button does";
     fake.finds(POWER, Verdict::Fine, theirs, "");
     fake.works(OF_A_LAPTOP);
-    fake.saves(&format!("{PLAIN}\n{LID_AND_BUTTON}"));
+    fake.saves(&format!("{GUARDED}\n{LID_AND_BUTTON}"));
     for says in [
         "closing the lid does what config.kdl says",
         "the power button does what config.kdl says",
@@ -3466,7 +3377,7 @@ fn why_a_computer_cannot_sleep_is_told_with_what_to_do() {
 fn a_lid_or_a_button_that_the_system_kept_is_a_problem() {
     let mut fake = Fake::healthy();
     fake.works("sleep yes\\nbattery 83\\nlid system\\nbutton system");
-    fake.saves(&format!("{PLAIN}\n{LID_AND_BUTTON}"));
+    fake.saves(&format!("{GUARDED}\n{LID_AND_BUTTON}"));
     for says in [
         "config.kdl says what closing the lid does, but the system",
         "config.kdl says what the power button does, but the system",
@@ -3540,7 +3451,7 @@ fn a_laptop_that_nobody_watches_is_a_warning_unless_another_program_does() {
 
 #[test]
 fn an_installed_bach_is_mended_with_its_package_and_not_from_the_source() {
-    let mut fake = Fake::healthy();
+    let mut fake = Fake::without_our_lock();
     fake.locks(5, LockProgram::Own);
     fake.has(OWN);
     fake.put("/usr/share/bach/templates/config.kdl", "");

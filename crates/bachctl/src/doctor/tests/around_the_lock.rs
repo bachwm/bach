@@ -950,7 +950,7 @@ fn only_a_login_that_bach_set_up_is_known_to_ask_for_a_password() {
 
 #[test]
 fn an_account_whose_password_opens_no_lock_is_told_before_the_first_one() {
-    let mut fake = Fake::locks_with_ours();
+    let fake = Fake::locks_with_ours();
     let service = "/usr/lib/pam.d/bach-lock";
     let ours = include_str!("../../../../../share/pam.d/bach-lock");
     fake.put(service, ours);
@@ -982,14 +982,6 @@ fn an_account_whose_password_opens_no_lock_is_told_before_the_first_one() {
         fake.finds(LOCK, Verdict::Problem, what, fix);
         fake.finds(LOCK, Verdict::Problem, stuck, fix);
     }
-    fake.passwd(locked);
-    fake.accounts(&[&own]);
-    fake.has(PLAIN);
-    fake.locks(5, named("my-lock"));
-    fake.says_nothing_of("your account");
-    fake.has(FALLBACK);
-    let instead = format!("{closed}, so nothing can stand in for `my-lock`");
-    fake.finds(LOCK, Verdict::Warning, &instead, "sudo passwd $USER");
 }
 
 #[test]

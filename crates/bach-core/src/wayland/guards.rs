@@ -3,7 +3,7 @@ use std::mem::MaybeUninit;
 use std::os::fd::{AsFd, OwnedFd};
 use std::os::unix::net::UnixStream;
 
-use bach_config::{Lock, LockContract};
+use bach_config::Lock;
 use rustix::event::{PollFd, PollFlags, Timespec, poll};
 use rustix::net::{
     RecvAncillaryBuffer, RecvAncillaryMessage, RecvFlags, SendAncillaryBuffer,
@@ -85,10 +85,7 @@ impl End {
 }
 
 pub(super) fn guarded(restarts: Option<u64>) -> Lock {
-    Lock {
-        contract: LockContract::Guarded,
-        ..block("my-lock", restarts)
-    }
+    block("my-lock", restarts)
 }
 
 pub(super) fn own(restarts: Option<u64>) -> Lock {
@@ -148,6 +145,15 @@ pub(super) fn guard(bench: &mut Bench, index: usize, ms: u64) -> End {
 }
 
 pub(super) fn joins(bench: &mut Bench, guard: End, index: usize, ms: u64) -> Pair {
+    let mut pair = comes(bench, guard, index, ms);
+    bench.server.lock_shown();
+    assert_eq!(pair.locker.told(&mut bench.server), [LOCKED]);
+    pair.locker.shows(&mut bench.server);
+    assert_eq!(bench.state(ms), LockState::Held);
+    pair
+}
+
+pub(super) fn comes(bench: &mut Bench, guard: End, index: usize, ms: u64) -> Pair {
     let talk = line(bench, index);
     talk.says("guarded 1");
     bench.follow(ms);
@@ -157,16 +163,12 @@ pub(super) fn joins(bench: &mut Bench, guard: End, index: usize, ms: u64) -> Pai
     let (said, handles) = guard.hears().unwrap();
     assert_eq!(said, format!("program {number}"));
     let [from_program]: [OwnedFd; 1] = handles.try_into().unwrap();
-    let mut locker = Locker::over(
+    let locker = Locker::over(
         &mut bench.server,
         UnixStream::from(wayland),
         "lockers-guarded",
     );
     bench.follow(ms);
-    bench.server.lock_shown();
-    assert_eq!(locker.told(&mut bench.server), [LOCKED]);
-    locker.shows(&mut bench.server);
-    assert_eq!(bench.state(ms), LockState::Held);
     Pair {
         guard,
         talk,

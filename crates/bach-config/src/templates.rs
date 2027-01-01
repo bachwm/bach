@@ -1,5 +1,5 @@
 use crate::autoname::{self, Autoname, Icon};
-use crate::lock::{CONTRACTS, HOLDERS, Lock, NEVER};
+use crate::lock::{GUARDED, HOLDERS, Lock, NEVER};
 use crate::login::{self, LOGIN_CONTRACT, Login};
 use crate::look::{self, Look};
 use crate::power::{self, PROFILES, Power};
@@ -233,8 +233,6 @@ fn the_template_of_config_kdl_shows_every_setting() {
 
     let Lock {
         program,
-        contract: _,
-        fallback,
         key: _,
         after_minutes,
         held_off_by,
@@ -245,7 +243,6 @@ fn the_template_of_config_kdl_shows_every_setting() {
     shows(&[
         ("program", program.is_some()),
         ("contract", all_on(CONFIG).contains("\n    contract \"")),
-        ("fallback", *fallback),
         ("key", all_on(CONFIG).contains("\n    key \"")),
         ("after-minutes", after_minutes.is_some()),
         ("held-off-by", held_off_by.is_some()),
@@ -267,7 +264,7 @@ fn the_template_of_config_kdl_says_every_word_a_setting_can_have() {
     says(CONFIG, TURNS.map(|(word, _)| word));
     says(CONFIG, SWITCHES.map(|(word, _)| word));
     says(CONFIG, FLIPS.map(|(word, _)| word));
-    says(CONFIG, CONTRACTS.map(|(word, _)| word));
+    says(CONFIG, [GUARDED]);
     says(CONFIG, HOLDERS.map(|(word, _)| word));
 }
 

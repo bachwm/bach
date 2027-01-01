@@ -26,7 +26,7 @@ mod beneath;
 mod card;
 mod configured;
 mod delayed;
-mod guarded;
+pub(crate) mod guarded;
 mod keyboard;
 mod leftovers;
 mod lid;
@@ -1118,6 +1118,7 @@ pub fn not_by_the_gpu(printed: &str, status: &str) -> Vec<String> {
 }
 
 fn by_itself(bach: &Path, first_problem: bool) -> Result<Vec<String>, String> {
+    guarded::knows_one_password()?;
     let mut problems = asleep::asleep(bach)?;
     if !first_problem || problems.is_empty() {
         problems.extend(unused::unused(bach)?);

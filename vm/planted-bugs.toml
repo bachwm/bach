@@ -221,8 +221,8 @@ name = "a settings file with a mistake does not bring back the last settings tha
 file = "crates/bach-core/src/settings.rs"
 says = "did not go back to the last settings that worked"
 first = "--settings"
-find = "    let worked = kept(paths).and_then(|bytes| bach_config::read(&bytes).ok());"
-replace = "    let worked = kept(paths).and_then(|bytes| bach_config::read(&bytes).ok()).filter(|_| false);"
+find = "    let note = match kept(paths).map(|bytes| bach_config::read(&bytes)) {"
+replace = "    let note = match kept(paths).map(|bytes| bach_config::read(&bytes)).filter(Result::is_err) {"
 
 [[bug]]
 name = "the last settings that worked are said to be used, but the built-in ones are"
@@ -230,12 +230,10 @@ file = "crates/bach-core/src/settings.rs"
 says = "so it did not use the settings it kept"
 first = "--settings"
 find = '''
-        Some(settings) => {
-            notes.push("using the last settings that worked".to_string());'''
+        Some(Ok(settings)) => {
+            loaded.settings = settings;'''
 replace = '''
-        Some(_) => {
-            let settings = Settings::default();
-            notes.push("using the last settings that worked".to_string());'''
+        Some(Ok(_)) => {'''
 
 [[bug]]
 name = "a stop signal can hit the thread that keeps the settings"
@@ -1309,8 +1307,8 @@ name = "Bach asks everybody but its guard whether the next lock would work"
 file = "crates/bach-core/src/wayland/life/prepared.rs"
 says = "the service file of the lock was gone: `bachctl status` does not say"
 first = "--locked"
-find = "            (ours_may_come(named), Asked::Guard),"
-replace = "            (false, Asked::Guard),"
+find = "        let asked = [Some(Asked::Guard), theirs, Some(Asked::Ours)];"
+replace = "        let asked = [None, theirs, Some(Asked::Ours)];"
 
 [[bug]]
 name = "the screens go dark and leave the session open"
@@ -1575,23 +1573,15 @@ file = "crates/bach-core/src/wayland/life/lock.rs"
 says = "the lock program of the settings is not there: "
 first = "--locked"
 find = "        let named = theirs.filter(|_| who != Who::Own);"
-replace = "        let named = theirs.filter(|_| who != Who::Named(Contract::Plain));"
-
-[[bug]]
-name = "Bach's own lock never stands in for a plain lock program that allows it"
-file = "crates/bach-core/src/wayland/life/lock.rs"
-says = "the lock program was killed a second time: "
-first = "--locked"
-find = "        fallback: named.fallback,"
-replace = "        fallback: named.fallback && named.contract == LockContract::Guarded,"
+replace = "        let named = theirs.filter(|_| who != Who::ByHand);"
 
 [[bug]]
 name = "a lock program whose guard is missing is offered again when nothing is left"
 file = "crates/bach-core/src/wayland/life/lock.rs"
 says = "without its guard Bach gave up on the lock at once: `bachctl status` does not say"
 first = "--locked"
-find = "            Some((Some(_), LockContract::Guarded)) => self.lock.locker.guard_works(),"
-replace = "            Some((Some(_), LockContract::Guarded)) => true,"
+find = "            Some(Some(_)) => self.lock.locker.guard_works(),"
+replace = "            Some(Some(_)) => true,"
 
 [[bug]]
 name = "a lock program run by hand makes Bach forget that its guard could not start"

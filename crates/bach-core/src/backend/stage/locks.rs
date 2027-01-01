@@ -1,8 +1,8 @@
 use std::time::Instant;
 
-use bach_config::{Lock, LockContract, Locking};
+use bach_config::{Lock, Locking};
 
-use super::plan::{self, Cues};
+use super::plan::Cues;
 use super::play::{NO_STARTER, Piece};
 use crate::says;
 use crate::wayland::{Life, Programs, Server};
@@ -21,7 +21,7 @@ impl<P: Programs> Locks<P> {
         life.lock_comes_back_with("F4");
         Locks {
             life,
-            cues: Cues::when(lock.contract == LockContract::Guarded),
+            cues: Cues::default(),
             lock,
         }
     }
@@ -37,9 +37,6 @@ impl<P: Programs> Piece<P> for Locks<P> {
     fn begins(&mut self, server: &mut Server, now: Instant) {
         let says = Locking::With(self.lock.clone());
         self.life.locks_with(&says, server, now);
-        if self.lock.contract == LockContract::Plain {
-            self.locks(plan::BEGINS, server, now);
-        }
     }
 
     fn hears(&mut self, server: &Server, pressed: bool) -> bool {
@@ -54,7 +51,7 @@ impl<P: Programs> Piece<P> for Locks<P> {
             return says::line("F4 crashes the lock program");
         }
         let asked = "F4 asks for the lock program anew";
-        if let Err(why) = self.life.lock_is_taken(None, asked, server, now) {
+        if let Err(why) = self.life.lock_is_taken(false, asked, server, now) {
             says::line(&format!("F4 does nothing: {why}"));
         }
     }
