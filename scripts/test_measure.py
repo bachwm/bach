@@ -173,8 +173,10 @@ class Card(unittest.TestCase):
         self.assertEqual(told, {"percent": None, "memory_mb": None})
         self.assertEqual(missing, ["some open files could not be read; whether they lead to the card is not known"])
         own = {"memory": {"own_mb": 1}, "cpu_percent_of_one_core": 1, "waits_per_second": 1}
-        machine = {"card_asleep_percent": {}, "battery_watts": None}
-        shown = compare.summed({"processes": [own], "card": told, "machine": machine, "seconds": 2})
+        own |= {"main_thread_waits_for_a_cpu_percent": 1}
+        machine = {"card_asleep_percent": {}, "battery_watts": None, "cpu_percent_of_all_cores": 1}
+        seen = {"processes": [own], "card": told, "card_percent_of_all_programs": None}
+        shown = compare.summed(seen | {"machine": machine, "seconds": 2})
         self.assertIsNone(shown["graphics card, % (all engines)"])
         self.assertIsNone(shown["picture memory, MB"])
 
@@ -203,6 +205,14 @@ class Card(unittest.TestCase):
         told = measure.slept({"gt0": (10.0, 500), "gt1": (10.0, None)}, {"gt0": (11.2, 1700), "gt1": (11.2, 5)})
         self.assertEqual(told, {"gt0": 100})
 
+    def test_a_file_that_closed_meanwhile_hides_no_card_work_of_all_programs(self):
+        client = {"drm-client-id": "1", "at": 1.0}
+        clients = {("?", "7 3"): {"at": 1.0, "unread": True}, ("0000", "1"): client}
+        with mock.patch.object(measure, "card_clients", lambda _: clients):
+            seen = measure.everyone()
+        self.assertTrue(seen)
+        self.assertFalse(measure.incomplete(measure.together(seen)))
+
     def test_what_cannot_be_read_is_not_zero(self):
         flat = {(CARD, "1"): client(engine_render="5 ns", resident_system0="0")}
         bare = {(CARD, "1"): client()}
@@ -229,7 +239,7 @@ class Card(unittest.TestCase):
 
 class Processes(unittest.TestCase):
     def one(self, **changed):
-        return {"name": "bach-wm", "at": 0.0, "cpu": 0, "threads": {}, "card": {}} | changed
+        return {"name": "bach-wm", "at": 0.0, "cpu": 0, "waited": 0, "threads": {}, "card": {}} | changed
 
     def test_a_thread_that_ended_takes_nothing_from_the_others(self):
         before = {(1, "5"): 1000, (2, "6"): 10}
@@ -244,6 +254,12 @@ class Processes(unittest.TestCase):
         self.assertEqual(measure.compared({}, {}, {})[1], ["none of the programs ran"])
         told, missing = measure.compared({(7, "1"): old}, {(7, "1"): new}, {7: "bach-wm"})
         self.assertEqual((len(told), missing), (1, []))
+
+    def test_the_time_a_program_waited_for_a_processor_is_a_share_of_the_sample(self):
+        for before, after, wanted in ((1_000_000_000, 1_500_000_000, 25.0), (None, 5, None)):
+            old, new = self.one(waited=before), self.one(at=2.0, waited=after)
+            told, _ = measure.compared({(7, "1"): old}, {(7, "1"): new}, {7: "bach-wm"})
+            self.assertEqual(told[0]["main_thread_waits_for_a_cpu_percent"], wanted)
 
     def test_only_the_sample_lies_between_the_edges(self):
         steps = []
@@ -274,10 +290,10 @@ class Processes(unittest.TestCase):
 
 class Compared(unittest.TestCase):
     def seen(self, busy=None, held=None, **changed):
-        one = {"cpu_percent_of_one_core": 1.0, "waits_per_second": 2.0, "memory": {"own_mb": 3.0}}
+        one = {"cpu_percent_of_one_core": 1.0, "waits_per_second": 2.0, "main_thread_waits_for_a_cpu_percent": 4.0, "memory": {"own_mb": 3.0}}
         card = {"percent": busy, "memory_mb": held}
-        machine = {"card_asleep_percent": {"card1 gt0": 1, "card1 gt1": 99}, "battery_watts": None}
-        return {"seconds": 10.0, "missing": [], "processes": [one, one | changed], "card": card, "machine": machine}
+        machine = {"card_asleep_percent": {"card1 gt0": 1, "card1 gt1": 99}, "battery_watts": None, "cpu_percent_of_all_cores": 5.0}
+        return {"seconds": 10.0, "missing": [], "processes": [one, one | changed], "card": card, "card_percent_of_all_programs": busy, "machine": machine}
 
     def test_one_unknown_part_makes_the_sum_unknown(self):
         self.assertEqual(compare.summed(self.seen())["own memory, MB"], 6)
@@ -325,6 +341,24 @@ class Compared(unittest.TestCase):
         ):
             self.assertIn("cannot be started", compare.plays("at rest", 1, 2)["failed"])
             self.assertEqual(compare.plays("a small part moves", 1, 2), {"seconds": 2})
+
+    def test_what_bach_counts_is_read_from_its_status(self):
+        status = (
+            "  connector 77 on CRTC 40: 3840x2160, place 2, 12 frames, 3 app pictures\n"
+            "smoothness:\n"
+            "  place 2: 7 of 600 refreshes without a new picture\n"
+            "  place 2: 12 frames drawn, as much as 1.00 whole ones, 9 % of the screen in each on average\n"
+            "  work of 8 ms or longer: while showing a frame 3 times, 21 ms at the longest; "
+            "while serving Wayland clients 1 times, 9 ms at the longest\n"
+        )
+        wanted = {
+            "screen 2 (3840x2160), refreshes": 600,
+            "screen 2 (3840x2160), missed": 7,
+            "8 ms or longer while showing a frame": 3,
+            "8 ms or longer while serving Wayland clients": 1,
+        }
+        self.assertEqual(compare.counted(status), wanted)
+        self.assertEqual(compare.counted("work of 8 ms or longer: none"), {})
 
     def test_what_the_test_app_says_must_be_numbers(self):
         said = {"seconds": 2.0, "asked": 0, "usual_wait_ms": None, "longest_wait_ms": 2000.0, "late_waits": None, "size": "8x6"}

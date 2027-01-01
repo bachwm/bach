@@ -100,6 +100,20 @@ def threads(pid):
     return found
 
 
+def waited(pid):
+    words = (read(f"/proc/{pid}/schedstat") or "").split()
+    return int(words[1]) if len(words) == 3 and words[1].isdigit() else None
+
+
+def everyone():
+    seen = {}
+    for folder in glob.glob("/proc/[0-9]*"):
+        pid = int(folder.rsplit("/", 1)[1])
+        if (clients := card_clients(pid)) is not None:
+            seen[pid] = {"card": known(clients)}
+    return seen
+
+
 def card_clients(pid):
     try:
         listed = os.listdir(f"/proc/{pid}/fdinfo")
@@ -290,6 +304,7 @@ def look(found):
                 "name": name,
                 "at": time.monotonic(),
                 "cpu": int(stat[11]) + int(stat[12]),
+                "waited": waited(pid),
                 "threads": threads(pid),
                 "card": card_clients(pid),
             }
@@ -315,6 +330,7 @@ def compared(before, after, found):
             missing.append(f"a thread of {end['name']} ended meanwhile")
         if start["card"] is None or end["card"] is None:
             missing.append(f"what {end['name']} does with the card cannot be read")
+        unknown = None in (start["waited"], end["waited"])
         told.append(
             {
                 "name": end["name"],
@@ -322,6 +338,9 @@ def compared(before, after, found):
                 "cpu_percent_of_one_core": round(
                     100 * (end["cpu"] - start["cpu"]) / TICKS / lasted, 2
                 ),
+                "main_thread_waits_for_a_cpu_percent": None
+                if unknown
+                else round((end["waited"] - start["waited"]) / 1e7 / lasted, 2),
                 "waits_per_second": round(switched(start["threads"], end["threads"]) / lasted, 1),
             }
         )
@@ -349,6 +368,7 @@ def measure(find, seconds, turn=None, edge=None):
         edge("start")
     started = time.monotonic()
     start_machine, start = machine(), look(found)
+    start_all, asked_all = everyone(), time.monotonic()
     watts, turns = [], 0
     while (passed := time.monotonic() - started) < seconds:
         if turn is not None and passed >= turns:
@@ -359,11 +379,14 @@ def measure(find, seconds, turn=None, edge=None):
         due = min(seconds, turns if turn is not None else passed + 1)
         time.sleep(max(0, started + due - time.monotonic()))
     end, end_machine = look(found), machine()
+    took_all = time.monotonic() - asked_all
     took = time.monotonic() - started
+    end_all = everyone()
     if edge is not None:
         edge("stop")
     told, missing = compared(start, end, find())
     card, unread = on_the_card(start, end, took)
+    all_cards, untold = on_the_card(start_all, end_all, took_all)
     for one in told:
         rolled, status = (read(f"/proc/{one['pid']}/{name}") for name in ("smaps_rollup", "status"))
         one["memory"] = memory(rolled, status)
@@ -371,9 +394,10 @@ def measure(find, seconds, turn=None, edge=None):
     idle = end_machine["idle"] - start_machine["idle"]
     return {
         "seconds": round(took, 1),
-        "missing": missing + unread,
+        "missing": missing + unread + [f"of all programs, {one}" for one in untold],
         "processes": told,
         "card": card,
+        "card_percent_of_all_programs": all_cards["percent"],
         "machine": {
             "cpu_percent_of_all_cores": round(100 * (whole - idle) / max(whole, 1), 2),
             "card_asleep_percent": slept(start_machine["asleep"], end_machine["asleep"]),
