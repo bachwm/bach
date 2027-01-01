@@ -17,7 +17,7 @@ use serde_json::{Value, json};
 
 const WINDOW: (f32, f32) = (1316.0, 792.0);
 const NARROW: (f32, f32) = (620.0, 1026.0);
-const LAPTOP: &str = "sleep yes\nbattery 64\ncharger no\nwatts 9\nprofile power-saver\nprofiles power-saver balanced performance\nbacklight yes\nlid bach\nbutton bach\nruns yes";
+const LAPTOP: &str = "sleep yes\nbattery 64\ncharger no\nwatts 9\nprofile power-saver\nprofiles power-saver balanced performance\nbacklight yes\nlimit on\nlimit-at 80\nlid bach\nbutton bach\nruns yes";
 
 fn monitor(id: u64, name: &str, port: &str, modes: &[(u32, u32, u32)], shows: Value) -> Value {
     let modes: Vec<_> = modes
@@ -264,6 +264,7 @@ fn main() -> Result<(), Box<dyn error::Error>> {
     let chosen = [
         ("profile-on-battery", "power-saver"),
         ("dim-on-battery-to", "70"),
+        ("charge-limit", "yes"),
         ("screens-off-on-battery-after-minutes", "5"),
         ("lid-closed-on-battery", "sleep"),
         ("lid-closed-on-charger", "stay-awake"),
@@ -279,9 +280,9 @@ fn main() -> Result<(), Box<dyn error::Error>> {
     sleep.press(Spot::Opens(List::Power(&ON_BATTERY)), now);
     let mut off = power(LAPTOP, &chosen);
     off.power.set.insert("manage", "no".to_owned());
-    let desktop = "sleep yes\nbattery none\ncharger yes\nwatts none\nprofile balanced\nprofiles power-saver balanced\nbacklight none\nlid none\nbutton system\nruns yes";
+    let desktop = "sleep yes\nbattery none\ncharger yes\nwatts none\nprofile balanced\nprofiles power-saver balanced\nbacklight none\nlimit none\nlimit-at none\nlid none\nbutton system\nruns yes";
     let desktop = power(desktop, &[]);
-    let lacks = "sleep no unsupported\nbattery 64\ncharger yes\nwatts none\nprofile none\nprofiles none\nbacklight yes\nlid system\nbutton system\nruns yes";
+    let lacks = "sleep no unsupported\nbattery 64\ncharger yes\nwatts none\nprofile none\nprofiles none\nbacklight yes\nlimit no upower\nlimit-at none\nlid system\nbutton system\nruns yes";
     let lacks = power(lacks, &chosen);
     let small = json!({"name": "Wacom Intuos S Pen", "width_um": 152_000, "height_um": 95_000});
     let part = json!({"x": 320, "y": 180, "width": 640, "height": 400});

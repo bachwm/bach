@@ -205,23 +205,36 @@ Code and documentation are welcome too. [CONTRIBUTING.md](CONTRIBUTING.md) shows
 
 Bach is in public alpha. This is what we work on, in this order. The order can change when your bug reports show something more urgent.
 
-**Now: a first release you can rely on**
+**Now: a clean base**
 
-- **More real computers.** AMD graphics, other docks, other monitors. Tell us what works on yours.
-- **A guide** for installing Bach and for your first day with it.
-- **`bachctl doctor`** finds more mistakes in a setup and says how to repair them.
+- **The screenshot tool in its own repository,** built on the library that Bach's other programs share.
+- **Your theme's colours for more programs,** beyond the ones that Bach sets up for you.
+- **A message on the screen** when one of your settings files has a mistake.
+- **A history for the clipboard.**
 
-**Next**
+**Next: better support for laptops**
 
-- **Bach's own bar.** Small, in Bach's look, and ready without any setup. Waybar keeps working.
 - **Laptops with two graphics chips.** Today Bach drives one chip, so monitors wired to the other stay dark.
-- **NVIDIA.** Tried on one card so far, an RTX 3090. Tell us how yours works.
+- **Sound, Wi-Fi and Bluetooth** in one small panel, a program of its own that also runs beside other bars.
 - **Night light.**
+
+**Then: your desktop from another computer**
+
+- **Virtual screens,** which need no monitor.
+- **Remote sessions.** Leave your desktop running on one computer. On another, pick up where you left off.
+
+**Then: a beta**
+
+- **Settings that stay.** From the beta on, an update does not break your settings.
+- **A step-by-step guide** through the installation and your first day with Bach.
+- **A USB stick** to try Bach without installing it.
+
+We always welcome reports from people who use AMD or NVIDIA graphics, other docks or other monitors.
 
 **Later**
 
-- **Virtual screens,** so that you can use your desktop from another device, for example with Sunshine.
-- **Packages for more distributions** than Arch, and a USB stick to try Bach without installing it.
+- **Bach's own bar.** Until then Bach sets up Waybar for you.
+- **Packages for more distributions** than Arch.
 - **Touchscreens.**
 - **Typing Chinese and Japanese.**
 - **Accessibility:** a magnifier, sticky keys and colour filters.

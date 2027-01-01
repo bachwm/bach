@@ -23,6 +23,7 @@ const NAME_TOP: f32 = 379.0;
 const ROWS_TOP: f32 = 445.0;
 const ROW: f32 = 68.0;
 const ROW_GAP: f32 = 10.0;
+const TIGHT: f32 = 0.88;
 const FIELD: f32 = 52.0;
 const FIELD_WIDE: f32 = 220.0;
 const BUTTON: f32 = 44.0;
@@ -678,10 +679,14 @@ impl Planner<'_> {
                 top += HEADING;
             }
         }
+        let tight = if self.wide { 1.0 } else { TIGHT };
         for (at, setting) in page.power.ones().into_iter().enumerate() {
             let cell = self.cell(at);
-            let y = top + cell.y - ROWS_TOP;
-            let area = Area { y, ..cell };
+            let area = Area {
+                y: top + (cell.y - ROWS_TOP) * tight,
+                height: cell.height * tight,
+                ..cell
+            };
             self.plate(area, 18.0, Fill::White(0.045), Edge::Nothing);
             let (below, ink) = self.below(setting);
             self.says_of(area, &setting.called(), (&below, ink));
@@ -770,7 +775,8 @@ impl Planner<'_> {
     }
 
     fn choice(&mut self, setting: &'static Setting, area: Area) -> Option<Area> {
-        let value = words::value(self.speech, setting, self.page.power.value(setting));
+        let power = &self.page.power;
+        let value = power.says(self.speech, setting, power.value(setting));
         let list = List::Power(setting);
         self.opener(area, list, &value);
         (self.page.open == Some(list)).then_some(area)
@@ -1609,7 +1615,7 @@ impl Planner<'_> {
 fn field(row: Area) -> Area {
     Area::new(
         row.right() - 8.0 - FIELD_WIDE,
-        row.y + 8.0,
+        row.middle().1 - FIELD / 2.0,
         FIELD_WIDE,
         FIELD,
     )

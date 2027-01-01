@@ -17,6 +17,7 @@ const MANAGE: &str = "manage";
 const PROFILE_ON_BATTERY: &str = "profile-on-battery";
 const PROFILE_ON_THE_CHARGER: &str = "profile-on-charger";
 const DIMS_TO: &str = "dim-on-battery-to";
+const CHARGE_LIMIT: &str = "charge-limit";
 const ON_BATTERY: &str = "sleep-on-battery-after-minutes";
 const ON_THE_CHARGER: &str = "sleep-on-charger-after-minutes";
 const LOW: &str = "battery-low";
@@ -47,6 +48,7 @@ pub struct Power {
     pub profile_on_battery: Option<Profile>,
     pub profile_on_the_charger: Option<Profile>,
     pub dims_to: u64,
+    pub charge_limit: Option<bool>,
     pub on_battery_after_minutes: u64,
     pub on_the_charger_after_minutes: u64,
     pub low: u64,
@@ -61,6 +63,7 @@ impl Default for Power {
             profile_on_battery: None,
             profile_on_the_charger: None,
             dims_to: 0,
+            charge_limit: None,
             on_battery_after_minutes: 15,
             on_the_charger_after_minutes: 0,
             low: 15,
@@ -104,6 +107,11 @@ fn power(nodes: &[Node], errors: &mut Errors<'_>) -> Power {
             power.manage = yes_no(node, errors).unwrap_or(power.manage);
             continue;
         }
+        if name == CHARGE_LIMIT {
+            seen.insert(name, node.at);
+            power.charge_limit = yes_no(node, errors);
+            continue;
+        }
         let profile = match name {
             PROFILE_ON_BATTERY => Some(&mut power.profile_on_battery),
             PROFILE_ON_THE_CHARGER => Some(&mut power.profile_on_the_charger),
@@ -125,7 +133,7 @@ fn power(nodes: &[Node], errors: &mut Errors<'_>) -> Power {
                 errors.add(
                     node.at,
                     format!(
-                        "`power.kdl` knows no setting `{name}`; it holds `{MANAGE}`, `{PROFILE_ON_BATTERY}`, `{PROFILE_ON_THE_CHARGER}`, `{DIMS_TO}`, `{ON_BATTERY}`, `{ON_THE_CHARGER}`, `{LOW}`, `{VERY_LOW}` and `{SLEEPS_AT}`"
+                        "`power.kdl` knows no setting `{name}`; it holds `{MANAGE}`, `{PROFILE_ON_BATTERY}`, `{PROFILE_ON_THE_CHARGER}`, `{DIMS_TO}`, `{CHARGE_LIMIT}`, `{ON_BATTERY}`, `{ON_THE_CHARGER}`, `{LOW}`, `{VERY_LOW}` and `{SLEEPS_AT}`"
                     ),
                 );
                 continue;
@@ -160,12 +168,13 @@ mod tests {
 
     #[test]
     fn every_setting_is_read() {
-        let file = "version 1\nmanage no\nprofile-on-battery power-saver\nprofile-on-charger performance\ndim-on-battery-to 70\nsleep-on-battery-after-minutes 20\nsleep-on-charger-after-minutes 90\nbattery-low 30\nbattery-very-low 10\nsleep-at-battery 0\n";
+        let file = "version 1\nmanage no\nprofile-on-battery power-saver\nprofile-on-charger performance\ndim-on-battery-to 70\ncharge-limit yes\nsleep-on-battery-after-minutes 20\nsleep-on-charger-after-minutes 90\nbattery-low 30\nbattery-very-low 10\nsleep-at-battery 0\n";
         let wanted = Power {
             manage: false,
             profile_on_battery: Some(Profile::PowerSaver),
             profile_on_the_charger: Some(Profile::Performance),
             dims_to: 70,
+            charge_limit: Some(true),
             on_battery_after_minutes: 20,
             on_the_charger_after_minutes: 90,
             low: 30,
@@ -223,7 +232,7 @@ mod tests {
         assert_eq!(
             refused("hibernate yes"),
             [
-                "2:1: `power.kdl` knows no setting `hibernate`; it holds `manage`, `profile-on-battery`, `profile-on-charger`, `dim-on-battery-to`, `sleep-on-battery-after-minutes`, `sleep-on-charger-after-minutes`, `battery-low`, `battery-very-low` and `sleep-at-battery`"
+                "2:1: `power.kdl` knows no setting `hibernate`; it holds `manage`, `profile-on-battery`, `profile-on-charger`, `dim-on-battery-to`, `charge-limit`, `sleep-on-battery-after-minutes`, `sleep-on-charger-after-minutes`, `battery-low`, `battery-very-low` and `sleep-at-battery`"
             ]
         );
     }

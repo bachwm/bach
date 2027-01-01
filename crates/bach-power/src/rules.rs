@@ -21,6 +21,7 @@ pub enum Why {
 pub enum Due {
     Profile(Profile),
     Light(u64),
+    Limit(bool),
     Warn { level: Level, percent: u8 },
     TakeBack,
     Sleep(Why),
@@ -59,6 +60,7 @@ pub struct Rules {
     reading: Reading,
     profile: Told<Option<(OnTheCharger, Profile)>>,
     light: Told<u64>,
+    limit: Told<Option<bool>>,
     unused: bool,
     said: Option<Level>,
     shown: bool,
@@ -75,6 +77,7 @@ impl Rules {
             reading: Reading::default(),
             profile: Told::new(None),
             light: Told::new(FULL),
+            limit: Told::new(None),
             unused: false,
             said: None,
             shown: false,
@@ -95,6 +98,9 @@ impl Rules {
         self.settings = settings;
         if self.wanted_profile() != self.profile.last {
             self.profile = Told::new(None);
+        }
+        if self.wanted_limit() != self.limit.last {
+            self.limit = Told::new(None);
         }
         self.said = None;
         self.last_since = None;
@@ -121,6 +127,10 @@ impl Rules {
         Some(self.settings.dims_to)
             .filter(|percent| dims && *percent > 0)
             .unwrap_or(FULL)
+    }
+
+    fn wanted_limit(&self) -> Option<bool> {
+        self.settings.charge_limit.filter(|_| self.settings.manage)
     }
 
     pub fn wants(&self) -> Option<Duration> {
@@ -180,6 +190,12 @@ impl Rules {
         if !self.light.holds(light, over) {
             return Some(Due::Light(light));
         }
+        let limit = self.wanted_limit();
+        if let Some(wanted) = limit
+            && !self.limit.holds(limit, over)
+        {
+            return Some(Due::Limit(wanted));
+        }
         let level = self.level();
         if self.shown && (!self.reading.falling || self.said.or(level).is_none()) {
             return Some(Due::TakeBack);
@@ -218,6 +234,7 @@ impl Rules {
         match due {
             Due::Profile(_) => self.profile.done(self.wanted_profile(), worked, now),
             Due::Light(light) => self.light.done(light, worked, now),
+            Due::Limit(limit) => self.limit.done(Some(limit), worked, now),
             Due::Warn { level, .. } => {
                 if level == Level::Last {
                     self.last_since = Some(now);
