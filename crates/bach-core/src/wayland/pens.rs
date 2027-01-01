@@ -1,4 +1,4 @@
-use bach_model::{DeviceId, DrawingArea, PlaceId, under_the_pen};
+use bach_model::{DeviceId, DrawingArea, PlaceId, Turn, turned_way, under_the_pen};
 use smithay::backend::input::{
     ButtonState, InputBackend, TabletToolCapabilities, TabletToolDescriptor, TabletToolEvent,
     TabletToolType,
@@ -47,6 +47,7 @@ pub(super) struct Pen {
     tool: TabletToolHandle<Server>,
     tablet: Tablet,
     draws_on: Option<DrawsOn>,
+    turned: Turn,
     at: (f64, f64),
     axes: AxisFrame,
     leads: bool,
@@ -83,20 +84,6 @@ impl Stroke {
         })
     }
 
-    pub(super) fn turned_round(self) -> Stroke {
-        let (x, y) = self.at;
-        let axes = AxisFrame {
-            tilt: self.axes.tilt.map(|(x, y)| (-x, -y)),
-            rotation: self.axes.rotation.map(|turn| (turn + 180.0) % 360.0),
-            ..self.axes
-        };
-        Stroke {
-            at: (1.0 - x, 1.0 - y),
-            axes,
-            ..self
-        }
-    }
-
     pub(super) fn merge(&mut self, next: &Stroke) -> bool {
         let same = self.tool == next.tool;
         if same {
@@ -107,6 +94,20 @@ impl Stroke {
             };
         }
         same
+    }
+}
+
+pub(super) fn leans(turned: Turn, axes: AxisFrame) -> AxisFrame {
+    let by = match turned {
+        Turn::Upright => 0.0,
+        Turn::Right => 90.0,
+        Turn::UpsideDown => 180.0,
+        Turn::Left => 270.0,
+    };
+    AxisFrame {
+        tilt: axes.tilt.map(|tilt| turned_way(turned, tilt)),
+        rotation: axes.rotation.map(|rotation| (rotation + by) % 360.0),
+        ..axes
     }
 }
 
@@ -129,6 +130,10 @@ impl Server {
         self.hands.draws_on = draws_on;
     }
 
+    pub fn tablet_turned(&mut self, turned: Turn) {
+        self.hands.turned = turned;
+    }
+
     pub fn tablets_told(&self) -> Vec<TabletTold> {
         let um = |mm: f64| (mm * 1000.0).round() as u32;
         let tablets = self.hands.tablets.values();
@@ -141,10 +146,7 @@ impl Server {
         told.collect()
     }
 
-    pub fn pen_moved(&mut self, device: DeviceId, mut stroke: Stroke) {
-        if self.hands.tablet.left_handed == Some(true) {
-            stroke = stroke.turned_round();
-        }
+    pub fn pen_moved(&mut self, device: DeviceId, stroke: Stroke) {
         self.wm_used();
         self.hold(Held::Pen(device, Some(stroke)));
     }
@@ -196,11 +198,14 @@ impl Server {
         let Some((on, screen)) = draws_on.and_then(|on| Some((on, lit(&on)?))) else {
             return;
         };
+        if !pressed {
+            pen.turned = self.hands.turned;
+        }
         let area = on.1.map_or(screen, |area| area.on(&screen));
-        let target = under_the_pen(&area, sides, stroke.at);
+        let target = under_the_pen(&area, pen.turned, sides, stroke.at);
         pen.draws_on = Some(on);
         pen.at = stroke.at;
-        pen.axes = stroke.axes;
+        pen.axes = leans(pen.turned, stroke.axes);
         pen.leads = true;
         pen.fresh = true;
         self.pointer_goes(target);
@@ -224,6 +229,7 @@ impl Server {
             tool,
             tablet,
             draws_on: None,
+            turned: self.hands.turned,
             at: stroke.at,
             axes: AxisFrame::default(),
             leads: true,

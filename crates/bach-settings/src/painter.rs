@@ -9,6 +9,7 @@ use tiny_skia::{
 };
 
 use crate::plan::{Area, Edge, Fill, Fitted, Ink, Plan, Shape, Side};
+use crate::told::Turn;
 
 const LIT: u8 = 10;
 const BARELY: f32 = 0.065;
@@ -211,9 +212,9 @@ impl Painter {
                 };
                 Area::new(left, y - high, width, 2.0 * high).inset(-4.0)
             }
-            Shape::Chevron { middle: (x, y), .. } | Shape::Cross { middle: (x, y) } => {
-                Area::new(x - 8.0, y - 8.0, 16.0, 16.0)
-            }
+            Shape::Chevron { middle: (x, y), .. }
+            | Shape::Cross { middle: (x, y) }
+            | Shape::Arrow { middle: (x, y), .. } => Area::new(x - 16.0, y - 16.0, 32.0, 32.0),
         }
     }
 
@@ -323,6 +324,7 @@ impl Painter {
             }
             Shape::Chevron { middle, faint } => brush.chevron(*middle, *faint),
             Shape::Cross { middle } => brush.cross(*middle),
+            Shape::Arrow { middle, turn } => brush.arrow(*middle, *turn),
         }
     }
 
@@ -757,6 +759,23 @@ impl Brush<'_> {
         path.line_to(x + arm, y + arm);
         path.move_to(x + arm, y - arm);
         path.line_to(x - arm, y + arm);
+        self.sign(path, 1.0);
+    }
+
+    fn arrow(&mut self, middle: (f32, f32), turn: Turn) {
+        let at = |way| {
+            let (across, down) = turn.of(way);
+            let x = self.left + (middle.0 + across) * self.unit;
+            (x, self.top + (middle.1 + down) * self.unit)
+        };
+        let [tail, tip, left, right] =
+            [(0.0, 13.0), (0.0, -13.0), (-8.0, -5.0), (8.0, -5.0)].map(at);
+        let mut path = PathBuilder::new();
+        path.move_to(tail.0, tail.1);
+        path.line_to(tip.0, tip.1);
+        path.move_to(left.0, left.1);
+        path.line_to(tip.0, tip.1);
+        path.line_to(right.0, right.1);
         self.sign(path, 1.0);
     }
 

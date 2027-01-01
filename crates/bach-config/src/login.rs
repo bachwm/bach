@@ -125,7 +125,6 @@ fn version() -> Node {
             value: Value::Number(crate::VERSION.to_string()),
             at: 0,
         }],
-        opens: None,
         children: None,
     }
 }

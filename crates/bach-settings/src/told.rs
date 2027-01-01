@@ -56,8 +56,17 @@ impl Turn {
         Turn::ALL.into_iter().find(|turn| turn.word() == word)
     }
 
-    fn lies(self) -> bool {
+    pub fn lies(self) -> bool {
         matches!(self, Turn::Right | Turn::Left)
+    }
+
+    pub fn of(self, (x, y): (f32, f32)) -> (f32, f32) {
+        match self {
+            Turn::Upright => (x, y),
+            Turn::Right => (-y, x),
+            Turn::UpsideDown => (-x, -y),
+            Turn::Left => (y, -x),
+        }
     }
 }
 
@@ -185,6 +194,7 @@ pub struct DrawsOn {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Tablets {
     pub all: Vec<Tablet>,
+    pub turn: Turn,
     pub area: Option<DrawsOn>,
 }
 
@@ -392,8 +402,10 @@ fn draws_on(told: &Value) -> Option<DrawsOn> {
 
 fn tablets(told: &Value) -> Option<Tablets> {
     let all = told.get("all")?.as_array()?;
+    let turned = told.get("turned").and_then(Value::as_str);
     Some(Tablets {
         all: all.iter().map(tablet).collect::<Option<_>>()?,
+        turn: turned.and_then(Turn::read).unwrap_or(Turn::Upright),
         area: or_null(told, "area", draws_on)?,
     })
 }

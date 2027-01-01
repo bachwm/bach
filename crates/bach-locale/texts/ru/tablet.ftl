@@ -4,4 +4,5 @@ drag-or-click = Обведите область или щёлкните по о�
 active-monitor = Активный монитор
 whole-monitor = Весь монитор
 selected-area = Выбранная область
+rotate = Повернуть
 save = Сохранить

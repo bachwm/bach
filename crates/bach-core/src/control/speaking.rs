@@ -175,6 +175,7 @@ pub(crate) fn state() -> State {
                 name: "Intuos S".to_string(),
                 sides_um: Some((152_000, 95_000)),
             }],
+            turned: Turn::Right,
             area: Some(super::tablets::Area {
                 monitor: Some(101),
                 name: "DEL-U2720Q-1".to_string(),
@@ -660,6 +661,7 @@ fn a_state_tells_each_thing_by_its_name() {
         },
         "tablets": {
             "all": [{"name": "Intuos S", "width_um": 152000, "height_um": 95000}],
+            "turned": "right",
             "area": {
                 "monitor": 101, "name": "DEL-U2720Q-1",
                 "part": {"x": 320, "y": 180, "width": 640, "height": 400}
@@ -679,10 +681,12 @@ fn a_state_tells_each_thing_by_its_name() {
         name: "GONE-001".to_string(),
         part: None,
     });
+    full.tablets.turned = Turn::Upright;
     full.tablets.kept = false;
     let tablets = json(
         r#"{
         "all": [{"name": "Intuos S", "width_um": null, "height_um": null}],
+        "turned": "upright",
         "area": {"monitor": null, "name": "GONE-001", "part": null},
         "kept": false
     }"#,
@@ -1261,8 +1265,8 @@ fn what_is_asked_of_a_tablet_is_handed_over_and_anything_else_is_not_known() {
     let mut client = Client::new(&control, "bach-control 1\n");
     serve_and_try(&mut control, now, &mut tried);
     client.line().unwrap();
-    client.says("tablet area active\ntablet area 3\ntablet area 3 x=320 y=-1 width=640 height=0\ntablet keep\ntablet revert\n");
-    for _ in 0..5 {
+    client.says("tablet area active\ntablet area 3\ntablet area 3 x=320 y=-1 width=640 height=0\ntablet turned left\ntablet turned upright\ntablet keep\ntablet revert\n");
+    for _ in 0..7 {
         serve_and_try(&mut control, now, &mut tried);
         assert_eq!(client.line().unwrap(), json("{\"done\":{}}"));
     }
@@ -1270,6 +1274,8 @@ fn what_is_asked_of_a_tablet_is_handed_over_and_anything_else_is_not_known() {
         Of::Active,
         Of::Area(3, None),
         Of::Area(3, Some(part(320, -1, 640, 0))),
+        Of::Turned(Turn::Left),
+        Of::Turned(Turn::Upright),
         Of::Keep,
         Of::Revert,
     ];
@@ -1283,6 +1289,9 @@ fn what_is_asked_of_a_tablet_is_handed_over_and_anything_else_is_not_known() {
         "tablet area 3 y=180 x=320 width=640 height=400",
         "tablet area 3 x=320 y=180 width=-640 height=400",
         "tablet area active x=320 y=180 width=640 height=400",
+        "tablet turned",
+        "tablet turned sideways",
+        "tablet turned left right",
         "tablet keep 7",
     ] {
         let mut client = Client::new(&control, &format!("bach-control 1\n{wrong}\n"));

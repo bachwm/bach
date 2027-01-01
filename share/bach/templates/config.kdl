@@ -167,16 +167,12 @@ version 1
 //  DRAWING TABLET
 // ===========================================================================
 
-// The pen draws on the monitor you work on. To give it a place of its own,
-// start `bach-tablet`, or put it on a key as wm.kdl shows.
+// The pen draws on the monitor you work on. To give it a place of its own, or
+// to turn the tablet, start `bach-tablet`, or put it on a key as wm.kdl shows.
 //
-// Here you say for which hand the tablet lies, and what its buttons press.
-// Example:
+// Here you say what the buttons on the tablet press. Example:
 
 /-tablet {
-    // yes: the tablet lies the other way round, for the left hand.
-    left-handed no
-
     // What the buttons on the tablet press, each with its number from 1 to 32.
     // A button without a line does nothing. The keys are written as in wm.kdl,
     // but without Mod. Shift, Ctrl, Alt and Super also work alone and are held

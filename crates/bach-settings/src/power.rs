@@ -18,7 +18,7 @@ const ASKS_EVERY: Duration = Duration::from_secs(5);
 const ASKS_AGAIN: Duration = Duration::from_secs(2);
 const ANSWERS_SOON: Duration = Duration::from_millis(50);
 const NOT_THERE: &str = "runs no";
-pub(crate) const NO_HOME: &str = "neither XDG_CONFIG_HOME nor HOME is set to a full path";
+const NO_HOME: &str = "neither XDG_CONFIG_HOME nor HOME is set to a full path";
 const NO_LOGIN: &str = "without a wm.kdl of yours, bach-power runs only until you log out";
 
 pub const POWER: &str = "power.kdl";

@@ -191,6 +191,10 @@ pub enum Shape {
     Cross {
         middle: (f32, f32),
     },
+    Arrow {
+        middle: (f32, f32),
+        turn: Turn,
+    },
 }
 
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -311,7 +315,9 @@ impl Planner<'_> {
             Shape::Plate { area, .. } | Shape::Screen { area, .. } | Shape::Desk { area, .. } => {
                 *area = self.placed(*area)
             }
-            Shape::Chevron { middle, .. } | Shape::Cross { middle } => {
+            Shape::Chevron { middle, .. }
+            | Shape::Cross { middle }
+            | Shape::Arrow { middle, .. } => {
                 middle.0 = self.across(middle.0);
             }
             Shape::Text { at, side, .. } => {
@@ -828,7 +834,6 @@ impl Planner<'_> {
     }
 
     fn tablet(&mut self, state: &State) {
-        let page = self.page;
         self.head();
         self.device(state.tablets.as_ref());
         let top = DESKS_TOP + DEVICE + ROW_GAP;
@@ -841,16 +846,13 @@ impl Planner<'_> {
         let draws_on = words::drawing_area(self.speech, state);
         let draws_on = self.cut(&draws_on, 13.0, left - area.x - 32.0);
         self.says_of(area, "drawing-area", (&draws_on, Ink::Mint));
-        self.about("left-handed", "turned-by-180", turned, 0.0);
-        let left_handed = page.hand.left_handed;
-        let parts = [
-            ("on", Spot::LeftHanded(true), left_handed),
-            ("off", Spot::LeftHanded(false), !left_handed),
-        ];
-        self.segments(turned.right() - 8.0, turned.y + 8.0, &parts);
+        self.about("rotation", "tablet-lies", turned, 0.0);
+        let now = state.tablets.as_ref().map(|tablets| tablets.turn);
+        let turns =
+            Turn::ALL.map(|turn| (words::turn(turn), Spot::Rotate(turn), Some(turn) == now));
+        self.segments(turned.right() - 8.0, turned.y + 8.0, &turns);
         self.about("tablet-buttons", "assign-shortcuts", buttons, 0.0);
-        let trouble = page.trouble.as_ref().or(page.hand.trouble.as_ref());
-        if let (false, Some(trouble)) = (self.is_saved(), trouble) {
+        if let Some(trouble) = &self.page.trouble {
             self.note(trouble, Ink::Troubled);
         }
     }
@@ -859,28 +861,39 @@ impl Planner<'_> {
         let all = tablets.map_or(&[][..], |tablets| &tablets.all);
         let area = Area::new(EDGE, DESKS_TOP, self.inside(), DEVICE);
         self.plate(area, DEVICE_PAD, Fill::White(0.045), Edge::Nothing);
-        let (left, top) = (area.x + DEVICE_PAD, area.y + DEVICE_PAD);
-        let body = Area::new(left, top, BODY.0, BODY.1);
-        self.plate(body, BODY_EDGE, Fill::White(0.07), Edge::Nothing);
+        let left = area.x + DEVICE_PAD;
+        let (x, y) = (left + BODY.0 / 2.0, area.middle().1);
         let size = all.first().and_then(|one| one.size);
         let ratio = size.map_or(USUAL_RATIO, |(width, height)| {
             (width as f32 / height.max(1) as f32).clamp(0.5, 2.0)
         });
-        let room = body.inset(BODY_EDGE);
-        let width = room.width.min(room.height * ratio);
-        let (x, y) = body.middle();
-        let feels = Area::new(
-            x - width / 2.0,
-            y - width / ratio / 2.0,
-            width,
-            width / ratio,
-        );
+        let turn = tablets.map_or(Turn::Upright, |tablets| tablets.turn);
+        let lying = |width: f32, height: f32| {
+            let (width, height) = if turn.lies() {
+                let smaller = BODY.1 / BODY.0;
+                (height * smaller, width * smaller)
+            } else {
+                (width, height)
+            };
+            Area::new(x - width / 2.0, y - height / 2.0, width, height)
+        };
+        let body = lying(BODY.0, BODY.1);
+        self.plate(body, BODY_EDGE, Fill::White(0.07), Edge::Nothing);
+        let [wide, high] = [BODY.0, BODY.1].map(|side| side - 2.0 * BODY_EDGE);
+        let width = wide.min(high * ratio);
+        let feels = lying(width, width / ratio);
         let (fill, edge) = if all.is_empty() {
             (Fill::Nothing, Edge::Dashed)
         } else {
             (Fill::Chosen, Edge::Glow(2.0))
         };
         self.plate(feels, 6.0, fill, edge);
+        if !all.is_empty() {
+            self.draw(Shape::Arrow {
+                middle: (x, y),
+                turn,
+            });
+        }
         let names: Vec<String> = all.iter().map(|one| one.name.clone()).collect();
         let text = |name| self.speech.text(name);
         let (title, below) = match (tablets, all, size) {
@@ -889,7 +902,7 @@ impl Planner<'_> {
             (_, [one], Some(size)) => (one.name.clone(), words::centimetres(self.speech, size)),
             _ => (self.speech.texts.list(&names), String::new()),
         };
-        let left = body.right() + DEVICE_PAD;
+        let left = left + BODY.0 + DEVICE_PAD;
         let room = area.right() - DEVICE_PAD - left;
         let title = self.face.broken(&title, 20.0, room, 2);
         let below = self.face.broken(&below, 15.0, room, 3);

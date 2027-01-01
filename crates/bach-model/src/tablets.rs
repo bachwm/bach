@@ -1,5 +1,6 @@
 use crate::input::{Position, UNIT, clamped};
 use crate::layout::{Point, Size, Spot};
+use crate::scale::Turn;
 use crate::windows::Rect;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -48,20 +49,60 @@ impl DrawingArea {
             size: Size { width, height },
         }
     }
+
+    pub fn on_its_side(&self) -> DrawingArea {
+        let Rect { at, size } = self.rect;
+        let (wide, high) = (f64::from(size.height), f64::from(size.width));
+        let room = (f64::from(self.of.width), f64::from(self.of.height));
+        let share = (room.0 / wide).min(room.1 / high).min(1.0);
+        let along = |from: i32, before: u32, now: f64, room: f64| {
+            let now = (now * share).round().max(1.0);
+            let from = f64::from(from) + ((f64::from(before) - now) / 2.0).trunc();
+            (from.min(room - now).max(0.0) as i32, now as u32)
+        };
+        let (x, width) = along(at.x, size.width, wide, room.0);
+        let (y, height) = along(at.y, size.height, high, room.1);
+        DrawingArea {
+            rect: Rect {
+                at: Point { x, y },
+                size: Size { width, height },
+            },
+            of: self.of,
+        }
+    }
 }
 
-pub fn under_the_pen(screen: &Spot, sides: Option<(f64, f64)>, at: (f64, f64)) -> Position {
+pub fn turned_way(turn: Turn, (x, y): (f64, f64)) -> (f64, f64) {
+    match turn {
+        Turn::Upright => (x, y),
+        Turn::Right => (-y, x),
+        Turn::UpsideDown => (-x, -y),
+        Turn::Left => (y, -x),
+    }
+}
+
+pub fn under_the_pen(
+    screen: &Spot,
+    turn: Turn,
+    sides: Option<(f64, f64)>,
+    at: (f64, f64),
+) -> Position {
     let size = (f64::from(screen.size.width), f64::from(screen.size.height));
     let known = |(wide, high): &(f64, f64)| *wide > 0.0 && *high > 0.0;
-    let sides = sides.filter(known).unwrap_or(size);
-    let scale = (size.0 / sides.0).max(size.1 / sides.1);
-    let along = |from: i32, length: f64, side: f64, at: f64| {
-        let middle = f64::from(from) + length / 2.0;
-        ((middle + (at - 0.5) * side * scale) * UNIT as f64) as i64
+    let lie = |sides| {
+        let (wide, high) = turned_way(turn, sides);
+        (wide.abs(), high.abs())
     };
+    let sides = sides.filter(known).map_or(size, lie);
+    let scale = (size.0 / sides.0).max(size.1 / sides.1);
+    let along = |from: i32, length: f64, side: f64, off: f64| {
+        let middle = f64::from(from) + length / 2.0;
+        ((middle + off * side * scale) * UNIT as f64) as i64
+    };
+    let off = turned_way(turn, (at.0 - 0.5, at.1 - 0.5));
     let point = Position {
-        x: along(screen.at.x, size.0, sides.0, at.0),
-        y: along(screen.at.y, size.1, sides.1, at.1),
+        x: along(screen.at.x, size.0, sides.0, off.0),
+        y: along(screen.at.y, size.1, sides.1, off.1),
     };
     clamped(screen, point)
 }
@@ -84,6 +125,10 @@ mod tests {
         (units(position.x), units(position.y))
     }
 
+    fn pen(screen: &Spot, sides: Option<(f64, f64)>, at: (f64, f64)) -> Position {
+        under_the_pen(screen, Turn::Upright, sides, at)
+    }
+
     fn last(at: i32) -> f64 {
         f64::from(at) - 1.0 / UNIT as f64
     }
@@ -94,7 +139,7 @@ mod tests {
             let screen = screen(at, 1600, 900);
             let middle = (f64::from(at.0) + 800.0, f64::from(at.1) + 450.0);
             for sides in [Some((160.0, 100.0)), Some((100.0, 160.0)), None] {
-                assert_eq!(units(under_the_pen(&screen, sides, (0.5, 0.5))), middle);
+                assert_eq!(units(pen(&screen, sides, (0.5, 0.5))), middle);
             }
         }
     }
@@ -103,17 +148,9 @@ mod tests {
     fn a_way_on_the_tablet_is_as_long_across_as_down() {
         let screen = screen((0, 0), 1600, 900);
         let sides = (160.0, 100.0);
-        let from = units(under_the_pen(&screen, Some(sides), (0.5, 0.5)));
-        let across = units(under_the_pen(
-            &screen,
-            Some(sides),
-            (0.5 + 10.0 / 160.0, 0.5),
-        ));
-        let down = units(under_the_pen(
-            &screen,
-            Some(sides),
-            (0.5, 0.5 + 10.0 / 100.0),
-        ));
+        let from = units(pen(&screen, Some(sides), (0.5, 0.5)));
+        let across = units(pen(&screen, Some(sides), (0.5 + 10.0 / 160.0, 0.5)));
+        let down = units(pen(&screen, Some(sides), (0.5, 0.5 + 10.0 / 100.0)));
         assert_eq!((across.0 - from.0, across.1), (100.0, from.1));
         assert_eq!((down.0, down.1 - from.1), (from.0, 100.0));
     }
@@ -122,20 +159,11 @@ mod tests {
     fn the_pen_reaches_every_corner_and_a_strip_of_a_higher_tablet_is_not_used() {
         let screen = screen((100, 50), 1600, 900);
         let sides = Some((160.0, 100.0));
+        assert_eq!(units(pen(&screen, sides, (0.0, 0.0))), (100.0, 50.0));
+        assert_eq!(units(pen(&screen, sides, (0.0, 0.05))), (100.0, 50.0));
+        assert_eq!(units(pen(&screen, sides, (0.0, 0.06))), (100.0, 60.0));
         assert_eq!(
-            units(under_the_pen(&screen, sides, (0.0, 0.0))),
-            (100.0, 50.0)
-        );
-        assert_eq!(
-            units(under_the_pen(&screen, sides, (0.0, 0.05))),
-            (100.0, 50.0)
-        );
-        assert_eq!(
-            units(under_the_pen(&screen, sides, (0.0, 0.06))),
-            (100.0, 60.0)
-        );
-        assert_eq!(
-            units(under_the_pen(&screen, sides, (1.0, 1.0))),
+            units(pen(&screen, sides, (1.0, 1.0))),
             (last(1700), last(950))
         );
     }
@@ -144,16 +172,10 @@ mod tests {
     fn a_wider_tablet_leaves_a_strip_at_its_sides() {
         let screen = screen((0, 0), 1000, 1000);
         let sides = Some((200.0, 100.0));
+        assert_eq!(units(pen(&screen, sides, (0.25, 0.0))), (0.0, 0.0));
+        assert_eq!(units(pen(&screen, sides, (0.3, 0.1))), (100.0, 100.0));
         assert_eq!(
-            units(under_the_pen(&screen, sides, (0.25, 0.0))),
-            (0.0, 0.0)
-        );
-        assert_eq!(
-            units(under_the_pen(&screen, sides, (0.3, 0.1))),
-            (100.0, 100.0)
-        );
-        assert_eq!(
-            units(under_the_pen(&screen, sides, (0.75, 1.0))),
+            units(pen(&screen, sides, (0.75, 1.0))),
             (last(1000), last(1000))
         );
     }
@@ -162,11 +184,8 @@ mod tests {
     fn a_tablet_that_does_not_say_its_size_covers_the_screen_exactly() {
         let screen = screen((0, 0), 1000, 500);
         for sides in [None, Some((0.0, 0.0)), Some((-3.0, 8.0))] {
-            assert_eq!(units(under_the_pen(&screen, sides, (0.0, 0.0))), (0.0, 0.0));
-            assert_eq!(
-                units(under_the_pen(&screen, sides, (0.25, 0.5))),
-                (250.0, 250.0)
-            );
+            assert_eq!(units(pen(&screen, sides, (0.0, 0.0))), (0.0, 0.0));
+            assert_eq!(units(pen(&screen, sides, (0.25, 0.5))), (250.0, 250.0));
         }
     }
 
@@ -182,11 +201,32 @@ mod tests {
                     Some((f64::NAN, x)),
                     Some((x, y)),
                 ] {
-                    let (x, y) = units(under_the_pen(&screen, sides, (x, y)));
+                    let (x, y) = units(pen(&screen, sides, (x, y)));
                     assert!((-50.0..950.0).contains(&x), "{x}");
                     assert!((20.0..520.0).contains(&y), "{y}");
                 }
             }
+        }
+    }
+
+    #[test]
+    fn a_turned_tablet_draws_the_way_the_hand_goes_and_as_far() {
+        let screen = screen((0, 0), 1600, 1600);
+        let (x, y) = (10.0 / 160.0, 10.0 / 100.0);
+        for (turn, right, down) in [
+            (Turn::Upright, (x, 0.0), (0.0, y)),
+            (Turn::Right, (0.0, -y), (x, 0.0)),
+            (Turn::UpsideDown, (-x, 0.0), (0.0, -y)),
+            (Turn::Left, (0.0, y), (-x, 0.0)),
+        ] {
+            let goes = |way: (f64, f64)| {
+                let at = (0.5 + way.0, 0.5 + way.1);
+                let to = units(under_the_pen(&screen, turn, Some((160.0, 100.0)), at));
+                (to.0.round() - 800.0, to.1.round() - 800.0)
+            };
+            assert_eq!(goes((0.0, 0.0)), (0.0, 0.0), "{turn:?}");
+            assert_eq!(goes(right), (160.0, 0.0), "{turn:?}");
+            assert_eq!(goes(down), (0.0, 160.0), "{turn:?}");
         }
     }
 
@@ -240,6 +280,47 @@ mod tests {
                 assert!(ends <= u64::from(side), "{x} {width} on {side}");
                 assert_eq!((at.x, size.width), (at.y, size.height));
             }
+        }
+    }
+
+    #[test]
+    fn an_area_turns_around_its_middle_and_shrinks_only_where_the_screen_is_too_small() {
+        let of = Size {
+            width: 1600,
+            height: 900,
+        };
+        for (before, after, back) in [
+            (
+                rect(400, 200, 640, 400),
+                rect(520, 80, 400, 640),
+                rect(400, 200, 640, 400),
+            ),
+            (
+                rect(0, 500, 640, 400),
+                rect(120, 260, 400, 640),
+                rect(0, 380, 640, 400),
+            ),
+            (
+                rect(80, 0, 1440, 900),
+                rect(518, 0, 563, 900),
+                rect(350, 168, 900, 563),
+            ),
+            (
+                rect(100, 100, 401, 250),
+                rect(175, 25, 250, 401),
+                rect(100, 100, 401, 250),
+            ),
+            (rect(7, 7, 1, 1), rect(7, 7, 1, 1), rect(7, 7, 1, 1)),
+            (
+                rect(0, 0, 1600, 1),
+                rect(799, 0, 1, 900),
+                rect(350, 449, 900, 1),
+            ),
+        ] {
+            let turned = DrawingArea::new(before, of).unwrap().on_its_side();
+            assert_eq!((turned.rect(), turned.of()), (after, of));
+            assert_eq!(turned.on_its_side().rect(), back);
+            assert_eq!(DrawingArea::new(after, of), Some(turned));
         }
     }
 

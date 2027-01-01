@@ -82,17 +82,22 @@ fn the_state_is_read_as_the_page_of_interfaces_shows_it() {
             name: "Wacom Intuos S Pen".to_owned(),
             ratio: Some(1.6),
         }),
+        quarters: 0,
         area: Some((3, Some(part))),
     };
     assert_eq!(state(&shown).as_ref(), Some(&expected));
     let turned =
         |word: &str| shown.replace("\"turned\":\"upright\"", &format!("\"turned\":\"{word}\""));
-    for (word, dots) in [
-        ("left", (2160, 3840)),
-        ("right", (2160, 3840)),
-        ("upside-down", (3840, 2160)),
+    for (word, quarters, dots) in [
+        ("right", 1, (2160, 3840)),
+        ("upside-down", 2, (3840, 2160)),
+        ("left", 3, (2160, 3840)),
     ] {
-        assert_eq!(state(&turned(word)).unwrap().monitors, [monitor(dots)]);
+        let told = state(&turned(word)).unwrap();
+        assert_eq!(
+            (told.quarters, told.monitors),
+            (quarters, vec![monitor(dots)])
+        );
     }
     let endless = shown.replace("\"width\":3840", "\"width\":4294967295");
     assert_eq!(state(&endless).unwrap().monitors, []);
