@@ -2474,6 +2474,8 @@ fn another_mistake_does_not_hide_a_lock_program_that_checks_the_password_itself(
     for after in [
         "// \u{200f}\n",
         "/*",
+        "/- /*",
+        "/-",
         "\"",
         "}",
         "mouse 1 (",
@@ -2487,7 +2489,7 @@ fn another_mistake_does_not_hide_a_lock_program_that_checks_the_password_itself(
             assert_eq!(crate::plain_lock(text.as_bytes()), None, "{text}");
         }
     }
-    for cut in ["", ";", "; key=", "; program \"", "\n}\nmouse 1 }"] {
+    for cut in ["", ";", " key=", "; key=", "; program \"", "\n}\nmouse 1 }"] {
         let text = format!("version 1\nlock {{ contract \"plain\" {cut}");
         assert!(read(text.as_bytes()).is_err());
         let found = crate::plain_lock(text.as_bytes());

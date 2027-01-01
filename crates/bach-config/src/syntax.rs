@@ -814,11 +814,12 @@ pub(crate) fn parse(text: &str) -> Result<Vec<Node>, Fault> {
     end(frames)
 }
 
-pub(crate) fn nodes_before_a_fault(text: &str) -> Vec<Node> {
+pub(crate) fn nodes_before_a_fault(mut text: &str) -> Vec<Node> {
     let mut frames = vec![Frame::new(false, 0)];
-    if let Err(fault) = walk(text, &mut frames) {
+    while let Err(fault) = walk(text, &mut frames) {
+        let last = text.char_indices().next_back().map_or(0, |(at, _)| at);
+        text = text.get(..fault.at.min(last)).unwrap_or("");
         frames = vec![Frame::new(false, 0)];
-        let _ = walk(text.get(..fault.at).unwrap_or(""), &mut frames);
     }
     let mut inner = None;
     for frame in frames.into_iter().rev() {
