@@ -48,7 +48,7 @@ Bach adds a session to your login screen and leaves the others alone, so you can
 | [Debian 13](#debian-13) | from source, with one script | in a virtual machine, without screen sharing |
 | [Fedora 45](#fedora-45) | from source, with one script | in a virtual machine |
 
-Bach currently drives one graphics chip. On laptops with two, a monitor connected to the second one stays dark. NVIDIA's driver has been tried on one card so far, an RTX 3090.
+Bach currently drives one graphics chip. On laptops with two, a monitor connected to the second one stays dark; the setting `drawing-card` chooses which of the two Bach uses. NVIDIA's driver has been tried on one card so far, an RTX 3090.
 
 ### Arch Linux
 

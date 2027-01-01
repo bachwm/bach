@@ -130,6 +130,8 @@ fn usual() -> Status {
     Status {
         version: bach_version::line(),
         card: Some("/dev/dri/card1".to_string()),
+        card_passed_over: None,
+        other_cards: Vec::new(),
         drawing: Some(Drawing {
             chosen: Chosen::Gpu("Mesa Intel".to_string()),
             by_the_cpu: 0,

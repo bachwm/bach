@@ -63,6 +63,8 @@ impl LeftOut {
 pub struct Status {
     pub version: String,
     pub card: Option<String>,
+    pub card_passed_over: Option<String>,
+    pub other_cards: Vec<(String, bool)>,
     pub drawing: Option<Drawing>,
     pub left_out: Option<LeftOut>,
     pub session: String,
@@ -129,6 +131,14 @@ impl Status {
 
     pub fn lines(&self) -> Vec<Line> {
         let mut lines = vec![rest("version: ", &self.version), self.card_line()];
+        lines.extend(self.card_passed_over.as_ref().map(|card| {
+            Said::degraded(
+                "",
+                format!("{card} is not the card in use, because Bach had to take another one"),
+            )
+            .line(About::Card, "drawing-card in the settings: ")
+        }));
+        lines.extend(self.other_card_lines());
         let drawing = self.drawing.as_ref();
         lines.extend(drawing.map(|drawing| {
             drawing
@@ -205,6 +215,20 @@ impl Status {
     fn card_line(&self) -> Line {
         let card = self.card.as_deref().unwrap_or("none; waiting for one");
         Said::well(card).line(About::Card, "graphics card: ")
+    }
+
+    fn other_card_lines(&self) -> impl Iterator<Item = Line> {
+        self.other_cards.iter().map(|(card, monitor)| {
+            let said = if *monitor {
+                Said::degraded(
+                    format!("{card}; "),
+                    "not used, so a monitor connected to it stays dark",
+                )
+            } else {
+                Said::well(format!("{card}; not used, no monitor detected on it"))
+            };
+            said.line(About::Card, "other graphics card: ")
+        })
     }
 
     fn lock_lines(&self) -> Vec<Line> {

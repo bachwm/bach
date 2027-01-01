@@ -261,6 +261,19 @@ version 1
 
 /-main-screen "big" "BOE-0A1B"
 
+// For a computer with two graphics cards, such as a laptop with a chip from
+// Intel and one from NVIDIA: which of them Bach uses. Today only the monitors
+// that are connected to that card are lit.
+//
+//   auto              the card of the laptop's own screen, otherwise one that
+//                     has a monitor
+//   "0000:01:00.0"    the card with this address. `bachctl status` shows the
+//                     addresses. If it is not there, Bach chooses as with auto.
+//
+// It counts from your next login.
+
+/-drawing-card auto
+
 // A profile holds the settings for one set of monitors: one for the desk, one
 // for the office. Bach takes it by itself when exactly its monitors are
 // plugged in, no more and no fewer, and it goes before the blocks above. When

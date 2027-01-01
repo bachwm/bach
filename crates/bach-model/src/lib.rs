@@ -1,6 +1,7 @@
 mod bindings;
 mod commanded;
 mod contract;
+mod drawing;
 mod greeter;
 mod identity;
 mod input;
@@ -38,6 +39,7 @@ pub use contract::{
     Command, CommandId, ConnectorId, ConnectorReport, CrtcId, Drive, Event, InstanceId, Link, Mode,
     MonitorId, MonitorReport, Outcome, ScanId, Snapshot, Time,
 };
+pub use drawing::{Candidate, Hangs, who_draws};
 pub use greeter::{
     Act as GreeterAct, Flaw as GreeterFlaw, Glance, Greeter, Greets, LoginEnd, REASON_SHOWN_MS,
     SHOWS_WITHIN_MS, Standing as GreeterStanding,
