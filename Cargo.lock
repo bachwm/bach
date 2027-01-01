@@ -281,7 +281,6 @@ dependencies = [
  "tiny-skia",
  "wayland-client",
  "wayland-protocols",
- "xkbcommon",
 ]
 
 [[package]]

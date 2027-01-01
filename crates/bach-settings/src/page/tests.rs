@@ -272,6 +272,22 @@ fn types(page: &mut Page, text: &str, now: Instant) {
 }
 
 #[test]
+fn a_question_or_a_name_is_in_front_of_the_page() {
+    let now = Instant::now();
+    let front = |label| {
+        let (mut page, _) = page(&profiled(Some("Desk")));
+        assert_eq!(page.front(), Front::Page);
+        assert_eq!(picks(&mut page, label, now), None);
+        page.front()
+    };
+    assert_eq!(front("Delete Desk…"), Front::Question);
+    assert_eq!(front("Rename Desk…"), Front::Name);
+    let mut tried = profiled(None);
+    tried["state"]["trial"] = json!({"number": 7, "left_ms": 9, "clock": 1, "stands": false});
+    assert_eq!(page(&tried).0.front(), Front::Question);
+}
+
+#[test]
 fn the_profiles_that_fit_come_first_and_only_a_saved_one_in_use_is_renamed_or_deleted() {
     let labels = |in_use| -> Vec<String> {
         let (page, _) = page(&profiled(in_use));

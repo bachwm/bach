@@ -5,20 +5,17 @@ use std::path::PathBuf;
 use std::rc::Rc;
 use std::time::Instant;
 
+use bach_kit::hands::Hands;
 use bach_kit::look::Faces;
 use bach_kit::window::{Dots, ONE, Sheets, in_dots, listens, lost, signed};
 use bach_theme::{Followed, LOOKS_EVERY, Part};
 use wayland_client::globals::registry_queue_init;
 use wayland_client::protocol::wl_compositor::WlCompositor;
-use wayland_client::protocol::wl_keyboard::WlKeyboard;
-use wayland_client::protocol::wl_pointer::WlPointer;
 use wayland_client::protocol::wl_seat::WlSeat;
 use wayland_client::protocol::wl_shm::WlShm;
 use wayland_client::protocol::wl_surface::WlSurface;
 use wayland_client::{Connection, EventQueue, QueueHandle};
-use wayland_protocols::wp::cursor_shape::v1::client::wp_cursor_shape_device_v1::{
-    Shape, WpCursorShapeDeviceV1,
-};
+use wayland_protocols::wp::cursor_shape::v1::client::wp_cursor_shape_device_v1::Shape;
 use wayland_protocols::wp::cursor_shape::v1::client::wp_cursor_shape_manager_v1::WpCursorShapeManagerV1;
 use wayland_protocols::wp::fractional_scale::v1::client::wp_fractional_scale_manager_v1::WpFractionalScaleManagerV1;
 use wayland_protocols::wp::viewporter::client::wp_viewport::WpViewport;
@@ -27,8 +24,8 @@ use wayland_protocols::xdg::shell::client::xdg_toplevel::XdgToplevel;
 use wayland_protocols::xdg::shell::client::xdg_wm_base::XdgWmBase;
 
 use crate::bach::{Bach, NOT_THERE, News};
-use crate::keys::Keys;
-use crate::page::{Does, Page, Spot, Tab, Worn};
+use crate::keys::Hits;
+use crate::page::{Does, Key, Page, Spot, Tab, Worn};
 use crate::painter::Painter;
 use crate::plan::{Fitted, Plan, plan};
 use crate::power::Keeper;
@@ -133,10 +130,10 @@ fn begins(
             waits_for_a_frame: false,
             unseen: None,
         },
-        keyboard: None,
-        keys: Keys::default(),
-        typing: false,
-        pointer: None,
+        hits: Hits::default(),
+        hands: Hands::default(),
+        wheel: Wheel::default(),
+        at: (0.0, 0.0),
         bach: socket.map(|path| Bach::at(path, now)),
         page,
         plan: Plan::default(),
@@ -158,14 +155,14 @@ pub struct Program {
     pub(crate) shapes: Option<WpCursorShapeManagerV1>,
     pub(crate) closed: bool,
     pub(crate) window: Window,
-    pub(crate) keyboard: Option<WlKeyboard>,
-    pub(crate) keys: Keys,
-    pub(crate) pointer: Option<Pointer>,
+    pub(crate) hits: Hits,
+    pub(crate) hands: Hands<()>,
+    pub(crate) wheel: Wheel,
     pub(crate) sheets: Sheets<Behind>,
     shm: WlShm,
     bach: Option<Bach>,
     page: Page,
-    typing: bool,
+    at: (f64, f64),
     plan: Plan,
     fitted: Fitted,
     painter: Painter,
@@ -188,15 +185,6 @@ pub struct Window {
     pub scale: u32,
     pub waits_for_a_frame: bool,
     unseen: Option<Dots>,
-}
-
-pub struct Pointer {
-    pub pointer: WlPointer,
-    pub shape: Option<WpCursorShapeDeviceV1>,
-    pub entered: Option<u32>,
-    pub shown: Option<Shape>,
-    pub at: (f64, f64),
-    pub wheel: Wheel,
 }
 
 impl Window {
@@ -246,24 +234,24 @@ impl Program {
                 News::Answered(refused) => self.page.is_answered(refused, now),
             }
         }
-        let typing = self.page.is_typing();
-        if self.typing != typing {
-            self.typing = typing;
-            self.keys.stop();
-        }
-        while let Some(key) = self.keys.repeated(now) {
-            self.does_a_key(key, now);
-        }
+        let again = self.hits.again(self.page.front(), now);
+        self.does_the_keys(again, now);
     }
 
     fn wakes_at(&self, now: Instant) -> Option<Instant> {
         let bach = self.bach.as_ref().and_then(Bach::wakes_at);
         let page = self.page.wakes_in(now).map(|after| now + after);
         let power = self.keeper.wakes_at(self.page.tab == Tab::Power, now);
-        [bach, page, power, self.keys.wakes_at(), Some(self.looks_at)]
-            .into_iter()
-            .flatten()
-            .min()
+        [
+            bach,
+            page,
+            power,
+            self.hits.keyboard.again_at(),
+            Some(self.looks_at),
+        ]
+        .into_iter()
+        .flatten()
+        .min()
     }
 
     fn lays_out(&mut self) {
@@ -356,33 +344,27 @@ impl Program {
     }
 
     pub(crate) fn is_hit(&mut self, code: u32, now: Instant) {
-        let typing = self.page.is_typing();
-        if let Some(key) = self.keys.pressed(code, now, typing) {
-            self.does_a_key(key, now);
+        let keys = self.hits.hit(code, self.page.front(), now);
+        self.does_the_keys(keys, now);
+    }
+
+    fn does_the_keys(&mut self, keys: Vec<Key>, now: Instant) {
+        for key in keys {
+            self.lays_out();
+            let does = self.page.key(key, &self.plan.order(), now);
+            self.asks(does, now);
         }
     }
 
-    fn does_a_key(&mut self, key: crate::page::Key, now: Instant) {
-        self.lays_out();
-        let does = self.page.key(key, &self.plan.order(), now);
-        self.asks(does, now);
-    }
-
-    pub(crate) fn has_a_pointer_at(&mut self, at: (f64, f64)) {
-        let on_the_board = self.fitted.on_the_board(at);
-        let at = (f64::from(on_the_board.0), f64::from(on_the_board.1));
-        if let Some(pointer) = &mut self.pointer {
-            pointer.at = at;
-        }
-        self.page.drags(at);
+    pub(crate) fn has_the_pointer(&mut self) {
+        let on_the_board = self.fitted.on_the_board(self.hands.at);
+        self.at = (f64::from(on_the_board.0), f64::from(on_the_board.1));
+        self.page.drags(self.at);
     }
 
     pub(crate) fn presses(&mut self) {
         self.lays_out();
-        let Some(pointer) = &mut self.pointer else {
-            return;
-        };
-        let at = (pointer.at.0 as f32, pointer.at.1 as f32);
+        let at = (self.at.0 as f32, self.at.1 as f32);
         let spot = self.plan.at(at);
         if self.page.trial().is_none() && self.page.dialog.is_none() {
             self.page.focus = None;
@@ -390,7 +372,7 @@ impl Program {
         match spot {
             Some(Spot::Screen(id)) => {
                 self.page.press(Spot::Screen(id), self.now);
-                self.page.grabs(id, pointer.at, self.now);
+                self.page.grabs(id, self.at, self.now);
             }
             None if self.page.open.is_some() => {
                 let sheet = self.plan.sheet;
@@ -406,10 +388,7 @@ impl Program {
     pub(crate) fn lets_go(&mut self) {
         let now = Instant::now();
         self.lays_out();
-        let Some(pointer) = &self.pointer else {
-            return;
-        };
-        let at = (pointer.at.0 as f32, pointer.at.1 as f32);
+        let at = (self.at.0 as f32, self.at.1 as f32);
         let does = if self.page.drag.is_some() {
             self.page.drops(f64::from(self.plan.unit), now)
         } else {
@@ -419,48 +398,29 @@ impl Program {
     }
 
     pub(crate) fn rolls(&mut self) {
-        let Some(pointer) = &mut self.pointer else {
-            return;
-        };
-        let rows = pointer.wheel.rows();
+        let rows = self.wheel.rows();
         if rows != 0 {
             self.page.scrolls(rows);
         }
     }
 
     fn points(&mut self) {
-        let Some(pointer) = &mut self.pointer else {
-            self.page.under = None;
-            return;
-        };
-        let at = (pointer.at.0 as f32, pointer.at.1 as f32);
-        let under = pointer.entered.and_then(|_| self.plan.at(at));
+        let at = (self.at.0 as f32, self.at.1 as f32);
+        let under = self.hands.over.and_then(|()| self.plan.at(at));
         if self.page.under != under {
             self.page.under = under;
             self.lays_out();
         }
-        let Some(pointer) = &mut self.pointer else {
-            return;
-        };
-        let wanted = match (&self.page.drag, under) {
+        self.hands.points(match (&self.page.drag, under) {
             (Some(drag), _) if drag.moving => Shape::Grabbing,
             (_, Some(Spot::Screen(_))) if self.plan.sheet.is_none() => Shape::Grab,
             (_, Some(_)) => Shape::Pointer,
             _ => Shape::Default,
-        };
-        if let (Some(entered), Some(shape)) = (pointer.entered, &pointer.shape)
-            && pointer.shown != Some(wanted)
-        {
-            shape.set_shape(entered, wanted);
-            pointer.shown = Some(wanted);
-        }
+        });
     }
 
-    pub(crate) fn leaves(&mut self) {
-        if let Some(pointer) = &mut self.pointer {
-            pointer.entered = None;
-            pointer.wheel.stops();
-        }
+    pub(crate) fn loses_the_pointer(&mut self) {
+        self.wheel.stops();
         self.page.held = None;
         self.page.drag = None;
     }
