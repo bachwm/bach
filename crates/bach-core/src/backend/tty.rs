@@ -11,10 +11,11 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::SyncSender;
 use std::time::{Duration, Instant};
 
-use bach_config::Settings;
 use bach_config::login::Login;
+use bach_config::{DrawingCard, Settings};
 use bach_model::{
-    Arrangement, Config, ConnectorId, CrtcId, DeviceId, LoginEnd, Mode, PlaceId, Spot, Turn,
+    Arrangement, Candidate, Config, ConnectorId, CrtcId, DeviceId, Hangs, LoginEnd, Mode, PlaceId,
+    Spot, Turn, who_draws,
 };
 use calloop::channel::Event as Told;
 use calloop::generic::{Generic, NoIoDrop};
@@ -122,6 +123,7 @@ const SCAN_TIMEOUT: u64 = 30_000;
 const NOTICES_QUEUED: usize = 4;
 const DRM_CLASS: &str = "/sys/class/drm";
 const CARDS_KNOWN: usize = 16;
+const PANELS: [&str; 3] = ["eDP-", "LVDS-", "DSI-"];
 const NO_CARD: &str = "there is no graphics card to drive";
 const ASKED_BY_BACHCTL: &str = "asked by bachctl";
 const IDLE: &str = "nobody used a key, a button or the pointer for the idle time";
@@ -814,6 +816,7 @@ pub fn run(
         hotplugs
             .device_list()
             .map(|(device, path)| (device, path.to_path_buf())),
+        settings.drawing_card.as_ref(),
     );
     handle
         .insert_source(
@@ -3549,7 +3552,9 @@ impl State {
         let seat = self.session.seat();
         let primary = udev::primary_gpu(&seat).ok().flatten();
         let eligible = udev::all_gpus(&seat).unwrap_or_default();
-        let candidates = self.inventory.candidates(primary.as_deref(), &eligible);
+        let candidates =
+            self.inventory
+                .candidates(Path::new(DRM_CLASS), primary.as_deref(), &eligible);
         first_opened(&candidates, |path| self.card_added(path))
     }
 
@@ -5179,11 +5184,16 @@ impl State {
     fn status(&self) -> control::Status {
         control::Status {
             version: bach_version::line(),
-            card: self
-                .card
-                .gpu
-                .as_ref()
-                .map(|gpu| gpu.path.display().to_string()),
+            card: self.card.gpu.as_ref().map(|gpu| {
+                match address(Path::new(DRM_CLASS), &gpu.path) {
+                    Some(address) => format!("{} ({address})", gpu.path.display()),
+                    None => gpu.path.display().to_string(),
+                }
+            }),
+            other_cards: self.inventory.others(
+                Path::new(DRM_CLASS),
+                self.card.gpu.as_ref().map(|gpu| gpu.path.as_path()),
+            ),
             drawing: self.card.gpu.as_ref().map(|gpu| {
                 let by_the_cpu = self
                     .card
@@ -5832,13 +5842,49 @@ fn bus(class: &Path, node: &Path) -> String {
         .to_string()
 }
 
+fn address(class: &Path, node: &Path) -> Option<String> {
+    let device = std::fs::canonicalize(class.join(node.file_name()?).join("device")).ok()?;
+    Some(device.file_name()?.to_str()?.to_string())
+}
+
+fn hangs_on(class: &Path, node: &Path) -> Hangs {
+    let mut hangs = Hangs::default();
+    let Some(card) = node.file_name().and_then(|name| name.to_str()) else {
+        return hangs;
+    };
+    let sockets = std::fs::read_dir(class.join(card)).into_iter().flatten();
+    for socket in sockets.flatten() {
+        let name = socket.file_name();
+        let Some(kind) = name
+            .to_str()
+            .and_then(|name| name.strip_prefix(card)?.strip_prefix('-'))
+        else {
+            continue;
+        };
+        let status = std::fs::read_to_string(socket.path().join("status"));
+        if status.is_ok_and(|status| status.trim() == "connected") {
+            hangs.monitor = true;
+            hangs.panel |= PANELS.iter().any(|panel| kind.starts_with(panel));
+        }
+    }
+    hangs
+}
+
 struct Inventory {
     known: BTreeMap<Dev, PathBuf>,
+    named: Option<String>,
 }
 
 impl Inventory {
-    fn new(devices: impl Iterator<Item = (Dev, PathBuf)>) -> Inventory {
+    fn new(
+        devices: impl Iterator<Item = (Dev, PathBuf)>,
+        named: Option<&DrawingCard>,
+    ) -> Inventory {
         Inventory {
+            named: named.and_then(|named| match named {
+                DrawingCard::Auto => None,
+                DrawingCard::At(address) => Some(address.clone()),
+            }),
             known: devices.take(CARDS_KNOWN).collect(),
         }
     }
@@ -5853,16 +5899,34 @@ impl Inventory {
         self.known.remove(&device);
     }
 
-    fn candidates(&self, primary: Option<&Path>, eligible: &[PathBuf]) -> Vec<PathBuf> {
-        let mut paths: Vec<PathBuf> = self
-            .known
+    fn candidates(
+        &self,
+        class: &Path,
+        primary: Option<&Path>,
+        eligible: &[PathBuf],
+    ) -> Vec<PathBuf> {
+        let found = self.known.values().filter(|path| eligible.contains(path));
+        who_draws(
+            found
+                .map(|path| Candidate {
+                    hangs: hangs_on(class, path),
+                    named: self.named.is_some() && self.named == address(class, path),
+                    started_with: Some(path.as_path()) == primary,
+                    card: path.clone(),
+                })
+                .collect(),
+        )
+    }
+
+    fn others(&self, class: &Path, driven: Option<&Path>) -> Vec<(String, bool)> {
+        self.known
             .values()
-            .filter(|path| eligible.contains(path))
-            .cloned()
-            .collect();
-        paths.sort();
-        paths.sort_by_key(|path| Some(path.as_path()) != primary);
-        paths
+            .filter(|path| Some(path.as_path()) != driven)
+            .map(|path| {
+                let named = address(class, path).unwrap_or_else(|| path.display().to_string());
+                (named, hangs_on(class, path).monitor)
+            })
+            .collect()
     }
 }
 
@@ -6233,32 +6297,79 @@ mod tests {
     #[test]
     fn only_a_card_the_watcher_knows_and_the_seat_still_has_is_a_candidate_primary_first() {
         let path = |n: u64| PathBuf::from(format!("/dev/dri/card{n}"));
-        let mut inventory = Inventory::new([(1, path(1)), (0, path(0)), (2, path(2))].into_iter());
+        let mut inventory =
+            Inventory::new([(1, path(1)), (0, path(0)), (2, path(2))].into_iter(), None);
+        let nothing = Path::new("/nothing");
         let seat = [path(0), path(1), path(2), path(5)];
         assert_eq!(
-            inventory.candidates(None, &seat),
+            inventory.candidates(nothing, None, &seat),
             vec![path(0), path(1), path(2)]
         );
         assert_eq!(
-            inventory.candidates(Some(&path(2)), &seat),
+            inventory.candidates(nothing, Some(&path(2)), &seat),
             vec![path(2), path(0), path(1)]
         );
         assert_eq!(
-            inventory.candidates(Some(&path(1)), &[path(1), path(2)]),
+            inventory.candidates(nothing, Some(&path(1)), &[path(1), path(2)]),
             vec![path(1), path(2)]
         );
         assert_eq!(
-            inventory.candidates(None, &[path(5)]),
+            inventory.candidates(nothing, None, &[path(5)]),
             Vec::<PathBuf>::new()
         );
         inventory.removed(0);
         inventory.removed(1);
-        assert_eq!(inventory.candidates(Some(&path(1)), &seat), vec![path(2)]);
+        assert_eq!(
+            inventory.candidates(nothing, Some(&path(1)), &seat),
+            vec![path(2)]
+        );
         inventory.added(3, &path(3));
         assert_eq!(
-            inventory.candidates(None, &[path(2), path(3)]),
+            inventory.candidates(nothing, None, &[path(2), path(3)]),
             vec![path(2), path(3)]
         );
+    }
+
+    #[test]
+    fn what_hangs_on_a_card_and_its_address_decide_which_one_is_tried_first() {
+        let base = std::env::temp_dir().join(format!("bach-cards-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&base);
+        let class = base.join("class");
+        let has = |card: &str, address: &str, sockets: &[(&str, &str)]| {
+            let device = base.join("devices").join(address);
+            std::fs::create_dir_all(&device).unwrap();
+            std::fs::create_dir_all(class.join(card)).unwrap();
+            std::os::unix::fs::symlink(&device, class.join(card).join("device")).unwrap();
+            for (socket, status) in sockets {
+                let socket = class.join(card).join(format!("{card}-{socket}"));
+                std::fs::create_dir_all(&socket).unwrap();
+                std::fs::write(socket.join("status"), format!("{status}\n")).unwrap();
+            }
+        };
+        let empty = ("eDP-2", "disconnected");
+        has("card0", "0000:01:00.0", &[("DP-6", "connected"), empty]);
+        has("card1", "0000:00:02.0", &[("eDP-1", "connected")]);
+        has("card2", "0000:0f:00.0", &[("DP-1", "unknown")]);
+
+        let path = |n: u64| PathBuf::from(format!("/dev/dri/card{n}"));
+        let all = [path(0), path(1), path(2)];
+        let tried = |named: Option<DrawingCard>| {
+            let known = (0..3).map(|n| (n, path(n)));
+            Inventory::new(known, named.as_ref()).candidates(&class, Some(&path(2)), &all)
+        };
+        let at = |address: &str| Some(DrawingCard::At(address.to_string()));
+        assert_eq!(tried(None), [path(1), path(0), path(2)]);
+        assert_eq!(tried(Some(DrawingCard::Auto)), tried(None));
+        assert_eq!(tried(at("0000:02:00.0")), tried(None));
+        assert_eq!(tried(at("0000:01:00.0")), [path(0), path(1), path(2)]);
+        assert_eq!(
+            Inventory::new((0..3).map(|n| (n, path(n))), None).others(&class, Some(&path(1))),
+            [
+                ("0000:01:00.0".to_string(), true),
+                ("0000:0f:00.0".to_string(), false)
+            ]
+        );
+        std::fs::remove_dir_all(&base).unwrap();
     }
 
     #[test]
@@ -6277,7 +6388,7 @@ mod tests {
 
     #[test]
     fn the_inventory_keeps_a_bounded_number_of_cards() {
-        let mut inventory = Inventory::new(std::iter::empty());
+        let mut inventory = Inventory::new(std::iter::empty(), None);
         for n in 0..100 {
             inventory.added(n, Path::new("/dev/dri/card"));
         }

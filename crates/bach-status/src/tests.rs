@@ -12,6 +12,7 @@ fn status() -> Status {
         version: "0.1.0, built from commit 0123456789ab".to_string(),
         captured_windows: 0,
         card: Some("/dev/dri/card0".to_string()),
+        other_cards: Vec::new(),
         drawing: Some(Drawing {
             chosen: Chosen::Gpu("Mesa Intel".to_string()),
             by_the_cpu: 0,
@@ -1616,4 +1617,21 @@ fn the_status_tells_when_screens_of_a_gpu_card_are_drawn_by_the_cpu() {
     }
     let cpu = Chosen::Cpu("as asked".to_string());
     assert_eq!(drawn(&cpu, 2, 2), cpu.said());
+}
+
+#[test]
+fn each_graphics_card_that_is_not_used_has_a_line_and_a_dark_monitor_on_it_counts() {
+    let mut status = status();
+    assert!(!status.text().contains("other graphics card"));
+    status.other_cards = vec![
+        ("0000:01:00.0".to_string(), true),
+        ("0000:0f:00.0".to_string(), false),
+    ];
+    assert!(status.text().contains(
+        "\nother graphics card: 0000:01:00.0; degraded: not used, so a monitor connected to it stays dark\nother graphics card: 0000:0f:00.0; not used, no monitor is connected to it\ndrawing: "
+    ));
+    assert_eq!(
+        Status::read(status.clone().told().strip_suffix(END).unwrap()),
+        Some(status)
+    );
 }
