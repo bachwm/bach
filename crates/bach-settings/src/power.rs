@@ -53,6 +53,7 @@ impl Setting {
             "sleep-at-battery" => "also-in-use",
             "power-button" => "held-a-second",
             "dim-on-battery-to" => "until-the-charger",
+            "charge-limit" => "ages-slower",
             "lid-closed-with-monitors" => "beside-another-screen",
             _ if self.offers == PROFILES => "how-fast",
             _ if self.offers == LID => "no-other-screen",
@@ -96,6 +97,7 @@ static DIMS_TO: Setting = one(
     "0",
     &["80", "70", "50", "30", "0"],
 );
+static CHARGE_LIMIT: Setting = one("charge-limit", POWER, "", &["yes", "no"]);
 static SCREENS_OFF_ON_BATTERY: Setting =
     one("screens-off-on-battery-after-minutes", BACH, "", DARK_AFTER);
 static SCREENS_OFF: Setting = one("screens-off-after-minutes", BACH, "10", DARK_AFTER);
@@ -115,10 +117,11 @@ pub static PAIRS: [[&Setting; 2]; 4] = [
     [&SCREENS_OFF_ON_BATTERY, &SCREENS_OFF],
     [&LID_ON_BATTERY, &LID_ON_THE_CHARGER],
 ];
-pub static ONES: [&Setting; 6] = [
+pub static ONES: [&Setting; 7] = [
     &LOW,
     &VERY_LOW,
     &NEARLY_EMPTY,
+    &CHARGE_LIMIT,
     &DIMS_TO,
     &LID_WITH_MONITORS,
     &BUTTON,
@@ -179,6 +182,7 @@ impl Power {
         match setting.file {
             _ if setting.offers == LID => self.has("lid"),
             _ if *setting == DIMS_TO && !self.has("backlight") => false,
+            _ if *setting == CHARGE_LIMIT && !self.has("limit") => false,
             POWER => self.is_on() && (self.has_a_battery() || setting.name.contains(ON_CHARGER)),
             _ => true,
         }
@@ -210,10 +214,13 @@ impl Power {
             LID => self.value(setting) != "stay-awake",
             _ => setting.name.starts_with("sleep-"),
         };
-        let no_profiles = setting.offers == PROFILES && !self.has("profiles");
         let no_supply = *setting == SCREENS_OFF_ON_BATTERY && self.told("sleep") == "no logind";
-        let no_sleep = self.no_sleep().filter(|_| sleeps || no_supply);
-        no_sleep.or(no_profiles.then_some("no-profiles"))
+        match setting.offers {
+            _ if sleeps || no_supply => self.no_sleep(),
+            PROFILES if !self.has("profiles") => Some("no-profiles"),
+            _ if *setting == CHARGE_LIMIT && self.told("limit") == "no upower" => Some("no-upower"),
+            _ => None,
+        }
     }
 
     pub fn can_change(&self, setting: &Setting) -> bool {
@@ -254,10 +261,16 @@ impl Power {
         speech.texts.with(text, told)
     }
 
+    pub fn says(&self, speech: &Speech, setting: &Setting, value: &str) -> String {
+        let knows = *setting == CHARGE_LIMIT && value == "yes" && self.has("limit-at");
+        let value = if knows { self.told("limit-at") } else { value };
+        words::value(speech, setting, value)
+    }
+
     pub fn state(&self, speech: &Speech) -> String {
         let charge = self.has_a_battery().then(|| self.charge(speech));
         let profile = self.has("profile").then_some(self.told("profile"));
-        let profile = profile.map(|now| words::value(speech, &PROFILE_ON_BATTERY, now));
+        let profile = profile.map(|now| self.says(speech, &PROFILE_ON_BATTERY, now));
         let told: Vec<String> = charge.into_iter().chain(profile).collect();
         told.join(" · ")
     }
@@ -271,7 +284,7 @@ impl Power {
 
     pub fn rows(&self, speech: &Speech, setting: &'static Setting) -> Vec<Row> {
         let row = |value: &&'static str| Row {
-            label: words::value(speech, setting, value),
+            label: self.says(speech, setting, value),
             below: String::new(),
             tag: String::new(),
             on: *value == self.value(setting),

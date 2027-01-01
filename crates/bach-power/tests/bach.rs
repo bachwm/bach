@@ -20,7 +20,7 @@ mod bach {
     use wayland_client::Connection as Wayland;
     use zbus::connection::Builder;
     use zbus::export::futures_core::Stream;
-    use zbus::{Connection, Message, MessageStream, Variant};
+    use zbus::{Connection, Message, MessageStream, ObjectPath, Variant};
 
     const SOON: Duration = Duration::from_secs(30);
     const MINUTE: Duration = Duration::from_millis(400);
@@ -29,6 +29,11 @@ mod bach {
     const SELDOM: Duration = Duration::from_secs(3_600);
 
     const SWITCHER: &str = "org.freedesktop.UPower.PowerProfiles";
+    const CHARGER: &str = "org.freedesktop.UPower";
+    const MOUSE: &str = "/org/freedesktop/UPower/devices/mouse_hidpp_battery_0";
+    const UNPLUGGED: &str = "/org/freedesktop/UPower/devices/headset_dev_1";
+    const BATTERY: &str = "/org/freedesktop/UPower/devices/battery_BAT0";
+    const REFUSES: &str = "/org/freedesktop/UPower/devices/battery_BAT1";
     const LIGHT: &str = "backlight/intel_backlight/brightness";
     const GONE: &str = "org.freedesktop.DBus.Error.ServiceUnknown";
 
@@ -51,6 +56,7 @@ mod bach {
         Sleep,
         Takes(String),
         Lights(u32),
+        Limits(bool),
         Warns {
             title: String,
             replaces: u32,
@@ -71,7 +77,9 @@ mod bach {
         inhibitors: Vec<Inhibitor>,
         shows: bool,
         offers: bool,
-        silent: bool,
+        silent: &'static [&'static str],
+        devices: Vec<&'static str>,
+        limited: Option<bool>,
         backlight: PathBuf,
     }
 
@@ -195,8 +203,8 @@ mod bach {
                 let shown = if replaces == 0 { 7 } else { replaces };
                 connection.reply(&header, &shown).await.unwrap();
             }
-            "GetAll" if standing.lock().unwrap().silent => {}
-            "Set" | "GetAll" if !standing.lock().unwrap().offers => {
+            _ if standing.lock().unwrap().silent.contains(&member) => {}
+            "Set" | "GetAll" | "EnumerateDevices" if !standing.lock().unwrap().offers => {
                 connection.reply_error(&header, GONE, &"no").await.unwrap();
             }
             "Set" => {
@@ -207,6 +215,42 @@ mod bach {
                     .send(Asked::Takes(profile.try_into().unwrap()))
                     .unwrap();
                 connection.reply(&header, &()).await.unwrap();
+            }
+            "EnumerateDevices" => {
+                assert_eq!(path, "/org/freedesktop/UPower");
+                let devices = standing.lock().unwrap().devices.clone();
+                let path = |device| ObjectPath::try_from(device).unwrap();
+                let devices: Vec<_> = devices.into_iter().map(path).collect();
+                connection.reply(&header, &devices).await.unwrap();
+            }
+            "GetAll" if path == UNPLUGGED => {
+                connection.reply_error(&header, GONE, &"no").await.unwrap();
+            }
+            "EnableChargeThreshold" if path == REFUSES => {
+                connection.reply_error(&header, GONE, &"no").await.unwrap();
+            }
+            "EnableChargeThreshold" => {
+                assert_eq!(path, BATTERY);
+                let on = call.body().deserialize().unwrap();
+                standing.lock().unwrap().limited = Some(on);
+                asked.send(Asked::Limits(on)).unwrap();
+                connection.reply(&header, &()).await.unwrap();
+            }
+            "GetAll" if path.contains("/devices/") => {
+                let (limited, ends): (Option<bool>, u32) = match path == BATTERY {
+                    true => (standing.lock().unwrap().limited, 80),
+                    false => (Some(false), 90),
+                };
+                let all = HashMap::from([
+                    ("PowerSupply", Variant::from(path != MOUSE)),
+                    ("ChargeThresholdSupported", Variant::from(limited.is_some())),
+                    (
+                        "ChargeThresholdEnabled",
+                        Variant::from(limited == Some(true)),
+                    ),
+                    ("ChargeEndThreshold", Variant::from(ends)),
+                ]);
+                connection.reply(&header, &all).await.unwrap();
             }
             "GetAll" => {
                 assert_eq!(path, "/org/freedesktop/UPower/PowerProfiles");
@@ -303,7 +347,9 @@ mod bach {
                 inhibitors: Vec::new(),
                 shows: true,
                 offers: true,
-                silent: false,
+                silent: &[],
+                devices: vec![MOUSE, BATTERY],
+                limited: Some(false),
                 backlight: folder.0.join(LIGHT),
             }));
             let (tell, asked) = mpsc::channel();
@@ -314,6 +360,7 @@ mod bach {
                     "org.freedesktop.login1",
                     "org.freedesktop.Notifications",
                     SWITCHER,
+                    CHARGER,
                 ] {
                     connection.request_name(name).await.unwrap();
                 }
@@ -624,6 +671,46 @@ mod bach {
     }
 
     #[test]
+    fn the_charge_is_limited_when_the_file_says_so_and_only_where_upower_can() {
+        let laptop = Laptop::with("charge-limit yes", 80);
+        laptop.in_use.store(true, Ordering::Release);
+        laptop.lights();
+        let has = |devices: &[&'static str], limited| {
+            let mut standing = laptop.standing.lock().unwrap();
+            (standing.devices, standing.limited) = (devices.to_vec(), limited);
+        };
+        let says = |why: &str| {
+            let said = laptop.said();
+            let differs = format!("the charging limit is not as power.kdl says: {why}");
+            assert!(said.starts_with(&differs), "{said}");
+            assert!(laptop.is_quiet());
+            assert!(laptop.said.try_recv().is_err(), "it is said once");
+        };
+        assert_eq!(laptop.asked(), Asked::Limits(true));
+        laptop.saves("dim-on-battery-to 70");
+        assert_eq!(laptop.asked(), Asked::Lights(280));
+        laptop.saves("charge-limit yes");
+        assert_eq!(laptop.asked(), Asked::Lights(400));
+        assert!(laptop.is_quiet(), "it is limited already");
+        has(&[BATTERY], None);
+        laptop.saves("charge-limit no");
+        assert!(laptop.is_quiet());
+        assert!(laptop.said.try_recv().is_err(), "nothing limits it");
+        laptop.saves("charge-limit yes");
+        says("UPower cannot change it here");
+        has(&[BATTERY, UNPLUGGED], None);
+        says(GONE);
+        has(&[BATTERY], Some(false));
+        assert_eq!(laptop.asked(), Asked::Limits(true));
+        laptop.saves("charge-limit no");
+        assert_eq!(laptop.asked(), Asked::Limits(false));
+        has(&[REFUSES, BATTERY], Some(false));
+        laptop.saves("charge-limit yes");
+        assert_eq!(laptop.asked(), Asked::Limits(true), "the other one refuses");
+        says(GONE);
+    }
+
+    #[test]
     fn what_works_on_this_computer_is_told_line_by_line() {
         let me = rustix::process::getuid().as_raw();
         let laptop = Laptop::with("sleep-on-battery-after-minutes 0", 80);
@@ -635,13 +722,15 @@ mod bach {
             };
             works::told(&folder.0, &folder.0.join("processes"), &buses, uid)
         };
-        let nothing = "sleep yes\nbattery none\ncharger yes\nwatts none\nprofile none\nprofiles none\nbacklight none\nlid none\nbutton system\nruns no";
-        laptop.standing.lock().unwrap().silent = true;
-        let asked = Instant::now();
-        assert_eq!(told("bus", me), nothing);
-        let waited = asked.elapsed();
-        assert!(waited < Duration::from_secs(3), "the doctor waits 3 s");
-        laptop.standing.lock().unwrap().silent = false;
+        let nothing = "sleep yes\nbattery none\ncharger yes\nwatts none\nprofile none\nprofiles none\nbacklight none\nlimit no upower\nlimit-at none\nlid none\nbutton system\nruns no";
+        for silent in [&["GetAll", "EnumerateDevices"][..], &["GetAll"]] {
+            laptop.standing.lock().unwrap().silent = silent;
+            let asked = Instant::now();
+            assert_eq!(told("bus", me), nothing);
+            let waited = asked.elapsed();
+            assert!(waited < Duration::from_secs(3), "the doctor waits 3 s");
+        }
+        laptop.standing.lock().unwrap().silent = &[];
         laptop.standing.lock().unwrap().offers = false;
         assert_eq!(told("bus", me), nothing);
         laptop.standing.lock().unwrap().offers = true;
@@ -664,13 +753,14 @@ mod bach {
                 (what, who, why, mode, me, 42)
             })
             .to_vec();
-        let whole = "battery 83\ncharger no\nwatts 9\nprofile balanced\nprofiles power-saver balanced\nbacklight yes\nlid bach\nbutton bach\nruns";
+        let whole = "battery 83\ncharger no\nwatts 9\nprofile balanced\nprofiles power-saver balanced\nbacklight yes\nlimit off\nlimit-at 80\nlid bach\nbutton bach\nruns";
         assert_eq!(told("bus", me), format!("sleep yes\n{whole} no"));
         folder.put("processes/42/cmdline", "/usr/bin/bach-power\0");
         assert_eq!(told("bus", me), format!("sleep yes\n{whole} yes"));
         let decided_by = |who: &str| whole.replace("bach\n", &format!("{who}\n"));
         let without_a_bus = decided_by("unknown").replace("profile balanced", "profile none");
         let without_a_bus = without_a_bus.replace("power-saver balanced", "none");
+        let without_a_bus = without_a_bus.replace("off\nlimit-at 80", "no upower\nlimit-at none");
         assert_eq!(
             told("bus", me + 1),
             format!("sleep yes\n{} no", decided_by("system")),
@@ -680,6 +770,17 @@ mod bach {
             told("no-bus", me),
             format!("sleep no logind\n{without_a_bus} yes")
         );
+        laptop.standing.lock().unwrap().limited = Some(true);
+        for (devices, limit) in [
+            ([MOUSE, BATTERY], "on\nlimit-at 80"),
+            ([BATTERY, REFUSES], "off\nlimit-at none"),
+            ([REFUSES, BATTERY], "off\nlimit-at none"),
+            ([BATTERY, UNPLUGGED], "no upower\nlimit-at none"),
+        ] {
+            laptop.standing.lock().unwrap().devices = devices.to_vec();
+            let whole = whole.replace("off\nlimit-at 80", limit);
+            assert_eq!(told("bus", me), format!("sleep yes\n{whole} yes"));
+        }
     }
 
     #[test]
