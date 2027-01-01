@@ -65,11 +65,11 @@ fn hex([red, green, blue]: Colour) -> String {
 
 fn parts(followed: &Followed) -> [(&'static str, String); 5] {
     [
-        ("colours.json", Part::Apps),
         ("bar.css", Part::Bar),
         ("mako.conf", Part::Notifications),
         ("fuzzel.ini", Part::Launcher),
         ("kitty.conf", Part::Terminal),
+        ("colours.json", Part::Apps),
     ]
     .map(|(name, part)| {
         let (shade, colours) = (followed.mode_of(part), followed.colours_of(part));

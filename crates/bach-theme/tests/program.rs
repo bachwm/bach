@@ -137,6 +137,7 @@ mod program {
                 written(name).unwrap()
             };
             let bar = part("bar.css");
+            let colours = written("colours.json").unwrap();
             assert!(bar.contains(&format!("bach_ground #{ground};")), "{bar}");
             if mode == "dark" {
                 for line in bar.lines().skip(1) {
@@ -149,14 +150,10 @@ mod program {
             assert!(!home.runs(&["write"]).status.success());
             assert_eq!(part("bar.css"), bar);
             assert!(part("kitty.conf").contains(&format!("color0 #{black}\n")));
-            assert!(
-                written("colours.json")
-                    .unwrap()
-                    .contains(&format!("\"shade\": \"{mode}\""))
-            );
+            assert_eq!(written("colours.json").unwrap(), colours);
         }
         let file = home.0.join("config/bach/theme.kdl");
-        fs::write(file, "version 1\nalways-light \"bar\"\n").unwrap();
+        fs::write(&file, "version 1\nalways-light \"bar\"\n").unwrap();
         assert!(home.runs(&["write"]).status.success());
         let part = |name: &str| fs::read_to_string(home.0.join("run/bach-theme").join(name));
         assert!(part("bar.css").unwrap().contains("bach_ground #ffffff;"));
@@ -170,6 +167,18 @@ mod program {
             PAGE.contains(&format!("```jsonc\n{colours}```\n")),
             "{colours}"
         );
+        let light = "version 1\nmode dark\nalways-light \"apps\"\naccent \"#ff8800\"\n";
+        fs::write(file, light).unwrap();
+        assert!(home.runs(&["write"]).status.success());
+        assert!(part("bar.css").unwrap().contains("bach_ground #0b0f16;"));
+        let colours = part("colours.json").unwrap();
+        for line in [
+            "\"shade\": \"light\"",
+            "\"background\": \"#eff2f7\"",
+            "\"accent\": \"#ff8800\"",
+        ] {
+            assert!(colours.contains(line), "{colours}");
+        }
     }
 
     #[test]

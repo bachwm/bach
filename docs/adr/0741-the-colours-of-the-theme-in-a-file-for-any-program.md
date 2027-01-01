@@ -10,7 +10,7 @@ Such a program could read the theme's own files. Then it needs a parser for KDL,
 
 ## Decision
 
-1. **`bach-theme` writes a fifth file, `colours.json`,** beside the other four and at the same moments. It holds the 15 colours as they are now, the shade, and the version 1.
+1. **`bach-theme` writes a fifth file, `colours.json`,** beside the other four and at the same moments. It holds the 15 colours as they are when it writes, the shade, and the version 1.
 2. **JSON,** which nearly every language and bar can read. Its names have `_` where a theme's file has `-`, as everything that Bach says in JSON.
 3. **The shade is that of the part `apps`,** because the readers are other people's programs. A person who keeps them dark gets the dark colours here too.
 4. **One shade, not both.** A reader shall not have to find out which one counts.
@@ -20,7 +20,7 @@ Such a program could read the theme's own files. Then it needs a parser for KDL,
 ## Consequences
 
 - `docs/interfaces.md` describes the file. It can still change before the beta (ADR 0709).
-- There is no file where `bach-theme` does not run, for example in another compositor. A program needs colours of its own for that.
+- There is no file where `bach-theme` never ran, for example in another compositor. A program needs colours of its own for that. Where `bach-theme` has ended, the file keeps the last colours, and a reader cannot tell.
 - Bach's own programs go on reading the theme as before.
 
 ## In plain words
