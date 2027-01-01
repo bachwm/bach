@@ -21,6 +21,34 @@ To update, run `git pull` and the script again in that folder. The new Bach coun
 
 To take Bach away, log out of it and run `packaging/install.sh --remove`. Your settings in `~/.config/bach` stay. On Arch, `sudo pacman -Rs bach-desktop` does the same.
 
+## Arch Linux by hand
+
+The command in the README does these steps for you. First the key that signs the packages:
+
+```bash
+curl -LO https://github.com/bachwm/bach/releases/latest/download/bach.asc
+sudo pacman-key --add bach.asc
+sudo pacman-key --lsign-key AE73F53E6D1E06ADA449D123BE1980BFF48DED06
+```
+
+The last command names the key's fingerprint, so it fails if the download holds another key.
+
+Add this at the end of `/etc/pacman.conf`:
+
+```
+[bach]
+SigLevel = Required TrustedOnly
+Server = https://github.com/bachwm/bach/releases/latest/download
+```
+
+And install the whole desktop, with a bar, a launcher, a terminal and notifications:
+
+```bash
+sudo pacman -Syu bach-desktop
+```
+
+With a bar and a launcher of your own, `bach` alone is enough. For Bach's login screen, install `bach-login` too.
+
 ## What is different from Arch
 
 - **Debian 13 cannot share screens.** Bach needs version 0.8 of `xdg-desktop-portal-wlr`, and Debian 13 has 0.7.1.
