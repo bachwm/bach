@@ -1521,8 +1521,8 @@ name = "a closed lid never puts the machine to sleep"
 file = "crates/bach-core/src/backend/tty.rs"
 says = "the lid is closed and no monitor is left beside it: bach told logind [] and not [Suspend]"
 first = "--unused"
-find = "        if let Some(on) = self.lid.wants_sleep(closed_alone && here, now) {"
-replace = "        if let Some(on) = self.lid.wants_sleep(closed_alone && !here, now) {"
+find = "        let closed = self.driver.lid_is_closed() && here;"
+replace = "        let closed = self.driver.lid_is_closed() && !here;"
 
 [[bug]]
 name = "the power button does nothing"

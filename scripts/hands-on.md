@@ -110,6 +110,11 @@ B4. The lid (with a monitor plugged in) and the power button
             Close the lid with the charger in, then pull the charger out.
     Expect: with the charger the music plays on. Without it the laptop goes to
             sleep within half a minute.
+    Do:     add `lid-closed-with-monitors sleep`, save, plug a monitor and a
+            keyboard in and close the lid. Once the laptop sleeps, press a key
+            on that keyboard.
+    Expect: it goes to sleep some seconds after the lid closed. The key wakes
+            it, and it stays awake with the lid closed.
     Do:     press the power button. Where a click does nothing, hold it for
             about a second. Then `bachctl screens off`, and press it again.
     Expect: the menu to lock, log out, sleep, restart or shut down opens. The

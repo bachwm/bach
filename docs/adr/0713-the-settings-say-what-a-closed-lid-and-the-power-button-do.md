@@ -1,6 +1,6 @@
 # 0713: The settings say what a closed lid and the power button do
 
-Status: Accepted, partly superseded by 0720 (rule 2 for the button: without a setting the menu opens). Supersedes in part 0500.
+Status: Accepted, partly superseded by 0720 (rule 2 for the button: without a setting the menu opens) and 0721 (rules 1, 2 and 5: a third setting says what the lid does beside another monitor). Supersedes in part 0500.
 
 ## Context
 

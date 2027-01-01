@@ -2869,22 +2869,28 @@ fn a_closed_lid_makes_the_panel_dark_or_leaves_it_lit_when_it_is_alone() {
 #[test]
 fn a_closed_lid_and_the_power_button_do_what_their_settings_say() {
     let settings = |text: &str| read(format!("version 1\n{text}\n").as_bytes()).unwrap();
-    let none = settings("");
-    assert_eq!(
-        (none.lid_closed_on_battery, none.lid_closed_on_charger),
-        (None, None)
-    );
-    assert_eq!(none.power_button, None);
+    let lids = |text: &str| {
+        let settings = settings(text);
+        [
+            settings.lid_closed_on_battery,
+            settings.lid_closed_on_charger,
+            settings.lid_closed_with_monitors,
+        ]
+    };
+    assert_eq!(lids(""), [None; 3]);
+    assert_eq!(settings("").power_button, None);
     for (word, wanted) in [
         ("sleep", LidClosed::Sleep),
         ("stay-awake", LidClosed::StayAwake),
     ] {
-        let battery = settings(&format!("lid-closed-on-battery {word}"));
-        assert_eq!(battery.lid_closed_on_battery, Some(wanted));
-        assert_eq!(battery.lid_closed_on_charger, None);
-        let charger = settings(&format!("lid-closed-on-charger {word}"));
-        assert_eq!(charger.lid_closed_on_charger, Some(wanted));
-        assert_eq!(charger.lid_closed_on_battery, None);
+        for (at, when) in ["on-battery", "on-charger", "with-monitors"]
+            .iter()
+            .enumerate()
+        {
+            let mut only = [None; 3];
+            only[at] = Some(wanted);
+            assert_eq!(lids(&format!("lid-closed-{when} {word}")), only);
+        }
     }
     for (word, wanted) in [
         ("ask", PowerButton::Ask),
@@ -2901,6 +2907,7 @@ fn a_closed_lid_and_the_power_button_do_what_their_settings_say() {
     for (name, takes) in [
         ("lid-closed-on-battery", lid),
         ("lid-closed-on-charger", lid),
+        ("lid-closed-with-monitors", lid),
         ("power-button", button),
     ] {
         let value = name.len() + 2;
