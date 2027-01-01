@@ -21,7 +21,7 @@ const CHARGER: &str = "org.freedesktop.UPower";
 const CHARGER_PATH: &str = "/org/freedesktop/UPower";
 const DEVICE: &str = "org.freedesktop.UPower.Device";
 const MOST_DEVICES: usize = 64;
-const NOT_LIMITED: &str = "the charge of the battery is not limited";
+const LIMIT_STAYS: &str = "the charging limit stays as it is";
 const NOTICES: &str = "org.freedesktop.Notifications";
 const NOTICES_PATH: &str = "/org/freedesktop/Notifications";
 const ANSWER_WITHIN: Duration = Duration::from_secs(5);
@@ -228,7 +228,11 @@ impl Buses {
             can_be_limited(&bus).await
         });
         let batteries = batteries.map_err(because("UPower does not answer"))?;
-        Ok(batteries.into_iter().map(|(_, limit)| limit).next())
+        let limits = batteries.into_iter().map(|(_, limit)| limit);
+        Ok(limits.reduce(|all, next| Limit {
+            on: all.on && next.on,
+            at: all.at.filter(|at| next.at == Some(*at)),
+        }))
     }
 
     pub fn limits(&self, on: bool) -> Result<(), String> {
@@ -245,8 +249,8 @@ impl Buses {
             }
             all
         });
-        match batteries.map_err(because(NOT_LIMITED))? {
-            0 => Err(format!("{NOT_LIMITED}: UPower cannot do it here")),
+        match batteries.map_err(because(LIMIT_STAYS))? {
+            0 if on => Err(format!("{LIMIT_STAYS}: UPower cannot change it here")),
             _ => Ok(()),
         }
     }
@@ -339,9 +343,8 @@ async fn can_be_limited(bus: &Connection) -> zbus::Result<Vec<(OwnedObjectPath, 
                 "GetAll",
                 &(DEVICE,),
             )
-            .await;
-        let about = about.and_then(|about| about.body().deserialize::<Properties>());
-        let mut about = about.unwrap_or_default();
+            .await?;
+        let mut about: Properties = about.body().deserialize()?;
         let mut is = |name| {
             let is = about.remove(name).map(bool::try_from);
             is.is_some_and(|is| is == Ok(true))

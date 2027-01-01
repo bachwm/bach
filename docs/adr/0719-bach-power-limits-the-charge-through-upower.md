@@ -12,15 +12,15 @@ UPower, which most distributions install with their desktops, writes these files
 
 1. **One setting in `power.kdl`,** `charge-limit`, with `yes` or `no`. Without the line `bach-power` leaves the limit alone, because another program or the computer's own setup may have set one. There is no percentage to choose, since UPower takes none.
 2. **`bach-power` asks UPower** with `EnableChargeThreshold`, for every battery that feeds the computer and of which UPower says that it can be limited. `bach-power` writes no file of the system and has no list of computers of its own.
-3. **It asks when it starts and when the setting changes,** as for the power profile (ADR 0716), and never in between. A battery that is as the file wants it is not asked for again. When UPower refuses, `bach-power` writes the reason once and tries again every minute. With `manage no` it asks nothing.
+3. **It asks when it starts and when the setting changes,** as for the power profile (ADR 0716), and never in between. A battery that is as the file wants it is not asked for again. When UPower refuses, or leaves a question without an answer, `bach-power` writes the reason once and tries again every minute. The first question without an answer ends the try, because the warnings of the battery wait for it. With `manage no` it asks nothing.
 4. **`bach-power works` has two more lines** (ADR 0714):
 
    | Line | Answers |
    |---|---|
-   | `limit` | `on` or `off`; `none` when UPower finds no way to limit this battery; `no upower` when it does not answer |
-   | `limit-at` | the percentage at which charging stops, or `none` where UPower does not know it |
+   | `limit` | `on` when every battery that can be limited is, otherwise `off`; `none` when UPower finds no way to limit one; `no upower` when it does not answer |
+   | `limit-at` | the percentage at which charging stops, or `none` where UPower does not know it or two batteries differ |
 
-5. **The page "Power" has a cell for it,** "To 80%" or "Fully", with the number that UPower names. A computer whose battery cannot be limited does not show it. When UPower does not answer, the cell is grey and says so. `bachctl doctor` tells whether the charge is limited or could be, and warns when `power.kdl` limits it and it is not.
+5. **The page "Power" has a cell for it,** "To 80%" or "Fully", with the number that UPower names. A computer whose battery cannot be limited does not show it. When UPower does not answer, the cell is grey and says so. `bachctl doctor` tells whether the charge is limited or could be. It warns when that is not what `power.kdl` says, and when `power.kdl` says something and UPower does not answer.
 
 ## Consequences
 
