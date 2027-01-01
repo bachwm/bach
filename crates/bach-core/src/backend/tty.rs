@@ -58,7 +58,7 @@ use smithay::reexports::rustix::time::{ClockId, clock_gettime};
 use smithay::utils::{DeviceFd, Physical, Rectangle, Size, Transform};
 
 use crate::adapter::driver::{Display, Driver, LIT, UNSURE};
-use crate::adapter::{self, Answer, Clocks, Copied, Look, Picture, Request, Unlit};
+use crate::adapter::{self, Answer, CardId, Clocks, Copied, Look, Picture, Request, Socket, Unlit};
 use crate::backend::alarms::{Alarm, Alarms};
 use crate::backend::beneath::Beneath;
 use crate::backend::button::{Button, Deed, Press};
@@ -129,6 +129,7 @@ const NO_SUPPLY: &str =
     "Bach cannot tell whether the charger is in, so the screens go dark as with the charger";
 const STIRRED: &str = "a key, a button or the pointer was used";
 const PRESSED: &str = "the power button was pressed";
+const ONLY_CARD: CardId = CardId(1);
 const NOT_DONE: &str = "what the lid or the power button asked for did not happen";
 const NOT_QUIET: &str = "Bach cannot keep the text console beneath it from taking keys; where the system allows the SysRq keys, what is typed at the lock could stand there";
 const IDLE_TICK: Duration = Duration::from_secs(1);
@@ -877,7 +878,13 @@ pub fn run(
         ..Config::default()
     };
     let mut state = State {
-        driver: Driver::new(config, settings::grace(settings), layouts, Instant::now()),
+        driver: Driver::new(
+            config,
+            &[ONLY_CARD],
+            settings::grace(settings),
+            layouts,
+            Instant::now(),
+        ),
         card: Card {
             gpu: None,
             tell,
@@ -1095,6 +1102,7 @@ impl Display for Card {
             None => self
                 .quiet
                 .try_send(Answer {
+                    card: request.card,
                     scan: request.scan,
                     asked: request.asked,
                     probed_all: request.probe_all,
@@ -1108,7 +1116,7 @@ impl Display for Card {
         }
     }
 
-    fn owned(&mut self) -> bool {
+    fn owned(&mut self, _: CardId) -> bool {
         let Some(gpu) = &self.gpu else {
             return true;
         };
@@ -1118,7 +1126,7 @@ impl Display for Card {
         !matches!(asked, Err(refused) if refused.kind() == ErrorKind::PermissionDenied)
     }
 
-    fn reset(&mut self) -> Result<(), String> {
+    fn reset(&mut self, _: CardId) -> Result<(), String> {
         let pulse = self.pulse.clone();
         let _busy = pulse.busy(Doing::Resetting);
         if !self.seat_active {
@@ -1141,7 +1149,13 @@ impl Display for Card {
         Ok(())
     }
 
-    fn light(&mut self, connector: ConnectorId, crtc: CrtcId, mode: &DrmMode) -> Result<(), Unlit> {
+    fn light(
+        &mut self,
+        _: CardId,
+        connector: ConnectorId,
+        crtc: CrtcId,
+        mode: &DrmMode,
+    ) -> Result<(), Unlit> {
         let pulse = self.pulse.clone();
         let _busy = pulse.busy(Doing::Lighting);
         if self.gpu.is_none() {
@@ -1186,6 +1200,7 @@ impl Display for Card {
 
     fn fits_beside(
         &mut self,
+        _: CardId,
         (connector, crtc, mode): (ConnectorId, CrtcId, &DrmMode),
         (lit, held, lower): (ConnectorId, CrtcId, &DrmMode),
     ) -> Result<(), Unlit> {
@@ -1221,7 +1236,7 @@ impl Display for Card {
         )
     }
 
-    fn switch_off(&mut self, crtc: CrtcId) -> Result<(), String> {
+    fn switch_off(&mut self, _: CardId, crtc: CrtcId) -> Result<(), String> {
         let pulse = self.pulse.clone();
         let _busy = pulse.busy(Doing::SwitchingOff);
         let crtc: crtc::Handle = handle(crtc.0).ok_or("a CRTC without a number")?;
@@ -1253,7 +1268,7 @@ impl Display for Card {
         Ok(())
     }
 
-    fn drain(&mut self) -> bool {
+    fn drain(&mut self, _: CardId) -> bool {
         let pulse = self.pulse.clone();
         let _busy = pulse.busy(Doing::Looking);
         for _ in 0..DRAIN_READS {
@@ -1283,7 +1298,7 @@ impl Display for Card {
         false
     }
 
-    fn blocked(&self) -> Vec<u32> {
+    fn blocked(&self, _: CardId) -> Vec<u32> {
         self.frames.blocked()
     }
 
@@ -1295,28 +1310,28 @@ impl Display for Card {
         asleep_total(since_boot)
     }
 
-    fn placed(&mut self, places: &[(ConnectorId, PlaceId)]) {
+    fn placed(&mut self, places: &[(Socket, PlaceId)]) {
         self.places = places
             .iter()
-            .map(|(connector, place)| (connector.0, place.0))
+            .map(|(socket, place)| (socket.connector.0, place.0))
             .collect();
     }
 
-    fn turned(&mut self, turns: &[(ConnectorId, Turn)]) {
+    fn turned(&mut self, turns: &[(Socket, Turn)]) {
         self.turns = turns
             .iter()
-            .map(|(connector, turn)| (connector.0, *turn))
+            .map(|(socket, turn)| (socket.connector.0, *turn))
             .collect();
     }
 
-    fn flipped(&mut self, flips: &[ConnectorId]) {
-        self.flips = flips.iter().map(|connector| connector.0).collect();
+    fn flipped(&mut self, flips: &[Socket]) {
+        self.flips = flips.iter().map(|socket| socket.connector.0).collect();
     }
 
-    fn mirrored(&mut self, copies: &[(ConnectorId, Copied)]) {
+    fn mirrored(&mut self, copies: &[(Socket, Copied)]) {
         self.copies = copies
             .iter()
-            .map(|(connector, copied)| (connector.0, *copied))
+            .map(|(socket, copied)| (socket.connector.0, *copied))
             .collect();
     }
 
@@ -1664,7 +1679,7 @@ impl Card {
         self.screens.swap_remove(index);
         self.dark_after_change.insert(u32::from(crtc));
         self.frames.switched_off(u32::from(crtc));
-        self.drain();
+        self.drain(ONLY_CARD);
         let before = self.lit;
         let lit = match self.frames.light(u32::from(crtc)) {
             Ok(()) => {
@@ -3174,18 +3189,18 @@ impl State {
         let mut changes = Vec::new();
         let mut refused = None;
         for ask in &asked.heads {
-            let connector = self
+            let socket = self
                 .driver
                 .called()
                 .iter()
                 .find(|(_, called)| called.port == ask.port)
-                .map(|(connector, _)| *connector);
+                .map(|(socket, _)| *socket);
             let shown = heads
                 .iter()
                 .find(|head| head.port == ask.port)
                 .and_then(|head| head.shown);
-            match (connector, wayland::settings_wished(shown, ask.wish)) {
-                (Some(connector), Ok(settings)) => changes.push((connector, settings)),
+            match (socket, wayland::settings_wished(shown, ask.wish)) {
+                (Some(socket), Ok(settings)) => changes.push((socket, settings)),
                 (None, _) => refused = Some(format!("{} is not plugged in", ask.port)),
                 (_, Err(why)) => refused = Some(why),
             }
@@ -3213,7 +3228,7 @@ impl State {
         self.driver
             .called()
             .iter()
-            .map(|(connector, called)| {
+            .map(|(socket, called)| {
                 let shown = lit
                     .iter()
                     .find(|lit| lit.port == called.port)
@@ -3228,7 +3243,7 @@ impl State {
                         turn: lit.turn,
                         flipped: lit.flipped,
                     })
-                    .or_else(|| self.mirror_shown(connector.0));
+                    .or_else(|| self.mirror_shown(socket.connector.0));
                 wayland::Head {
                     port: called.port.clone(),
                     called: called.name.clone(),
@@ -3237,7 +3252,7 @@ impl State {
                         .map_or((0, 0), |size| (size.width, size.height)),
                     modes: self
                         .driver
-                        .modes_of(*connector)
+                        .modes_of(*socket)
                         .iter()
                         .map(|mode| wayland::HeadMode {
                             width: i32::try_from(mode.width).unwrap_or(0),
@@ -3306,7 +3321,9 @@ impl State {
                     .screens
                     .iter()
                     .find(|screen| u32::from(screen.connector) == connector)?;
-                let (_, named) = called.iter().find(|(id, _)| id.0 == connector)?;
+                let (_, named) = called
+                    .iter()
+                    .find(|(socket, _)| socket.connector.0 == connector)?;
                 let scale = looks
                     .iter()
                     .find(|(place, _)| *place == spot.place)
@@ -3638,13 +3655,13 @@ impl State {
         self.card.dark_after_change.clear();
         self.card.frames = Frames::default();
         let now = Instant::now();
-        self.driver.card_replaced(&mut self.card, now);
+        self.driver.card_replaced(&mut self.card, ONLY_CARD, now);
         self.hears_of_a_plug();
     }
 
     fn hears_of_a_plug(&mut self) {
         let now = Instant::now();
-        self.driver.hotplug(now);
+        self.driver.hotplug(ONLY_CARD, now);
         self.lid.waits_for_a_monitor(now);
     }
 
@@ -3879,11 +3896,11 @@ impl State {
         self.driver.tick(&mut self.card, now);
         self.tells_the_login();
         self.tells_presented();
-        if !self.driver.draws() {
+        if !self.driver.draws(ONLY_CARD) {
             return;
         }
         for crtc in std::mem::take(&mut self.card.dark_after_change) {
-            if self.driver.lost(CrtcId(crtc), now) {
+            if self.driver.lost(ONLY_CARD, CrtcId(crtc), now) {
                 self.card.note(&format!(
                     "the screen on CRTC {crtc} is dark since its new mode failed; it is set up again"
                 ));
@@ -3899,7 +3916,7 @@ impl State {
             match tick {
                 Some((Tick::Draw, _, _)) => self.render(index),
                 Some((Tick::Stall, frames, crtc)) => {
-                    let drained = self.card.drain();
+                    let drained = self.card.drain(ONLY_CARD);
                     let now = Instant::now();
                     if self
                         .card
@@ -3932,9 +3949,9 @@ impl State {
                         .is_some_and(|screen| screen.pacer.switching());
                     let crtc = CrtcId(u32::from(crtc));
                     let taken = if lost {
-                        self.driver.lost(crtc, now)
+                        self.driver.lost(ONLY_CARD, crtc, now)
                     } else {
-                        self.driver.stalled(crtc, now)
+                        self.driver.stalled(ONLY_CARD, crtc, now)
                     };
                     let next = if taken {
                         "it is switched off and set up again"
@@ -3960,7 +3977,7 @@ impl State {
     fn render(&mut self, index: usize) {
         self.sleep_follows();
         let now = Instant::now();
-        if !self.driver.draws()
+        if !self.driver.draws(ONLY_CARD)
             || !self.card.active()
             || self.card.holding.holds_frames(self.driver.due(now))
             || self.card.switching_beside(index, now)
@@ -4413,7 +4430,7 @@ impl State {
 
     fn frame_failed(&mut self, index: usize, error: String) {
         self.motion_ends();
-        let owned = self.card.owned();
+        let owned = self.card.owned(ONLY_CARD);
         let card = &mut self.card;
         let Some(screen) = card.screens.get_mut(index) else {
             return;
@@ -4427,12 +4444,12 @@ impl State {
             screen.pacer.refused_by_the_seat(now);
             false
         };
-        if counted && self.driver.failing(crtc, now, &error) {
+        if counted && self.driver.failing(ONLY_CARD, crtc, now, &error) {
             screen.pacer.give_up();
             let connector = u32::from(screen.connector);
             card.note(&flip::kept_failing(index + 1, connector, &error));
         }
-        self.driver.doubt_as(card, now, error, owned);
+        self.driver.doubt_as(card, ONLY_CARD, now, error, owned);
     }
 
     fn look_at_kept_frames(&mut self) {
@@ -4465,7 +4482,7 @@ impl State {
     }
 
     fn hand_over_drawn(&mut self, now: Instant) -> bool {
-        let ours = self.driver.draws() && self.card.active();
+        let ours = self.driver.draws(ONLY_CARD) && self.card.active();
         let due = self.driver.due(now);
         let lock = self.card.lock.number();
         let mut too_long = false;
@@ -4597,7 +4614,7 @@ impl State {
             if matches!(screen.surface, Buffers::Gbm(_))
                 && self
                     .driver
-                    .failing(CrtcId(u32::from(screen.crtc)), now, why)
+                    .failing(ONLY_CARD, CrtcId(u32::from(screen.crtc)), now, why)
             {
                 screen.pacer.give_up();
             }
@@ -5112,7 +5129,7 @@ impl State {
                 .called()
                 .iter()
                 .find(|(_, called)| Some(&called.port) == monitor.port.as_ref())
-                .and_then(|(connector, _)| card.copies.get(&connector.0))
+                .and_then(|(socket, _)| card.copies.get(&socket.connector.0))
                 .and_then(|copied| self.driver.number_of(copied.place.0));
             monitor.shows = heads
                 .iter()
