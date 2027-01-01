@@ -209,8 +209,6 @@ fn the_template_of_wm_kdl_shows_everything_a_rule_can_say() {
             pin,
             focus,
             remember,
-            swallow,
-            swallowed,
         } = wanted;
         let Looks {
             border,
@@ -235,8 +233,6 @@ fn the_template_of_wm_kdl_shows_everything_a_rule_can_say() {
             pin.is_some(),
             focus.is_some(),
             remember.is_some(),
-            swallow.is_some(),
-            swallowed.is_some(),
             border.is_some(),
             corners.is_some(),
             shadow.is_some(),
@@ -260,8 +256,6 @@ fn the_template_of_wm_kdl_shows_everything_a_rule_can_say() {
         "pin",
         "focus",
         "remember",
-        "swallow",
-        "swallowed",
         "border",
         "corners",
         "shadow",
@@ -270,7 +264,7 @@ fn the_template_of_wm_kdl_shows_everything_a_rule_can_say() {
         "dim",
         "blur",
     ];
-    shows(&std::array::from_fn::<_, 22, _>(|at| (names[at], seen[at])));
+    shows(&std::array::from_fn::<_, 20, _>(|at| (names[at], seen[at])));
     says(
         WM,
         ["position center", "left=", "right=", "top=", "bottom="],

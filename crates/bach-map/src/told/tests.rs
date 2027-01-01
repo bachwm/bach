@@ -2,8 +2,7 @@ use super::*;
 
 const LINE: &str = r##"{"windows":[
 {"id":7,"workspace":3,"focused":true,"urgent":false,"floating":false,"fullscreen":false,"maximized":false,"rect":{"x":-20,"y":40,"width":600,"height":500}},
-{"id":8,"app_id":"kitty","title":"vim notes","process":77,"workspace":4,"focused":false,"urgent":true,"behind":null,"rect":null,"spot":{"x":5,"y":6,"width":7,"height":8}},
-{"id":11,"app_id":"foot","workspace":4,"behind":8,"rect":null,"spot":{"x":5,"y":6,"width":7,"height":8}},
+{"id":8,"app_id":"kitty","title":"vim notes","process":77,"workspace":4,"focused":false,"urgent":true,"rect":null,"spot":{"x":5,"y":6,"width":7,"height":8}},
 {"id":null,"workspace":3,"rect":{"x":0,"y":0,"width":1,"height":1}},
 {"id":9,"workspace":null,"rect":{"x":0,"y":0,"width":1,"height":1}},
 {"id":10,"workspace":3,"urgent":true,"floating":true,"maximized":true,"rect":{"x":1,"y":2,"width":3,"height":4},"stack":5}],

@@ -1,6 +1,6 @@
 # 0271: Window rules in wm.kdl
 
-Status: Accepted; 0311 adds a scratchpad to the places of rule 5; 0312 closes the gap about a still pointer in the consequences; 0314 adds `swallow` and `swallowed`
+Status: Accepted; 0311 adds a scratchpad to the places of rule 5; 0312 closes the gap about a still pointer in the consequences; 0314 added `swallow` and `swallowed`, which 0750 takes away
 
 ## Context
 

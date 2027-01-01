@@ -563,12 +563,6 @@ impl Dwindle {
             .is_some_and(|root| root.flip_parent_of(window))
     }
 
-    pub fn hand_over(&mut self, old: WindowId, new: WindowId) {
-        if let Some(root) = self.root.as_mut().filter(|root| !root.contains(new)) {
-            root.swap(old, new);
-        }
-    }
-
     pub fn swap(&mut self, a: WindowId, b: WindowId) {
         if a != b
             && self.contains(a)

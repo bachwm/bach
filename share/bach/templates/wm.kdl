@@ -329,20 +329,6 @@ version 1
     remember yes
 }
 
-// A terminal that makes room: a film started in it takes its place until it
-// ends. `swallow` is for the terminal, `swallowed no` for apps that shall never
-// do that. Example:
-
-/-rule {
-    match app-id="kitty"
-    swallow yes
-}
-
-/-rule {
-    match app-id="firefox"
-    swallowed no
-}
-
 // Looks for certain windows: `border`, `corners`, `shadow`, `glow`, `opacity`,
 // `dim` and `blur`, written as above. What you leave out stays as it is for all
 // windows, with one exception: `focused` without `focused-to` is one plain
@@ -453,7 +439,6 @@ version 1
 //   flip-split                    side by side or one above the other (dwindle)
 //   swap-master                   swap it with the big one (master)
 //   layout dwindle                or master or scrolling, for this workspace
-//   unswallow                     bring back the terminal behind an app
 //
 //   send-to-scratchpad "notes"    put the window away; the name can be left out
 //   scratchpad "notes"            bring it back, or put it away again
@@ -580,7 +565,6 @@ version 1
     /-bind "Mod+Print" run "sh" "-c" "exec bachctl screenshot ~/pictures"
     /-bind "Mod+grave" scratchpad "notes"
     /-bind "Mod+n" name-workspace "mail"
-    /-bind "Mod+Shift+u" unswallow
     /-bind "Mod+Ctrl+Tab" workspace next
     /-bind "Mod+F1" focus-window 1
 

@@ -16,7 +16,6 @@ mod places;
 pub mod rules;
 pub mod state;
 pub mod strip;
-mod swallow;
 mod swiping;
 mod switch;
 pub mod tags;
@@ -518,9 +517,6 @@ struct Window {
     pad: Option<String>,
     x11: bool,
     process: Option<u32>,
-    started_by: Vec<u32>,
-    behind: Option<WindowId>,
-    swallows: bool,
     at_startup: bool,
     look: Option<Look>,
     floating: bool,
@@ -957,7 +953,6 @@ impl Wm {
                 pin_waits: window.pin_waits,
                 chosen: window.chosen,
                 at_startup: window.at_startup,
-                swallows: window.swallows,
             };
             if let Some(number) = number(*id)
                 && flags != note::Flags::default()
@@ -979,9 +974,6 @@ impl Wm {
             if let (Some(number), Some(pad)) = (number(*id), &window.pad) {
                 snapshot.pads.push((number, pad.clone()));
             }
-            if let (Some(own), Some(front)) = (number(*id), window.behind.and_then(number)) {
-                snapshot.behind.push((own, front));
-            }
         }
         snapshot.stowed = self
             .shelf
@@ -995,9 +987,6 @@ impl Wm {
         if self.windows.values().any(Window::has_a_spot) {
             return Asked::new();
         }
-        let mut snapshot = snapshot;
-        let open: BTreeSet<u64> = self.windows.values().filter_map(|one| one.number).collect();
-        snapshot.fronts_give_back(&open);
         self.previous = snapshot.previous;
         let mut waiting: BTreeMap<u64, WindowId> = self
             .windows
@@ -1117,7 +1106,6 @@ impl Wm {
                     .map(|pad| (*pad).clone());
                 window.chosen = wanted.chosen;
                 window.at_startup = wanted.at_startup;
-                window.swallows = wanted.swallows;
                 window.remembered = numbers
                     .get(id)
                     .and_then(|number| remembered.get(number))
@@ -1182,7 +1170,6 @@ impl Wm {
                 .then(|| spots.get(number).copied().unwrap_or(FIRST_SPOT));
             window.chosen = wanted.chosen;
             window.at_startup = wanted.at_startup;
-            window.swallows = wanted.swallows;
             window.remembered = remembered.get(number).map(|whose| (*whose).clone());
             window.look = None;
             window.fake_fullscreen =
@@ -1192,35 +1179,6 @@ impl Wm {
             window.asked_fullscreen = None;
             window.asked_maximized = None;
             self.shelf.push(id);
-        }
-        for (number, front) in &snapshot.behind {
-            let front = self
-                .windows
-                .iter()
-                .find(|(_, window)| {
-                    window.number == Some(*front) && (window.placed || window.stowed)
-                })
-                .map(|(id, _)| *id)
-                .filter(|front| self.behind(*front).is_none());
-            let (Some(front), Some(id)) = (front, waiting.get(number).copied()) else {
-                continue;
-            };
-            let Some(window) = self.windows.get_mut(&id) else {
-                continue;
-            };
-            waiting.remove(number);
-            let wanted = flags.get(number).copied().unwrap_or_default();
-            window.behind = Some(front);
-            window.chosen = wanted.chosen;
-            window.at_startup = wanted.at_startup;
-            window.swallows = wanted.swallows;
-            window.remembered = remembered.get(number).map(|whose| (*whose).clone());
-            window.look = None;
-            let stays = window.asked_fullscreen.take() != Some(false);
-            window.fake_fullscreen = wanted.fake_fullscreen && stays;
-            window.fullscreen = wanted.fullscreen && stays;
-            window.maximized = wanted.maximized && window.asked_maximized.take() != Some(false);
-            self.asks_with_front(id);
         }
         self.left_in = snapshot.left_in;
         self.adrift = snapshot.adrift.into_iter().collect();
@@ -1354,6 +1312,12 @@ impl Wm {
         });
     }
 
+    pub fn window_process(&mut self, id: WindowId, process: u32) {
+        if let Some(window) = self.windows.get_mut(&id) {
+            window.process = Some(process);
+        }
+    }
+
     pub fn window_parent(&mut self, id: WindowId, parent: Option<WindowId>) {
         let parent = parent.filter(|parent| *parent != id);
         let Some(window) = self.windows.get_mut(&id) else {
@@ -1415,7 +1379,6 @@ impl Wm {
     fn window_goes(&mut self, id: WindowId) {
         self.switch_ends();
         let passes = self.passed == Some(self.passes());
-        self.give_back(id);
         let Some(window) = self.windows.remove(&id) else {
             return;
         };
@@ -1458,8 +1421,6 @@ impl Wm {
         }
         if window.placed {
             self.set_fullscreen(id, on);
-        } else if window.behind.is_some() {
-            window.fullscreen &= on;
         } else if !window.has_a_spot() {
             window.fullscreen = on;
             window.asked_fullscreen = Some(on);
@@ -1473,8 +1434,6 @@ impl Wm {
         };
         if window.placed {
             self.set_maximized(id, on);
-        } else if window.behind.is_some() {
-            window.maximized &= on;
         } else if !window.has_a_spot() {
             window.maximized = on;
             window.asked_maximized = Some(on);
@@ -1490,8 +1449,6 @@ impl Wm {
     }
 
     pub fn activation_requested(&mut self, id: WindowId, trusted: bool) {
-        let asks = id;
-        let id = self.in_front_of(id);
         let Some(window) = self.windows.get_mut(&id) else {
             return;
         };
@@ -1514,12 +1471,9 @@ impl Wm {
                 return;
             }
             self.asks = self.asks.saturating_add(1);
-            for id in BTreeSet::from([id, asks]) {
-                self.asks_while_switching(id);
-                if let Some(window) = self.windows.get_mut(&id) {
-                    window.urgent |= !focused;
-                    window.asked = self.asks;
-                }
+            if let Some(window) = self.windows.get_mut(&id) {
+                window.urgent |= !focused;
+                window.asked = self.asks;
             }
             return;
         }
@@ -1923,11 +1877,8 @@ impl Wm {
             self.default_sent = self.focused_output;
             plan.default_output = self.focused_output;
         }
-        let behind = focus.and_then(|id| self.behind(id));
-        for id in focus.into_iter().chain(behind) {
-            if let Some(window) = self.windows.get_mut(&id) {
-                window.urgent = false;
-            }
+        if let Some(window) = focus.and_then(|id| self.windows.get_mut(&id)) {
+            window.urgent = false;
         }
         let bindings = &self.settings.bindings;
         let wanted: BTreeSet<BindingId> = match self.is_open() {
@@ -2219,15 +2170,6 @@ impl Wm {
             {
                 return Some(format!("{id:?} keeps a look its rules no longer give"));
             }
-            if let Some(front) = window.behind {
-                let stands = |front: &Window| front.placed || front.stowed;
-                let fine = !stands(window)
-                    && self.windows.get(&front).is_some_and(stands)
-                    && self.behind(front) == Some(*id);
-                if !fine {
-                    return Some(format!("{id:?} is not behind the window that swallowed it"));
-                }
-            }
             let shelved = self.shelf.iter().filter(|other| *other == id).count();
             if shelved != usize::from(window.stowed) || (window.stowed && window.placed) {
                 return Some(format!(
@@ -2242,7 +2184,7 @@ impl Wm {
             let left_behind = window.stowed
                 && !window.chosen
                 && self
-                    .stands_over(*id)
+                    .parent_of(*id)
                     .and_then(|parent| self.windows.get(&parent))
                     .is_some_and(|parent| parent.placed);
             if left_behind {
@@ -2531,20 +2473,13 @@ impl Wm {
                     }
                 }
             }
-            Action::Unswallow => {
-                if let Some(id) = focused {
-                    self.unswallow(id);
-                }
-            }
             Action::NameWorkspace(name) => self.name_by_hand(&name),
             Action::FocusUrgent => {
                 let urgent = self
                     .windows
                     .iter()
                     .filter(|(id, window)| {
-                        window.has_a_spot()
-                            && window.urgent
-                            && Some(self.in_front_of(**id)) != focused
+                        window.has_a_spot() && window.urgent && Some(**id) != focused
                     })
                     .max_by_key(|(_, window)| window.asked)
                     .map(|(id, _)| *id);
@@ -2658,8 +2593,12 @@ impl Wm {
             .map(|(id, _)| *id)
     }
 
+    pub(crate) fn parent_of(&self, id: WindowId) -> Option<WindowId> {
+        self.windows.get(&id)?.parent
+    }
+
     fn parent_workspace(&self, id: WindowId) -> Option<u32> {
-        self.stands_over(id)
+        self.parent_of(id)
             .and_then(|parent| self.window_workspace(parent))
     }
 
@@ -3672,7 +3611,7 @@ impl Wm {
             .filter(|(id, window)| {
                 let joins = window.stands_by_itself()
                     && self
-                        .stands_over(**id)
+                        .parent_of(**id)
                         .is_some_and(|parent| window.pad.is_some() || new(&parent));
                 joins || new(id)
             })
@@ -3691,13 +3630,10 @@ impl Wm {
             };
             let wanted = self.wanted_at_first(window);
             let (parent, activate) = (window.parent, window.activate);
-            if let Some(window) = self.windows.get_mut(&id) {
-                window.swallows = wanted.swallow == Some(true);
-            }
             if self.opens_quietly(id) {
                 self.summoned.retain(|other| *other != Summoned::New(id));
             }
-            let stands = self.stands_over(id);
+            let stands = self.parent_of(id);
             if let Some(parent) = stands.filter(|parent| self.is_stowed(*parent)) {
                 if activate && wanted.focus != Some(false) {
                     let mut later = self.summoned.clone();
@@ -3713,10 +3649,6 @@ impl Wm {
             }
             if let (None, Some(Place::Scratchpad(pad))) = (parent, &wanted.place) {
                 self.open_in_pad(id, pad.clone(), &wanted);
-                continue;
-            }
-            if let Some(back) = self.swallower_of(id, &wanted) {
-                self.swallow(back, id, &wanted);
                 continue;
             }
             let quiet = wanted.focus == Some(false);
@@ -3861,7 +3793,7 @@ impl Wm {
             let mut next = Some(*id);
             while let Some(id) = next.filter(|id| left.remove(id)) {
                 line.push(id);
-                next = self.stands_over(id);
+                next = self.parent_of(id);
             }
             order.extend(line.into_iter().rev());
         }
@@ -3993,7 +3925,7 @@ impl Wm {
                     rect
                 }
                 None => {
-                    let parent = self.stands_over(id);
+                    let parent = self.parent_of(id);
                     if parent.is_none_or(|parent| !unsure.contains(&parent)) {
                         unsure.remove(&id);
                     }
@@ -4182,7 +4114,7 @@ impl Wm {
     fn dialogs_over_parents(&self, layers: &[WindowId]) -> Vec<WindowId> {
         let mut dialogs: BTreeMap<WindowId, Vec<WindowId>> = BTreeMap::new();
         for id in layers {
-            if let Some(parent) = self.stands_over(*id) {
+            if let Some(parent) = self.parent_of(*id) {
                 dialogs.entry(parent).or_default().push(*id);
             }
         }
@@ -4236,7 +4168,6 @@ fn takes_from_the_hand(action: &Action) -> bool {
             | Action::SendToScratchpad(_)
             | Action::SwapMaster
             | Action::NextWidth
-            | Action::Unswallow
     )
 }
 

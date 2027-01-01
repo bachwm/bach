@@ -1,6 +1,6 @@
 # 0314: Window swallowing
 
-Status: Accepted
+Status: Superseded by 0750, apart from rule 1
 
 ## Context
 

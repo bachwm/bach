@@ -4,6 +4,7 @@ Newest version first. New settings are named, because an older Bach does not kno
 
 ## Not released yet
 
+- A terminal no longer makes room for an app that you start in it. The lines `swallow` and `swallowed` of a rule, the action `unswallow` and `behind` in the answers of `bach-wm msg` are gone. If your `wm.kdl` has one of them, take it out, because Bach does not read a file with a word that it does not know.
 - Closing the lid can also put a laptop to sleep while another monitor is plugged in. The new setting `lid-closed-with-monitors` in `config.kdl` says so, and the page "Power" of the settings window has it too. By itself the laptop stays awake there, as before.
 
 ## 0.3.0

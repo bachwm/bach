@@ -4,7 +4,6 @@ pub mod json;
 pub mod kept;
 mod labels;
 mod later;
-mod lineage;
 pub mod naming;
 pub mod protocol;
 pub mod reload;

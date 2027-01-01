@@ -218,7 +218,7 @@ const SWIPES_DIFFER: &str =
 const WORKSPACE_SWIPE_TAKES: &str = "`workspace-swipe` takes the number of fingers, 3 or 4, or the word `off`, as in `workspace-swipe 3`";
 const RULE_BLOCK: &str =
     "`rule` takes a block and no value, as in `rule { match app-id=\"mpv\"; float yes; }`";
-const RULE_HOLDS: &str = "a `rule` block holds `match`, `exclude`, `float`, `size`, `position`, `workspace`, `monitor`, `scratchpad`, `fullscreen`, `maximize`, `pin`, `focus`, `remember`, `swallow`, `swallowed`, `border`, `corners`, `shadow`, `glow`, `opacity`, `dim` and `blur`";
+const RULE_HOLDS: &str = "a `rule` block holds `match`, `exclude`, `float`, `size`, `position`, `workspace`, `monitor`, `scratchpad`, `fullscreen`, `maximize`, `pin`, `focus`, `remember`, `border`, `corners`, `shadow`, `glow`, `opacity`, `dim` and `blur`";
 const MATCH_TAKES: &str = "`match` and `exclude` take one or more of `app-id=` and `title=`, each a pattern in quotes of at most 256 bytes in which `*` stands for any text and `?` for any one character, `window=`, one of the words `dialog` and `main`, and `x11=` and `at-startup=`, each one of the words `yes` and `no`, as in `match app-id=\"firefox\" title=\"*Picture*\"`";
 const SIZE_TAKES: &str = "`size` takes `width=` and `height=`, each a whole number from 1 to 16384 or a share of the screen from \"1%\" to \"100%\" in quotes, as in `size width=800 height=\"50%\"`";
 const POSITION_TAKES: &str = "`position` takes the word `center`, or `left=` or `right=` and `top=` or `bottom=`, each a whole number from 0 to 16384 that says how far from that edge of the screen, as in `position right=20 bottom=20`; one of the two may be left out, and the window is then in the middle that way";
@@ -231,7 +231,7 @@ const NO_DEFAULT_KEYS_TAKES: &str = "`no-default-keys` takes no value and no blo
 const KEYS_TAKE: &str = "a key is written as modifiers and one key name joined with `+`, in quotes, as in \"Mod+Shift+h\" or \"XF86AudioMute\": the modifiers are `Mod` (the `modifier` setting), `Super`, `Shift`, `Ctrl` and `Alt`, each at most once, and the key is a lower-case letter, a digit, F1 to F24 or an XKB name such as `Return`, `space`, `semicolon` or `Left`";
 const WHILE_LOCKED_KEYS: &str = "`while-locked=yes` works only with the keys for volume, sound, media and brightness, such as `XF86AudioMute` and `XF86MonBrightnessUp`: every other key belongs to the lock screen while the session is locked";
 const WHILE_LOCKED_RUNS: &str = "`while-locked=yes` works only with the action `run`: nothing else can be done with a window while the session is locked";
-const ACTIONS: &str = "`run`, `close`, `kill`, `focus`, `move`, `workspace`, `send-to-workspace`, `move-workspace`, `previous-workspace`, `switch-window`, `send-to-scratchpad`, `scratchpad`, `fullscreen`, `fake-fullscreen`, `maximize`, `pin`, `unswallow`, `name-workspace`, `focus-urgent`, `focus-window`, `float`, `focus-layer`, `flip-split`, `layout`, `swap-master`, `next-width`, `center-window`, `overview`, `search`, `mode` and `resize`";
+const ACTIONS: &str = "`run`, `close`, `kill`, `focus`, `move`, `workspace`, `send-to-workspace`, `move-workspace`, `previous-workspace`, `switch-window`, `send-to-scratchpad`, `scratchpad`, `fullscreen`, `fake-fullscreen`, `maximize`, `pin`, `name-workspace`, `focus-urgent`, `focus-window`, `float`, `focus-layer`, `flip-split`, `layout`, `swap-master`, `next-width`, `center-window`, `overview`, `search`, `mode` and `resize`";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Modifier {
@@ -367,7 +367,6 @@ pub enum Action {
     FakeFullscreen,
     Maximize,
     Pin,
-    Unswallow,
     NameWorkspace(String),
     FocusUrgent,
     FocusWindow(u64),
@@ -629,8 +628,6 @@ pub struct Wanted {
     pub pin: Option<bool>,
     pub focus: Option<bool>,
     pub remember: Option<bool>,
-    pub swallow: Option<bool>,
-    pub swallowed: Option<bool>,
 }
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
@@ -1511,8 +1508,6 @@ fn rule(node: &Node, errors: &mut Errors<'_>) -> Rule {
             "pin" => wanted.pin = yes_or_no(child, errors),
             "focus" => wanted.focus = yes_or_no(child, errors),
             "remember" => wanted.remember = yes_or_no(child, errors),
-            "swallow" => wanted.swallow = yes_or_no(child, errors),
-            "swallowed" => wanted.swallowed = yes_or_no(child, errors),
             "size" => wanted.size = size(child, errors),
             "position" => wanted.position = position(child, errors),
             "workspace" => {
@@ -1667,7 +1662,6 @@ fn action_named(name: &str, rest: &[&Value], written: Written) -> Result<Action,
         "fake-fullscreen" => none(Action::FakeFullscreen),
         "maximize" => none(Action::Maximize),
         "pin" => none(Action::Pin),
-        "unswallow" => none(Action::Unswallow),
         "name-workspace" => match rest {
             [] => Ok(Action::NameWorkspace(String::new())),
             [Value::Text(text)] if (1..=MAX_WORKSPACE_NAME_BYTES).contains(&text.len()) => {

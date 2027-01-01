@@ -181,7 +181,7 @@ fn written(state: &State) -> Answer {
         let here = state
             .windows
             .iter()
-            .filter(|window| window.workspace == Some(workspace.number) && window.behind.is_none());
+            .filter(|window| window.workspace == Some(workspace.number));
         for window in here {
             let marks = marks(&[
                 (window.focused, "focused"),

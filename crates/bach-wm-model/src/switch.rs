@@ -185,7 +185,7 @@ impl Wm {
     }
 
     pub(crate) fn can_come_up(&self, id: WindowId) -> bool {
-        let window = self.windows.get(&self.in_front_of(id));
+        let window = self.windows.get(&id);
         window.is_some_and(|window| window.stowed || self.can_be_seen(window.workspace))
     }
 

@@ -133,9 +133,6 @@ fn text(value: &Value, name: &str) -> Option<String> {
 }
 
 fn tenant(value: &Value) -> Option<Tenant> {
-    if value.get("behind").is_some_and(|front| !front.is_null()) {
-        return None;
-    }
     Some(Tenant {
         id: value.get("id")?.as_u64()?,
         workspace: value.get("workspace")?.as_u64()?,

@@ -74,7 +74,6 @@ W3 and W5 can run beside W2. The order of W5 and W6 is fixed because animations 
 
 - i3's scratchpad and named scratchpads.
 - Simple alt-tab, jump to the urgent window, picture-in-picture by rule.
-- Window swallowing: a terminal that starts a graphical app gives its tile to that app; a setting and a rule say which apps swallow.
 - Three-finger swipe up and down between workspaces and to the side along the strip of the scrolling layout, following the fingers (M7 step 8, ADR 0432); other gestures can be set up.
 - An overview of all workspaces, small and live, one above the other, by a key or four fingers (ADR 0439, 0440), with the number and the name of each workspace, the icon and the name of each app, and a frame around what the screen shows of a row (ADR 0441, 0442), typing to find a window (ADR 0443), an empty workspace at the end of each screen (ADR 0444), and windows that the mouse drags from one workspace to another, to any place there (ADR 0445).
 - A small map of the workspace in the bar, for all three layouts: a plug-in for waybar that uses `bach-wm msg` alone (ADR 0434).

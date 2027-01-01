@@ -34,10 +34,6 @@ fn window(app_id: &str, workspace: u32) -> WindowState {
 fn state(app_ids: &[&str]) -> State {
     let mut windows: Vec<WindowState> = app_ids.iter().map(|app_id| window(app_id, 2)).collect();
     windows.push(WindowState {
-        behind: Some(7),
-        ..window("hidden", 2)
-    });
-    windows.push(WindowState {
         workspace: None,
         ..window("away", 2)
     });

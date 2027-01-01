@@ -20,7 +20,6 @@ pub struct WindowState {
     pub title: String,
     pub workspace: Option<u32>,
     pub scratchpad: Option<String>,
-    pub behind: Option<u64>,
     pub monitor: Option<String>,
     pub rect: Option<Rect>,
     pub spot: Option<Rect>,
@@ -122,9 +121,7 @@ impl Wm {
             .iter()
             .filter(|(_, window)| window.has_a_spot())
             .map(|(id, window)| {
-                let front = window.behind.and_then(|front| self.windows.get(&front));
-                let stands = front.unwrap_or(window);
-                let workspace = stands.placed.then_some(stands.workspace);
+                let workspace = window.placed.then_some(window.workspace);
                 let shown = self.visible(*id);
                 let place = spots.get(id);
                 let stands_at = |place: &Placement| {
@@ -144,8 +141,7 @@ impl Wm {
                     app_id: window.app_id.clone().unwrap_or_default(),
                     title: window.title.clone().unwrap_or_default(),
                     workspace,
-                    scratchpad: stands.pad.clone(),
-                    behind: self.number(window.behind),
+                    scratchpad: window.pad.clone(),
                     monitor: workspace
                         .and_then(|number| self.monitor_of(number))
                         .and_then(Output::name),
@@ -176,9 +172,9 @@ impl Wm {
             .iter()
             .map(|(number, workspace)| {
                 let here = || {
-                    windows.iter().filter(|window| {
-                        window.workspace == Some(*number) && window.behind.is_none()
-                    })
+                    windows
+                        .iter()
+                        .filter(|window| window.workspace == Some(*number))
                 };
                 let monitor = self.monitor_of(*number);
                 WorkspaceState {

@@ -47,8 +47,6 @@ fn then(before: Wanted, later: &Wanted) -> Wanted {
         pin: later.pin.or(before.pin),
         focus: later.focus.or(before.focus),
         remember: later.remember.or(before.remember),
-        swallow: later.swallow.or(before.swallow),
-        swallowed: later.swallowed.or(before.swallowed),
     }
 }
 

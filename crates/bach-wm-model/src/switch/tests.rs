@@ -813,34 +813,27 @@ fn quiet_log(wm: &mut Wm, wanted: Wanted) {
 fn log_opens(wm: &mut Wm, id: u64) {
     wm.window_opened(w(id));
     wm.window_app_id(w(id), Some("log".to_string()));
-    wm.window_process(w(id), 21, vec![20]);
     wm.window_identified(w(id), id + 100);
     round(wm);
 }
 
 #[test]
 fn a_window_passed_by_the_mouse_was_not_used_when_an_app_opens_big_and_quietly_in_sight() {
-    for (fullscreen, swallowed) in [(true, false), (false, false), (true, true), (false, true)] {
+    for fullscreen in [true, false] {
         let mut wm = on_two_screens();
-        let place = (!swallowed).then_some(Place::Workspace(1));
         let wanted = Wanted {
-            place,
+            place: Some(Place::Workspace(1)),
             fullscreen: Some(fullscreen),
             maximize: Some(!fullscreen),
             ..Wanted::default()
         };
         quiet_log(&mut wm, wanted);
-        if swallowed {
-            wm.window_process(w(1), 20, Vec::new());
-            wm.windows.get_mut(&w(1)).unwrap().swallows = true;
-        }
         wm.pointer_arrived(OutputId(2));
         round(&mut wm);
         assert_eq!(focus(&wm), 3);
         log_opens(&mut wm, 9);
         assert_eq!(wm.is_fullscreen(w(9)), fullscreen);
         assert_eq!(wm.is_maximized(w(9)), !fullscreen);
-        assert_eq!(wm.is_swallowed(w(1)), swallowed);
         assert_eq!(focus(&wm), 3);
         goes_on_to_the_fourth_and_back(wm);
     }
@@ -1035,12 +1028,7 @@ fn a_window_passed_by_the_mouse_was_not_used_when_its_own_app_makes_it_big() {
 
 #[test]
 fn a_window_that_gets_the_keyboard_under_a_passing_mouse_from_another_was_used() {
-    for way in [
-        "opens",
-        "swallows",
-        "joins its parent",
-        "opens big and quietly",
-    ] {
+    for way in ["opens", "joins its parent", "opens big and quietly"] {
         let mut wm = on_two_screens();
         if way == "opens big and quietly" {
             let wanted = Wanted {
@@ -1049,8 +1037,6 @@ fn a_window_that_gets_the_keyboard_under_a_passing_mouse_from_another_was_used()
             };
             quiet_log(&mut wm, wanted);
         }
-        wm.window_process(w(3), 20, Vec::new());
-        wm.windows.get_mut(&w(3)).unwrap().swallows = way == "swallows";
         wm.pointer_arrived(OutputId(2));
         round(&mut wm);
         let used = if way == "joins its parent" {
@@ -1061,7 +1047,6 @@ fn a_window_that_gets_the_keyboard_under_a_passing_mouse_from_another_was_used()
             log_opens(&mut wm, 9);
             9
         };
-        assert_eq!(wm.is_swallowed(w(3)), way == "swallows");
         assert_eq!(focus(&wm), used, "{way}");
         wm.maximize_requested(w(used), false);
         round(&mut wm);
