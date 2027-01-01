@@ -28,6 +28,7 @@ pub fn is_there(folder: &Path) -> bool {
 }
 
 struct Set {
+    percent: u64,
     before: u64,
     to: u64,
 }
@@ -42,60 +43,80 @@ impl Backlight {
         percent: u64,
         sets: impl Fn(&str, u32) -> Result<(), String>,
     ) -> Result<(), String> {
+        let mut all = Ok(());
         for Light { name, now, full } in lights(folder) {
-            let ours = self.0.get(&name).filter(|set| set.to == now);
+            let set = self.0.get(&name);
+            if set.is_some_and(|set| set.percent == percent) {
+                continue;
+            }
+            let ours = set.filter(|set| set.to == now);
             let before = ours.map_or(now, |set| set.before);
             let to = (full.saturating_mul(percent) / 100).max(1).min(before);
-            if to != now {
-                sets(&name, u32::try_from(to).unwrap_or(u32::MAX))?;
+            if to != now
+                && let Err(why) = sets(&name, u32::try_from(to).unwrap_or(u32::MAX))
+            {
+                all = Err(why);
+                continue;
             }
-            self.0.insert(name, Set { before, to });
+            self.0.insert(
+                name,
+                Set {
+                    percent,
+                    before,
+                    to,
+                },
+            );
         }
-        Ok(())
+        all
     }
 }
 
 #[cfg(test)]
 mod tests {
-    use std::cell::Cell;
     use std::path::PathBuf;
 
     use super::*;
 
-    struct Panel(PathBuf);
+    const ONE: &str = "intel_backlight";
+    const OTHER: &str = "nvidia_0";
 
-    impl Panel {
-        fn new(name: &str) -> Panel {
-            let folder = format!("bach-power-backlight-{}-{name}", std::process::id());
-            let folder = std::env::temp_dir().join(folder);
-            std::fs::create_dir_all(folder.join("intel_backlight")).unwrap();
-            let panel = Panel(folder);
-            panel.puts("max_brightness", 400);
-            panel
+    struct Panels(PathBuf);
+
+    impl Panels {
+        fn new(test: &str, names: &[&str]) -> Panels {
+            let folder = format!("bach-power-backlight-{}-{test}", std::process::id());
+            let panels = Panels(std::env::temp_dir().join(folder));
+            for name in names {
+                std::fs::create_dir_all(panels.0.join(name)).unwrap();
+                panels.puts(name, "max_brightness", 400);
+                panels.puts(name, "brightness", 360);
+            }
+            panels
         }
 
-        fn puts(&self, name: &str, value: u64) {
-            let file = self.0.join("intel_backlight").join(name);
+        fn puts(&self, panel: &str, file: &str, value: u64) {
+            let file = self.0.join(panel).join(file);
             std::fs::write(file, format!("{value}\n")).unwrap();
         }
 
-        fn is_at(&self) -> u64 {
-            number(&self.0.join("intel_backlight"), "brightness").unwrap()
+        fn at(&self, panel: &str) -> u64 {
+            number(&self.0.join(panel), "brightness").unwrap()
         }
 
-        fn goes_to(&self, backlight: &mut Backlight, percent: u64) -> u64 {
+        fn go_to(&self, backlight: &mut Backlight, percent: u64, refuses: &str) -> bool {
             let sets = |name: &str, to: u32| {
-                assert_eq!(name, "intel_backlight");
-                assert_ne!(u64::from(to), self.is_at());
-                self.puts("brightness", to.into());
+                assert_ne!(u64::from(to), self.at(name));
+                if name == refuses {
+                    return Err("another session is in front".to_string());
+                }
+                self.puts(name, "brightness", to.into());
                 Ok(())
             };
-            backlight.goes_to(&self.0, percent, sets).unwrap();
-            self.is_at()
+            backlight.goes_to(&self.0, percent, sets).is_ok()
         }
     }
 
-    impl Drop for Panel {
+    impl Drop for Panels {
         fn drop(&mut self) {
             let _ = std::fs::remove_dir_all(&self.0);
         }
@@ -103,40 +124,56 @@ mod tests {
 
     #[test]
     fn a_dimmed_screen_gets_its_brightness_back_however_often_it_was_dimmed() {
-        let (panel, mut backlight) = (Panel::new("back"), Backlight::default());
-        panel.puts("brightness", 360);
+        let (panel, mut backlight) = (Panels::new("back", &[ONE]), Backlight::default());
         for (percent, now) in [(70, 280), (50, 200), (60, 240), (100, 360), (70, 280)] {
-            assert_eq!(panel.goes_to(&mut backlight, percent), now);
+            assert!(panel.go_to(&mut backlight, percent, ""));
+            assert_eq!(panel.at(ONE), now);
         }
     }
 
     #[test]
     fn a_brightness_chosen_by_hand_stays_and_a_dark_screen_gets_no_brighter() {
-        let (panel, mut backlight) = (Panel::new("hand"), Backlight::default());
-        panel.puts("brightness", 360);
-        assert_eq!(panel.goes_to(&mut backlight, 70), 280);
-        panel.puts("brightness", 300);
-        assert_eq!(panel.goes_to(&mut backlight, 100), 300);
-        panel.puts("brightness", 90);
-        assert_eq!(panel.goes_to(&mut backlight, 70), 90);
-        assert_eq!(panel.goes_to(&mut backlight, 100), 90);
-        panel.puts("max_brightness", 7);
-        panel.puts("brightness", 7);
-        assert_eq!(panel.goes_to(&mut backlight, 10), 1, "never quite dark");
+        let (panel, mut backlight) = (Panels::new("hand", &[ONE]), Backlight::default());
+        for (by_hand, percent, now) in
+            [(360, 70, 280), (300, 100, 300), (90, 70, 90), (90, 100, 90)]
+        {
+            panel.puts(ONE, "brightness", by_hand);
+            assert!(panel.go_to(&mut backlight, percent, ""));
+            assert_eq!(panel.at(ONE), now);
+        }
+        panel.puts(ONE, "max_brightness", 7);
+        panel.puts(ONE, "brightness", 7);
+        assert!(panel.go_to(&mut backlight, 10, ""));
+        assert_eq!(panel.at(ONE), 1, "never quite dark");
     }
 
     #[test]
     fn a_brightness_that_nobody_set_is_not_remembered() {
-        let (panel, mut backlight) = (Panel::new("failed"), Backlight::default());
-        panel.puts("brightness", 360);
-        let asked = Cell::new(0);
-        let refused = backlight.goes_to(&panel.0, 70, |_, to| {
-            asked.set(to);
-            Err("another session is in front".to_string())
-        });
-        assert_eq!((refused.is_err(), asked.get()), (true, 280));
-        assert_eq!(panel.goes_to(&mut backlight, 70), 280);
-        assert_eq!(panel.goes_to(&mut backlight, 100), 360);
+        let (panel, mut backlight) = (Panels::new("refused", &[ONE]), Backlight::default());
+        assert!(!panel.go_to(&mut backlight, 70, ONE));
+        assert_eq!(panel.at(ONE), 360);
+        panel.puts(ONE, "brightness", 280);
+        assert!(panel.go_to(&mut backlight, 100, ""));
+        assert_eq!(panel.at(ONE), 280);
         assert!(is_there(&panel.0) && !is_there(&panel.0.join("nowhere")));
+    }
+
+    #[test]
+    fn a_screen_that_refuses_holds_no_other_up_and_is_tried_again_alone() {
+        for (bad, good) in [(ONE, OTHER), (OTHER, ONE)] {
+            let (panels, mut backlight) = (Panels::new(bad, &[ONE, OTHER]), Backlight::default());
+            let are_at = |bad_at, good_at| (panels.at(bad), panels.at(good)) == (bad_at, good_at);
+            assert!(!panels.go_to(&mut backlight, 70, bad));
+            assert!(are_at(360, 280));
+            panels.puts(good, "brightness", 320);
+            assert!(panels.go_to(&mut backlight, 70, ""));
+            assert!(are_at(280, 320), "the brightness chosen by hand stays");
+            assert!(!panels.go_to(&mut backlight, 50, bad));
+            assert!(are_at(280, 200));
+            assert!(!panels.go_to(&mut backlight, 100, bad));
+            assert!(are_at(280, 320));
+            assert!(panels.go_to(&mut backlight, 100, ""));
+            assert!(are_at(360, 320));
+        }
     }
 }

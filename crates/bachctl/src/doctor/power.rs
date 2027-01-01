@@ -87,7 +87,9 @@ fn light(files: &Files, told: &str) -> Option<Finding> {
     let settings = files.power.values();
     let dims = settings.is_some_and(|power| power.manage && power.dims_to > 0);
     match word(told, "backlight") {
-        "yes" => Some(Finding::fine("the screen can be dimmed").in_short("brightness")),
+        "yes" => Some(
+            Finding::fine("Linux finds a screen here that can be dimmed").in_short("brightness"),
+        ),
         "none" if dims => Some(
             Finding::warning(
                 "power.kdl dims the screen on battery, but Linux finds no brightness to change here",

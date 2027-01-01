@@ -3518,7 +3518,8 @@ fn a_screen_that_cannot_be_dimmed_is_a_warning_only_when_the_file_dims_it() {
     fake.put("/h/.config/bach/power.kdl", text);
     fake.finds(POWER, Verdict::Warning, says, "dim-on-battery-to");
     fake.works("sleep yes\\nbattery 83\\nbacklight yes");
-    fake.finds(POWER, Verdict::Fine, "the screen can be dimmed", "");
+    let says = "Linux finds a screen here that can be dimmed";
+    fake.finds(POWER, Verdict::Fine, says, "");
 }
 
 #[test]
