@@ -305,9 +305,15 @@ version 1
 
 // The screens go dark after so many minutes in which nobody used the
 // computer, up to 1440. 0 is never. A film that plays keeps them on. While
-// Bach's lock is on, one minute is enough, unless this is 0.
+// Bach's lock is on, one minute is enough, unless this is 0. Half a minute
+// before, the picture gets darker, and moving the mouse keeps the screens on.
 
 /-screens-off-after-minutes 10
+
+// The same for a laptop on battery. Without this line the time above counts
+// there too. Example:
+
+/-screens-off-on-battery-after-minutes 5
 
 // What Bach leaves out when its pictures keep coming late, because the
 // computer is very busy. After a calm while of ten seconds or more, all of it
@@ -381,8 +387,9 @@ version 1
     // The key that locks. It works whatever the window manager does.
     key "Ctrl+Alt+Shift+l"
 
-    // Lock after so many minutes without use, up to 1440. With 0 Bach locks
-    // neither by time nor when the screens go dark.
+    // Lock after so many minutes without use, up to 1440. Half a minute
+    // before, the picture gets darker. With 0 Bach locks neither by time nor
+    // when the screens go dark.
     after-minutes 5
 
     // Who can hold that lock off.

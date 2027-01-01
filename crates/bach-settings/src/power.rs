@@ -76,6 +76,7 @@ const fn one(
 }
 
 const SLEEPS_AFTER: &[&str] = &["5", "10", "15", "30", "60", "0"];
+const DARK_AFTER: &[&str] = &["2", "5", "10", "15", "30", "0"];
 const LID: &[&str] = &["sleep", "stay-awake"];
 const ON_CHARGER: &str = "-on-charger";
 const PROFILES: &[&str] = &["power-saver", "balanced", "performance"];
@@ -95,12 +96,9 @@ static DIMS_TO: Setting = one(
     "0",
     &["80", "70", "50", "30", "0"],
 );
-static SCREENS_OFF: Setting = one(
-    "screens-off-after-minutes",
-    BACH,
-    "10",
-    &["2", "5", "10", "15", "30", "0"],
-);
+static SCREENS_OFF_ON_BATTERY: Setting =
+    one("screens-off-on-battery-after-minutes", BACH, "", DARK_AFTER);
+static SCREENS_OFF: Setting = one("screens-off-after-minutes", BACH, "10", DARK_AFTER);
 pub static BUTTON: Setting = one(
     "power-button",
     BACH,
@@ -111,17 +109,17 @@ static LID_ON_BATTERY: Setting = one("lid-closed-on-battery", BACH, "sleep", LID
 static LID_ON_THE_CHARGER: Setting = one("lid-closed-on-charger", BACH, "sleep", LID);
 static LID_WITH_MONITORS: Setting = one("lid-closed-with-monitors", BACH, "stay-awake", LID);
 
-pub static PAIRS: [[&Setting; 2]; 3] = [
+pub static PAIRS: [[&Setting; 2]; 4] = [
     [&PROFILE_ON_BATTERY, &PROFILE_ON_THE_CHARGER],
     [&ON_BATTERY, &ON_THE_CHARGER],
+    [&SCREENS_OFF_ON_BATTERY, &SCREENS_OFF],
     [&LID_ON_BATTERY, &LID_ON_THE_CHARGER],
 ];
-pub static ONES: [&Setting; 7] = [
+pub static ONES: [&Setting; 6] = [
     &LOW,
     &VERY_LOW,
     &NEARLY_EMPTY,
     &DIMS_TO,
-    &SCREENS_OFF,
     &LID_WITH_MONITORS,
     &BUTTON,
 ];
@@ -171,6 +169,7 @@ impl Power {
             LID if !is_set => "",
             PROFILES if is_set => "balanced",
             _ if *setting == BUTTON && self.told("button") == "system" => "",
+            _ if *setting == SCREENS_OFF_ON_BATTERY => self.value(&SCREENS_OFF),
             _ => setting.usual,
         };
         self.set.get(setting.name).map_or(usual, String::as_str)
@@ -212,7 +211,8 @@ impl Power {
             _ => setting.name.starts_with("sleep-"),
         };
         let no_profiles = setting.offers == PROFILES && !self.has("profiles");
-        let no_sleep = self.no_sleep().filter(|_| sleeps);
+        let no_supply = *setting == SCREENS_OFF_ON_BATTERY && self.told("sleep") == "no logind";
+        let no_sleep = self.no_sleep().filter(|_| sleeps || no_supply);
         no_sleep.or(no_profiles.then_some("no-profiles"))
     }
 

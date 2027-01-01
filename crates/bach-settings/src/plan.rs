@@ -672,7 +672,7 @@ impl Planner<'_> {
             opened = self.pairs(&pairs, top);
             top += COLUMN_HEAD + pairs.len() as f32 * COLUMN_STEP + ROW_GAP;
             if page.power.is_on() {
-                let name = self.speech.text("battery-screen-and-button");
+                let name = self.speech.text("battery-lid-and-button");
                 let at = (EDGE + 4.0, top + 14.0);
                 self.text(&name, at, 17.0, Ink::White, Side::Left);
                 top += HEADING;

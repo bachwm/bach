@@ -10,6 +10,7 @@ use super::locked::{
     A_LETTER, HELD, NO_LOCK, RESTARTS, gone, hears_keys, hears_only, held, held_within, lock_line,
     misrecorded, opened, read_anew, seat_given_up, seat_taken_back, unlocks, with_the_test_program,
 };
+use super::managed::looks::brightest;
 use super::managed::{Mover, listener_of, starter_of};
 use super::{
     App, BLACK_BOX, Ending, NO_BUS, OFF_IN_STATUS, POLL, SETTLE, SWITCHED_OFF, SWITCHED_ON,
@@ -23,6 +24,7 @@ const MINUTE: Duration = Duration::from_secs(60);
 const LATEST: Duration = Duration::from_secs(8);
 const AWAY_FIRST: Duration = Duration::from_secs(20);
 const HELD_FOR: Duration = Duration::from_secs(63);
+const DIM_AFTER: Duration = Duration::from_secs(33);
 const ASKED: &str = "an app asked to keep the screens on";
 const HELD_OFF: &str = "\nlock: held off by ";
 const OVERDUE: &str = " ago it was due, after a minute without use,";
@@ -233,10 +235,23 @@ fn open_while_away(bach: &Path) -> Result<(), String> {
     }
 }
 
+fn half_as_bright(bach: &Path, before: u8, used: Instant) -> Result<(), String> {
+    sleep(DIM_AFTER.saturating_sub(used.elapsed()));
+    let now = brightest(bach)?;
+    if before == 0 || now.abs_diff(before / 2) > 1 {
+        return Err(format!(
+            "{DIM_AFTER:?} after it was used last the screen shows {now} as its brightest value, and {before} right after that use, which is not half as bright"
+        ));
+    }
+    say("vm-guest: the picture was half as bright less than half a minute before the lock");
+    Ok(())
+}
+
 fn locks_while_away(bach: &Path, keyboard: &mut Keyboard) -> Result<u32, String> {
     let asks = Mover::start(&["--still", "--idle"])?;
     keyboard.press(&A_LETTER)?;
     let used = Instant::now();
+    let bright = brightest(bach)?;
     let when = "nobody used the machine for a minute while another console was shown";
     let home = active_vt()?;
     let other = home.saturating_add(1);
@@ -250,6 +265,7 @@ fn locks_while_away(bach: &Path, keyboard: &mut Keyboard) -> Result<u32, String>
     away.and_then(|()| seat_taken_back(bach))?;
     asks.says(mover::IN_USE, "the console came back")?;
     drop(asks);
+    half_as_bright(bach, bright, used)?;
     switch(other)?;
     let away = seat_given_up(bach)
         .and_then(|()| {

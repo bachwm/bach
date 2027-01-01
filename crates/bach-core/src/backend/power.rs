@@ -67,6 +67,22 @@ where
         .map_err(|e| format!("cannot start the thread that asks logind: {e}"))
 }
 
+pub fn asks_for_the_supply<T>(address: Option<String>, tell: T) -> Result<(), String>
+where
+    T: FnOnce(Result<Supply, String>) + Send + 'static,
+{
+    let until = Until::after(ANSWER_WITHIN, since_boot);
+    Builder::new()
+        .name("bach-supply".to_string())
+        .spawn(move || {
+            let asks = async { supply(&connect(address.as_deref()).await?).await };
+            let answer = zbus::block_on(before(&until, asks));
+            tell(answer.and_then(|answer| answer.unwrap_or_else(|| Err(LATE.to_string()))));
+        })
+        .map(drop)
+        .map_err(|e| format!("cannot start the thread that asks logind: {e}"))
+}
+
 fn answered(
     address: Option<&str>,
     power: Power,
@@ -329,6 +345,21 @@ mod tests {
                 assert_eq!(heard.try_recv().is_ok(), sleeps, "{on:?}, {charger}");
             }
         }
+    }
+
+    #[test]
+    fn logind_says_whether_the_charger_is_in() {
+        let told = |address: String| {
+            let (tell, done) = channel();
+            asks_for_the_supply(Some(address), move |answer| tell.send(answer).unwrap()).unwrap();
+            done.recv_timeout(SOON).unwrap()
+        };
+        for (charger, supply) in [(false, Battery), (true, Charger)] {
+            let bus = Bus::start(folder());
+            let (_connection, _heard) = logind_with(&bus, Says::Yes, charger);
+            assert_eq!(told(bus.address()), Ok(supply));
+        }
+        assert!(told(address(&folder())).is_err());
     }
 
     #[test]

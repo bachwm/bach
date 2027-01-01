@@ -307,8 +307,9 @@ C13. The settings window
             another side, and save a profile. Also with LC_ALL=he_IL.UTF-8.
             Then open Colours and click a few themes, and Light. Then open
             Power. On a laptop make the screen as bright as it gets, choose
-            50% for "Dim the screen on battery", pull the charger out for a
-            quarter of a minute and put it back.
+            50% for "Dim the screen on battery" and 2 minutes for "Screen
+            off" on battery, pull the charger out, wait until the screen is
+            dark, and put it back.
     Expect: you find everything without this guide. The window is sharp on
             every monitor, and the question with the countdown is clear.
             The colours of everything change about a second after a click.
@@ -317,6 +318,8 @@ C13. The settings window
             With power-profiles-daemon and another profile for each, the
             profile at the top changes too. The laptop's screen is darker
             while the charger is out and as bright as before when it is back.
+            Half a minute before it is dark its picture gets darker still,
+            and moving the mouse then brings the light back.
 
 C14. The doctor
     Do:     `bachctl doctor`

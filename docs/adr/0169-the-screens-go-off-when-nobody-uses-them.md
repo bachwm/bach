@@ -1,6 +1,6 @@
 # 0169: The screens go off when nobody uses them
 
-Status: Accepted
+Status: Accepted, partly superseded by 0718 (rule 1: on battery a second setting can count, and the picture gets darker half a minute before the screens go off)
 
 ## Context
 

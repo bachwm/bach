@@ -2075,6 +2075,16 @@ fn the_time_before_idle_screens_go_off_is_whole_minutes_and_zero_is_never() {
     assert_eq!(after("screens-off-after-minutes 10"), Some(10));
     assert_eq!(after("screens-off-after-minutes 0"), Some(0));
     assert_eq!(after("screens-off-after-minutes 1440"), Some(1_440));
+    let both = "version 1\nscreens-off-after-minutes 0\nscreens-off-on-battery-after-minutes 5\n";
+    let both = read(both.as_bytes()).unwrap();
+    assert_eq!(both.screens_off_after_minutes, Some(0));
+    assert_eq!(both.screens_off_on_battery_after_minutes, Some(5));
+    assert_eq!(
+        refused("version 1\nscreens-off-on-battery-after-minutes 1441\n"),
+        [
+            "2:38: `screens-off-on-battery-after-minutes` takes one whole number from 0 to 1440, where 0 means never"
+        ]
+    );
     let expects =
         "`screens-off-after-minutes` takes one whole number from 0 to 1440, where 0 means never";
     for text in [

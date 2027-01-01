@@ -66,7 +66,7 @@ use crate::backend::capture;
 use crate::backend::dumb::{self, DumbSurface, GbmSurface, Kms, Label, Memory, Offer, Unshown};
 use crate::backend::falling::{Falling, GivenAway, Step, hears_a_notice};
 use crate::backend::gpu;
-use crate::backend::idle::{self, InUse};
+use crate::backend::idle::{self, InUse, Waits};
 use crate::backend::inputs::Inputs;
 use crate::backend::kms;
 use crate::backend::lid::{self, Lid, Wishes};
@@ -125,6 +125,8 @@ const CARDS_KNOWN: usize = 16;
 const NO_CARD: &str = "there is no graphics card to drive";
 const ASKED_BY_BACHCTL: &str = "asked by bachctl";
 const IDLE: &str = "nobody used a key, a button or the pointer for the idle time";
+const NO_SUPPLY: &str =
+    "Bach cannot tell whether the charger is in, so the screens go dark as with the charger";
 const STIRRED: &str = "a key, a button or the pointer was used";
 const PRESSED: &str = "the power button was pressed";
 const NOT_DONE: &str = "what the lid or the power button asked for did not happen";
@@ -432,7 +434,13 @@ impl Scenery {
     }
 
     fn changed_since(&self, earlier: &Scenery) -> Option<Rectangle<i32, Physical>> {
-        let plain = self.shown.ground == Ground::Black && self.shown.padlock == 0;
+        let Shown {
+            ground,
+            padlock,
+            dim,
+            ..
+        } = self.shown;
+        let plain = ground == Ground::Black && padlock == 0 && dim == 0;
         let around = |scenery: &Scenery| {
             let Scenery {
                 shown,
@@ -608,6 +616,8 @@ struct State {
     life: Option<Life<Starter>>,
     greeting: Option<Greeting<Starter>>,
     powers: calloop::channel::SyncSender<PowerAnswer>,
+    supplies: calloop::channel::SyncSender<Result<Supply, String>>,
+    supply_unknown: bool,
     power_trouble: Option<String>,
     sleeping: bool,
     falls: Option<Falling>,
@@ -733,6 +743,14 @@ pub fn run(
         .insert_source(answers, |told, (), state| {
             if let Told::Msg(answer) = told {
                 state.power_answered(answer);
+            }
+        })
+        .map_err(|e| format!("cannot hear what logind answers: {e}"))?;
+    let (supplies, answers) = calloop::channel::sync_channel(1);
+    handle
+        .insert_source(answers, |told, (), state| {
+            if let Told::Msg(answer) = told {
+                state.hears_the_supply(answer);
             }
         })
         .map_err(|e| format!("cannot hear what logind answers: {e}"))?;
@@ -914,7 +932,10 @@ pub fn run(
         session,
         signal: event_loop.get_signal(),
         in_use: InUse::new(
-            idle::after(settings.screens_off_after_minutes).filter(|_| !safe_mode),
+            match safe_mode {
+                true => Waits::default(),
+                false => Waits::of(settings),
+            },
             moment(Instant::now()),
         ),
         logins,
@@ -943,6 +964,8 @@ pub fn run(
         life: None,
         greeting: None,
         powers,
+        supplies,
+        supply_unknown: false,
         power_trouble: None,
         sleeping: false,
         falls: None,
@@ -2200,6 +2223,26 @@ impl State {
         self.power_trouble = trouble;
     }
 
+    fn asks_for_the_supply(&mut self) {
+        let tell = self.supplies.clone();
+        let asked = power::asks_for_the_supply(None, move |answer| {
+            let _ = tell.send(answer);
+        });
+        if let Err(why) = asked {
+            self.hears_the_supply(Err(why));
+        }
+    }
+
+    fn hears_the_supply(&mut self, answer: Result<Supply, String>) {
+        self.in_use
+            .is_on_battery(answer.as_ref().is_ok_and(|on| *on == Supply::Battery));
+        let known = !std::mem::replace(&mut self.supply_unknown, answer.is_err());
+        if let Some(why) = answer.err().filter(|_| known) {
+            let shown = format!("{NO_SUPPLY}: {why}");
+            self.card.remark_shown_as(NO_SUPPLY, &shown);
+        }
+    }
+
     fn greeting_told(&mut self) {
         let Some(greeting) = self.greeting.as_mut() else {
             return;
@@ -2629,6 +2672,12 @@ impl State {
         }
     }
 
+    fn dimness(&self, now: Instant) -> u8 {
+        let lock = self.locks_after().filter(|_| !self.locked());
+        let apps_hold = self.apps_hold_the_lock_off();
+        self.in_use.dimness(lock, apps_hold, moment(now))
+    }
+
     fn goes_dark(&mut self, now: Instant, why: &str) -> bool {
         self.life_with(Life::goes_dark);
         self.driver.standby(&mut self.card, now, why)
@@ -2663,6 +2712,10 @@ impl State {
         }
         if held {
             self.in_use.held_on(moment(now));
+        }
+        let lit = self.driver.power() == control::Power::On;
+        if lit && self.in_use.asks_for_the_supply(now) {
+            self.asks_for_the_supply();
         }
         if self.in_use.screens_are_due(now) {
             self.goes_dark(now, IDLE);
@@ -2797,8 +2850,7 @@ impl State {
         self.card
             .strain
             .keeps(settings.under_load.unwrap_or_default());
-        self.in_use
-            .screens_wait(idle::after(settings.screens_off_after_minutes), now);
+        self.in_use.screens_wait(Waits::of(settings), now);
         self.driver
             .keeps_the_panel_lit_when_alone(lit_when_alone(settings));
         self.takes_the_lid_and_the_button(settings);
@@ -3937,6 +3989,7 @@ impl State {
             .zip(self.server.as_ref())
             .and_then(|(life, server)| life.lock_help(server, asks));
         let moving = self.server.as_ref().is_some_and(Server::moving);
+        let dim = self.dimness(now);
         let card = &mut self.card;
         let Some(screen) = card.screens.get_mut(index) else {
             return;
@@ -3958,6 +4011,7 @@ impl State {
         let shown = Shown {
             padlock: padlock::strength(bare),
             help,
+            dim,
             ..shown_on(
                 &card.places,
                 &card.turns,
@@ -5297,6 +5351,7 @@ fn shown_on(
         ground,
         padlock: 0,
         help: None,
+        dim: 0,
     }
 }
 
@@ -5947,9 +6002,10 @@ mod tests {
         };
         let nothing = Some(Rectangle::default());
         assert_eq!(scenery().changed_since(&scenery()), nothing);
-        let changes: [fn(&mut Scenery); 9] = [
+        let changes: [fn(&mut Scenery); 10] = [
             |scene| scene.shown.ground = Ground::Numbered,
             |scene| scene.shown.padlock = 1,
+            |scene| scene.shown.dim = 1,
             |scene| scene.shown.turn = Turn::Right,
             |scene| scene.shown.place = Some(2),
             |scene| scene.lock = Some(1),
@@ -5968,7 +6024,7 @@ mod tests {
             assert_eq!(other.changed_since(&scenery()), None, "change {at}");
             assert_eq!(scenery().changed_since(&other), None, "change {at}");
         }
-        for always in [0, 1, 4] {
+        for always in [0, 1, 2, 5] {
             let (mut one, mut other) = (scenery(), scenery());
             changes[always](&mut one);
             changes[always](&mut other);
@@ -6088,6 +6144,7 @@ mod tests {
                 ground: Ground::Numbered,
                 padlock: 0,
                 help: None,
+                dim: 0,
             }
         );
         assert_eq!(
@@ -6100,6 +6157,7 @@ mod tests {
                 ground: Ground::Numbered,
                 padlock: 0,
                 help: None,
+                dim: 0,
             }
         );
         assert_eq!(
@@ -6119,6 +6177,7 @@ mod tests {
                 ground: Ground::Numbered,
                 padlock: 0,
                 help: None,
+                dim: 0,
             }
         );
         assert_eq!(

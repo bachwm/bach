@@ -264,6 +264,7 @@ fn main() -> Result<(), Box<dyn error::Error>> {
     let chosen = [
         ("profile-on-battery", "power-saver"),
         ("dim-on-battery-to", "70"),
+        ("screens-off-on-battery-after-minutes", "5"),
         ("lid-closed-on-battery", "sleep"),
         ("lid-closed-on-charger", "stay-awake"),
         ("lid-closed-with-monitors", "sleep"),
