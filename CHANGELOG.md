@@ -2,16 +2,13 @@
 
 Newest version first. New settings are named, because an older Bach does not know them: whoever goes back one version takes those lines out of the settings files.
 
-## Not released yet
-
-- Bach can switch the power profile when you pull out the charger or plug it in, for example to "Power saver" on battery. The settings window has a row for it, and the new settings in `power.kdl` are `profile-on-battery` and `profile-on-charger`. It needs power-profiles-daemon or a program that offers the same, such as `tuned-ppd` on Fedora. Without the settings the profile stays as it is.
-
 ## 0.3.0
 
 - You can say what closing the lid does, sleep or stay awake, for battery and charger each, and what the power button does: open the menu to log out or shut down, sleep, make the screens dark, shut down or nothing. The new settings in `config.kdl` are `lid-closed-on-battery`, `lid-closed-on-charger` and `power-button`.
 - The power button opens the menu to lock, log out, sleep, restart or shut down. Before, a press shut the computer down at once. Some laptops want the button held for about a second. `power-button shut-down` in `config.kdl` gives the old way back, and what you told the system itself about the button, in `logind.conf`, still counts.
 - `bachctl doctor` has a new part, "Power": whether this computer can sleep, how full the battery is, and who decides about the lid and the power button. When something does not work, it says why and what to do. The new setting `manage no` in `power.kdl` leaves the battery and an unused computer to another program.
 - The settings window has a page "Power": when the computer sleeps on battery and on the charger, the warnings about the battery, when the screens go dark, and what the lid and the power button do. On battery it shows how many watts the computer uses. What cannot work on your computer is grey and says why. In a wide window the names of the pages now stand in a list at the side.
+- Bach can switch the power profile when you pull out the charger or plug it in, for example to "Power saver" on battery. The settings window has a row for it, and the new settings in `power.kdl` are `profile-on-battery` and `profile-on-charger`. It needs power-profiles-daemon or a program that offers the same, such as `tuned-ppd` on Fedora. Without the settings the profile stays as it is.
 - The settings window has an icon of its own: Bach's logo with a gear.
 - Bach uses a fixed version of the library through which it talks to the power and login service. With the old one, another program could cut that link, or make Bach use much memory, by sending certain messages.
 - Coming back from another console no longer puts the computer to sleep at once when you were away longer than the time after which it sleeps. Tools such as `swayidle` now also hear on time that nobody uses your session while another console is shown.
