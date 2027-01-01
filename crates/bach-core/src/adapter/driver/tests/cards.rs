@@ -127,6 +127,19 @@ impl Desk {
         lit
     }
 
+    fn calm(&self, card: CardId) -> bool {
+        let plugged = self.plugged.keys().filter(|(of, _)| *of == card);
+        let answers = !self.silent.contains(&card) && !self.fake.lent.contains(&card);
+        answers
+            && self.driver.draws(card)
+            && self.on(card).1 == plugged.copied().collect::<Vec<_>>()
+    }
+
+    fn on(&self, card: CardId) -> (usize, Vec<(CardId, u32)>) {
+        let lit = self.lit().into_iter().filter(|(of, _)| *of == card);
+        (self.changes_of(card).len(), lit.collect())
+    }
+
     fn mode(&self, card: CardId, connector: u32) -> Option<(u32, u32)> {
         let socket = card.socket(ConnectorId(connector));
         self.driver
@@ -170,6 +183,15 @@ impl Desk {
     fn looks_of(&self, card: CardId) -> Vec<Request> {
         let looks = self.fake.looks().into_iter();
         looks.filter(|request| request.card == card).collect()
+    }
+
+    fn away_and_back_without(&mut self, card: CardId) {
+        let now = self.now();
+        self.driver.paused(&mut self.fake, now);
+        self.rest();
+        self.fake.lent = vec![card];
+        self.driver.resumed(&mut self.fake, now);
+        self.rest();
     }
 
     fn settings_ask(&mut self, wishes: Vec<Wish>) {
@@ -226,6 +248,12 @@ fn a_card_that_never_answers_holds_up_nothing_on_the_other() {
     desk.plug(ONE, 8, 72);
     desk.rest();
     assert_eq!(desk.lit(), vec![(ONE, 7), (ONE, 8)]);
+
+    let asked = [desk.looks_of(ONE).len(), desk.looks_of(TWO).len()];
+    desk.later(1_000);
+    desk.rest();
+    let again = [desk.looks_of(ONE).len(), desk.looks_of(TWO).len()];
+    assert_eq!(again, [asked[0], asked[1] + 1]);
 
     desk.silent.clear();
     desk.later(40_000);
@@ -407,6 +435,61 @@ fn bach_sleeps_dark_only_when_every_card_is_dark() {
 }
 
 #[test]
+fn a_sleep_waits_for_a_card_that_the_kernel_still_holds_back_from_an_open_session() {
+    let mut desk = Desk::both();
+    desk.away_and_back_without(TWO);
+    let now = desk.now();
+    desk.driver.falls_asleep(&mut desk.fake, now);
+    assert!(!desk.driver.sleeps_dark());
+    assert!(!desk.driver.dark_while_asleep());
+
+    desk.driver.woke(&mut desk.fake, now);
+    desk.driver.paused(&mut desk.fake, now);
+    desk.driver.falls_asleep(&mut desk.fake, now);
+    assert!(desk.driver.sleeps_dark());
+}
+
+#[test]
+fn a_monitor_on_a_card_that_stays_held_back_keeps_no_other_dark() {
+    let mut desk = Desk::both();
+    let panel = desk.name(ONE, 7);
+    desk.settings_ask(vec![off(&panel)]);
+    desk.rest();
+    assert_eq!(desk.lit(), vec![(TWO, 7)]);
+    desk.away_and_back_without(TWO);
+    for _ in 0..30 {
+        desk.later(100);
+        let now = desk.now();
+        desk.driver.confirmed(&mut desk.fake, now);
+        desk.rest();
+    }
+    assert_eq!(desk.lit(), vec![(ONE, 7)]);
+
+    desk.fake.lent.clear();
+    let now = desk.now();
+    desk.driver.resumed(&mut desk.fake, now);
+    desk.rest();
+    assert_eq!(desk.lit(), vec![(TWO, 7)]);
+}
+
+#[test]
+fn a_card_that_comes_back_late_gives_no_new_number_to_the_monitors_of_the_other() {
+    let mut desk = Desk::new();
+    desk.plug(ONE, 7, 0);
+    desk.plug(TWO, 7, 71);
+    desk.rest();
+    desk.away_and_back_without(TWO);
+    let numbers = desk.driver.numbers();
+    desk.fake.lent.clear();
+    desk.later(200);
+    let now = desk.now();
+    assert!(desk.driver.confirmed(&mut desk.fake, now));
+    desk.rest();
+    assert_eq!(desk.lit(), vec![(ONE, 7), (TWO, 7)]);
+    assert_eq!(desk.driver.numbers(), numbers);
+}
+
+#[test]
 fn the_screens_of_all_cards_go_dark_and_light_up_together() {
     let mut desk = Desk::both();
     let now = desk.now();
@@ -448,7 +531,11 @@ fn whatever_happens_to_two_cards_every_monitor_lights_in_the_end() {
             let card = CARDS[usize::try_from(pick(2)).unwrap()];
             let socket = SOCKETS[usize::try_from(pick(2)).unwrap()];
             let now = desk.now();
-            match pick(11) {
+            let other = CARDS.into_iter().find(|other| *other != card).unwrap();
+            let before = desk.on(other);
+            let calm = desk.calm(other);
+            let event = pick(11);
+            match event {
                 0..=2 => {
                     let monitor = 70 + u32::try_from(pick(3)).unwrap();
                     desk.plug(card, socket, monitor);
@@ -473,6 +560,9 @@ fn whatever_happens_to_two_cards_every_monitor_lights_in_the_end() {
                 _ => desk.silent.clear(),
             }
             desk.rest();
+            if event <= 6 && calm {
+                assert_eq!(desk.on(other), before, "seed {seed}, event {event}");
+            }
             desk.later(pick(3_000));
             desk.rest();
         }

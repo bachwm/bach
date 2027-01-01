@@ -1377,6 +1377,12 @@ impl<D: Display> Driver<D> {
                 display.remark(
                     "the kernel still says the display is not Bach's; waiting for the seat to give it again",
                 );
+                for other in self.ids() {
+                    if self.card(other).is_some_and(|card| !card.away) {
+                        self.handle(other, Event::Hotplug, self.time(now));
+                        self.requested = true;
+                    }
+                }
             }
         }
         back
@@ -1384,6 +1390,7 @@ impl<D: Display> Driver<D> {
 
     fn take_back(&mut self, display: &mut D, id: CardId, now: Instant) {
         self.watch(display, now);
+        let first = self.away();
         if let Some(card) = self.card_mut(id) {
             card.offer = None;
             card.away = false;
@@ -1391,7 +1398,9 @@ impl<D: Display> Driver<D> {
             card.dark_asleep = false;
             card.probing.something_changed();
         }
-        self.places.freeze(self.time(now));
+        if first {
+            self.places.freeze(self.time(now));
+        }
         self.handle(id, Event::Resumed, self.time(now));
         self.requested = true;
     }
@@ -1475,7 +1484,8 @@ impl<D: Display> Driver<D> {
     }
 
     pub fn sleeps_dark(&self) -> bool {
-        self.asleep && (self.stopped || self.to_darken().is_empty())
+        let dark = || self.cards.iter().all(|card| card.dark_asleep);
+        self.asleep && (self.stopped || self.away() || dark())
     }
 
     pub fn looks_since(
@@ -1772,6 +1782,12 @@ impl<D: Display> Driver<D> {
     }
 
     fn switch_off(&mut self, display: &mut D, card: CardId, snapshot: &mut Snapshot) {
+        let withheld: BTreeSet<CardId> = self
+            .cards
+            .iter()
+            .filter(|card| card.away && card.offer.is_none())
+            .map(|card| card.id)
+            .collect();
         let unlit: Vec<PlaceId> = self
             .places
             .places()
@@ -1780,9 +1796,12 @@ impl<D: Display> Driver<D> {
             .filter(|place| {
                 let seat = self.seats.iter().find(|(_, seat)| seat == place);
                 match seat {
-                    Some((socket, _)) => self
-                        .plugged()
-                        .any(|plugged| plugged.socket == *socket && plugged.hopeless),
+                    Some((socket, _)) => {
+                        withheld.contains(&socket.card)
+                            || self
+                                .plugged()
+                                .any(|plugged| plugged.socket == *socket && plugged.hopeless)
+                    }
                     None => self.unlit.contains(place),
                 }
             })
