@@ -417,7 +417,7 @@ The default response to a recoverable error must not be a compositor restart. A 
 | 0026 | Error classification and recovery policy |
 | 0027 | GPU context and device recovery |
 | 0028 | Watchdogs, retries and stalled operations |
-| 0029 | Multi-GPU resource ownership |
+| [0059](rfc/0059-two-graphics-cards/rfc.md) | Screens on more than one graphics card (added January 1, 2027, in place of 0029, "Multi-GPU resource ownership") |
 
 #### Tests
 
