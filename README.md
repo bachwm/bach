@@ -207,12 +207,12 @@ Bach is in public alpha. This is what we work on, in this order. The order can c
 
 **Now: a clean base**
 
-- **One library for Bach's own programs,** so that a tool such as the screenshot tool can live on its own and still looks like the rest.
-- **The colours of your theme for every program,** not only for the ones that Bach sets up.
+- **A screenshot tool that stands on its own,** built on the library that Bach's other programs share.
+- **Your theme's colours for more programs,** beyond the ones that Bach sets up for you.
 - **A message on the screen** when one of your settings files has a mistake.
 - **A history for the clipboard.**
 
-**Next: every laptop**
+**Next: better support for laptops**
 
 - **Laptops with two graphics chips.** Today Bach drives one chip, so monitors wired to the other stay dark.
 - **Sound, Wi-Fi and Bluetooth** in one small panel, a program of its own that also runs beside other bars.
@@ -221,15 +221,15 @@ Bach is in public alpha. This is what we work on, in this order. The order can c
 **Then: your desktop from another computer**
 
 - **Virtual screens,** which need no monitor.
-- **Remote sessions.** You leave your desktop running on one computer, go on with it from another, and find it again as you left it.
+- **Remote sessions.** Leave your desktop running on one computer, and pick up from another where you left off.
 
 **Then: a beta**
 
 - **Settings that stay.** From the beta on, an update does not break your settings.
-- **A guide** for installing Bach and for your first day with it.
+- **A step-by-step guide** through the installation and your first day with Bach.
 - **A USB stick** to try Bach without installing it.
 
-All the time we want to hear how Bach works on **more real computers**: AMD and NVIDIA graphics, other docks, other monitors. We tried it on one NVIDIA card so far, an RTX 3090.
+At any time we welcome reports from **more real computers**: AMD or NVIDIA graphics, other docks, other monitors.
 
 **Later**
 
