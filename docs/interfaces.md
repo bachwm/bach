@@ -44,6 +44,7 @@ From the beta on, Bach will speak an old version of a stable interface for at le
 | `bach/wm.kdl` in the folders of `XDG_CONFIG_DIRS`, usually `/etc/xdg`: the default settings for everybody without a `wm.kdl` of their own (ADR 0556) | Packages and administrators; `bach-wm` reads it, and `bach-settings` looks in it for `bach-power` (ADR 0715) | set by `bach-wm`, not by Bach |
 | The files in `/usr/share/bach/desktop`, the settings of `bach-desktop` for other people's programs (ADR 0559) | `bach-desktop`, and people who start the same bar from a `wm.kdl` of their own | `bar.jsonc` and `bar.css` keep their names; what they say can change |
 | `$XDG_RUNTIME_DIR/bach-theme`, where `bach-theme` puts `bar.css`, `mako.conf`, `fuzzel.ini` and `kitty.conf` in the colours of the theme (ADR 0648). Each but the last begins by naming the file of the same name in `/usr/share/bach/desktop` | `bach-desktop`, and people who want the colours in settings of their own | changing |
+| `$XDG_RUNTIME_DIR/bach-theme/colours.json`: the colours of the theme (ADR 0741). See [The colours of the theme](#the-colours-of-the-theme) | Any program that wants to look like the rest of the desktop | changing |
 | `NAME-dark.jpg` and `NAME-light.jpg` in `~/.config/bach/themes`, else in `/usr/share/bach/desktop/wallpapers`: the wallpaper that `bach-theme wallpaper` shows with swaybg for the theme `NAME`. Without one it is `/usr/share/bach/desktop/wallpaper.jpg` (ADR 0682) | `bach-desktop`, and people who make a theme | changing |
 | `lock.kdl` | `bach-lock` alone. No other lock program has to read it | set by `bach-lock`, not by Bach |
 | `power.kdl` | `bach-power` alone, which puts an unused computer to sleep, warns about the battery (ADR 0501), sets the power profile (ADR 0716) and dims the screen on battery (ADR 0717). It uses `ext_idle_notifier_v1` and nothing else of Bach's | set by `bach-power`, not by Bach |
@@ -182,6 +183,37 @@ With `bach --tty` an app can ask Bach not to switch the screens off. That holds 
 - **From Flatpak,** through the portal. Its GTK part passes the ask on to that name.
 
 Another program can answer to `org.freedesktop.ScreenSaver` in Bach's place, as `hypridle` does. The bus gives it the name when it was there before Bach or asks to replace who has it. Bach then hears none of these apps, and `bachctl status` says who does.
+
+## The colours of the theme
+
+A program that wants to look like the rest of the desktop reads `$XDG_RUNTIME_DIR/bach-theme/colours.json`:
+
+```jsonc
+{
+  "version": 1,
+  "shade": "dark",
+  "background": "#0b0f16",
+  "card": "#10151f",
+  "chosen": "#191f2e",
+  "text": "#ffffff",
+  "soft_text": "#dde2ee",
+  "quiet_text": "#d5daea",
+  "accent": "#2ff0a8",
+  "accent_end": "#9a86ff",
+  "accent_text": "#a8f0d2",
+  "on_accent": "#05130f",
+  "focus": "#4fe8b4",
+  "ring": "#6fd0d8",
+  "glow": "#58d8c0",
+  "error": "#ffa08f",
+  "warning": "#ffb02e"
+}
+```
+
+- **The names** are those of a theme's file, with `_` in place of `-`. `/usr/share/bach/themes/aurora.kdl` says what each is for. `shade` is `dark` or `light`.
+- **They are the colours of this moment.** The person's own accent is in them, and the shade is that of the part `apps` in `theme.kdl`.
+- **After a change the file is replaced by a new one** of the same name, never written in place. To follow the theme, read it again about once a second, or watch its folder and not the file.
+- **`bach-theme` writes it,** which `wm.kdl` starts with `autostart "bach-theme"`. Without that there is no file, and a program uses colours of its own. It does the same when `version` is not 1. A name that it does not know it passes over, as later versions of Bach can add some.
 
 ## Settings windows and screen tools
 
