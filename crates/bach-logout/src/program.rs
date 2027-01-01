@@ -11,7 +11,8 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 use bach_kit::hands::Hands;
-use bach_kit::keys::{Goes, Pressed};
+use bach_kit::keyboard::Keyboard;
+use bach_kit::keys::{Goes, Moves, Pressed};
 use bach_kit::look::Faces;
 use bach_kit::window::{Camera, Shot, listens, lost};
 use bach_locale::Texts;
@@ -50,8 +51,6 @@ const NAMES_AFTER: Duration = Duration::from_millis(1500);
 const OTHERS_WITHIN: Duration = Duration::from_secs(2);
 const UNKNOWN_UNIT: f32 = 2.0;
 const COVERS: f32 = 0.9;
-const KEY_LEFT: u32 = 105;
-const KEY_RIGHT: u32 = 106;
 
 type Named = dyn Fn(&str) -> Option<OsString>;
 
@@ -74,6 +73,7 @@ pub struct Program {
     look: Look,
     camera: Option<Camera>,
     pub(crate) shapes: Option<WpCursorShapeManagerV1>,
+    pub(crate) keyboard: Keyboard,
     pub(crate) hands: Hands<Place>,
     pub(crate) shot: Option<Shot>,
     output: Option<WlOutput>,
@@ -189,6 +189,7 @@ fn begins(wayland: &Connection, named: &Named) -> Result<(EventQueue<Program>, P
         },
         camera: Camera::bound(&globals, &handle).ok(),
         shapes: globals.bind(&handle, 1..=1, ()).ok(),
+        keyboard: Keyboard::default(),
         hands: Hands::default(),
         shot: None,
         output: None,
@@ -572,14 +573,14 @@ impl Program {
     }
 
     pub(crate) fn is_hit(&mut self, code: u32) {
-        let Some(keys) = &mut self.hands.keys else {
+        let Some(keys) = &mut self.keyboard.keys else {
             return;
         };
-        let forward = match (code, keys.goes(code)) {
-            (KEY_LEFT, _) => Some(self.panel.runs_leftwards()),
-            (KEY_RIGHT, _) => Some(!self.panel.runs_leftwards()),
-            (_, Some(Goes::On | Goes::Down)) => Some(true),
-            (_, Some(Goes::Back | Goes::Up)) => Some(false),
+        let forward = match (keys.goes(code), keys.moves(code)) {
+            (Some(Goes::On | Goes::Down), _) => Some(true),
+            (Some(Goes::Back | Goes::Up), _) => Some(false),
+            (_, Some(Moves::Left)) => Some(self.panel.runs_leftwards()),
+            (_, Some(Moves::Right)) => Some(!self.panel.runs_leftwards()),
             _ => None,
         };
         if let Some(forward) = forward {

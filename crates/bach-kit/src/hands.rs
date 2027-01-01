@@ -1,6 +1,4 @@
-use std::env;
-
-use wayland_client::protocol::wl_keyboard::{self, KeyState, KeymapFormat, WlKeyboard};
+use wayland_client::protocol::wl_keyboard::WlKeyboard;
 use wayland_client::protocol::wl_pointer::{self, ButtonState, WlPointer};
 use wayland_client::protocol::wl_seat::{self, Capability, WlSeat};
 use wayland_client::{Dispatch, Proxy, QueueHandle, WEnum};
@@ -9,14 +7,12 @@ use wayland_protocols::wp::cursor_shape::v1::client::wp_cursor_shape_device_v1::
 };
 use wayland_protocols::wp::cursor_shape::v1::client::wp_cursor_shape_manager_v1::WpCursorShapeManagerV1;
 
-use crate::keys::{Keys, handed, locale};
-
 pub const LEFT_BUTTON: u32 = 0x110;
 pub const RIGHT_BUTTON: u32 = 0x111;
+const RELEASED_SINCE: u32 = 3;
 
 pub struct Hands<T> {
     keyboard: Option<WlKeyboard>,
-    pub keys: Option<Keys>,
     pointer: Option<(WlPointer, Option<WpCursorShapeDeviceV1>)>,
     entered: u32,
     pub over: Option<T>,
@@ -37,7 +33,6 @@ impl<T> Default for Hands<T> {
     fn default() -> Self {
         Self {
             keyboard: None,
-            keys: None,
             pointer: None,
             entered: 0,
             over: None,
@@ -66,50 +61,29 @@ impl<T: Copy + Send + Sync + 'static> Hands<T> {
         else {
             return;
         };
+        let releases = seat.version() >= RELEASED_SINCE;
         if !has.contains(Capability::Keyboard) {
-            self.keyboard = None;
+            if let Some(keyboard) = self.keyboard.take().filter(|_| releases) {
+                keyboard.release();
+            }
         } else if self.keyboard.is_none() {
             self.keyboard = Some(seat.get_keyboard(handle, ()));
         }
         if !has.contains(Capability::Pointer) {
-            self.pointer = None;
             self.over = None;
+            if let Some((pointer, shape)) = self.pointer.take() {
+                if let Some(shape) = shape {
+                    shape.destroy();
+                }
+                if releases {
+                    pointer.release();
+                }
+            }
         } else if self.pointer.is_none() {
             let pointer = seat.get_pointer(handle, ());
             let shape = shapes.map(|shapes| shapes.get_pointer(&pointer, handle, ()));
             self.pointer = Some((pointer, shape));
         }
-    }
-
-    pub fn hears_the_keyboard(&mut self, event: wl_keyboard::Event) -> Option<u32> {
-        match event {
-            wl_keyboard::Event::Keymap {
-                format: WEnum::Value(KeymapFormat::XkbV1),
-                fd,
-                size,
-            } => {
-                let locale = locale(|name| env::var_os(name));
-                self.keys = handed(&fd, size).and_then(|keymap| Keys::read(keymap, &locale));
-            }
-            wl_keyboard::Event::Key {
-                key,
-                state: WEnum::Value(KeyState::Pressed),
-                ..
-            } => return Some(key),
-            wl_keyboard::Event::Modifiers {
-                mods_depressed,
-                mods_latched,
-                mods_locked,
-                group,
-                ..
-            } => {
-                if let Some(keys) = &mut self.keys {
-                    keys.stand([mods_depressed, mods_latched, mods_locked, group]);
-                }
-            }
-            _ => {}
-        }
-        None
     }
 
     pub fn hears_the_pointer(&mut self, event: wl_pointer::Event) -> Option<Mouse> {
@@ -151,12 +125,23 @@ impl<T: Copy + Send + Sync + 'static> Hands<T> {
         }
     }
 
+    pub fn have_a_keyboard(&self) -> bool {
+        self.keyboard.is_some()
+    }
+
     pub fn have_a_mouse(&self) -> bool {
         self.pointer.is_some()
     }
 
     pub fn lets_all_go(&mut self) {
         self.over = None;
+    }
+
+    pub fn hides(&mut self) {
+        if let Some((pointer, _)) = &self.pointer {
+            pointer.set_cursor(self.entered, None, 0, 0);
+            self.shown = None;
+        }
     }
 
     pub fn points(&mut self, wanted: Shape) {
