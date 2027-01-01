@@ -1,6 +1,6 @@
 # 0715: The settings window has a page for power
 
-Status: Accepted. Supersedes in part 0481 (rule 4) and 0612 (rule 6): the size of the wide window.
+Status: Accepted, partly superseded by 0720 (what the page shows for a button without a setting). Supersedes in part 0481 (rule 4) and 0612 (rule 6): the size of the wide window.
 
 ## Context
 

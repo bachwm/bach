@@ -215,7 +215,7 @@ fn the_files_say_what_is_set_and_a_mistake_changes_nothing() {
     assert!(trouble.contains("power.kdl:2:8"), "{trouble}");
     fs::remove_dir_all(home.0.join("own")).unwrap();
     keeper.looks(&mut power);
-    assert_eq!((power.value(&BUTTON), &power.trouble), ("", &None));
+    assert_eq!((power.value(&BUTTON), &power.trouble), ("ask", &None));
 }
 
 #[test]

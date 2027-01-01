@@ -1,6 +1,6 @@
 # 0713: The settings say what a closed lid and the power button do
 
-Status: Accepted. Supersedes in part 0500.
+Status: Accepted, partly superseded by 0720 (rule 2 for the button: without a setting the menu opens). Supersedes in part 0500.
 
 ## Context
 

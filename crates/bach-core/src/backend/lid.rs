@@ -17,8 +17,7 @@ use super::power::Supply;
 
 const MAY_GO_DARK: &str = "a monitor is plugged in, and Bach may switch it off for a while";
 const SETTINGS_SAY: &str = "its settings say what it does";
-const DOCKED: &str = "HandleLidSwitchDocked";
-const IGNORED: &str = "ignore";
+const OPENS_THE_MENU: &str = "a press opens the menu to log out or shut down";
 const KEPT: &str =
     "logind leaves a closed lid alone while a monitor beside the laptop's own is plugged in";
 const RESTS: Duration = Duration::from_secs(30);
@@ -29,13 +28,22 @@ pub enum Wish {
     Docked,
     Lid,
     PowerButton,
+    Menu,
 }
 
 impl Wish {
     fn whose(self) -> &'static str {
         match self {
             Wish::Docked | Wish::Lid => "the lid",
-            Wish::PowerButton => "the power button",
+            Wish::PowerButton | Wish::Menu => "the power button",
+        }
+    }
+
+    fn only_where_logind_says(self) -> Option<(&'static str, &'static str)> {
+        match self {
+            Wish::Docked => Some(("HandleLidSwitchDocked", "ignore")),
+            Wish::Menu => Some(("HandlePowerKey", "poweroff")),
+            Wish::Lid | Wish::PowerButton => None,
         }
     }
 
@@ -44,6 +52,7 @@ impl Wish {
             Wish::Docked => ("handle-lid-switch", MAY_GO_DARK),
             Wish::Lid => ("handle-lid-switch", SETTINGS_SAY),
             Wish::PowerButton => ("handle-power-key", SETTINGS_SAY),
+            Wish::Menu => ("handle-power-key", OPENS_THE_MENU),
         };
         (what, why, "block")
     }
@@ -52,7 +61,7 @@ impl Wish {
 #[derive(Debug, PartialEq, Eq)]
 pub enum Notice {
     Held(Wish),
-    LeftTo(String),
+    LeftTo(Wish, String),
     Failed(Wish, String),
 }
 
@@ -60,16 +69,23 @@ impl Notice {
     pub fn recorded(&self) -> String {
         match self {
             Notice::Failed(wish, _) => format!("logind does not leave {} to Bach", wish.whose()),
-            Notice::Held(_) | Notice::LeftTo(_) => self.shown(),
+            Notice::Held(_) | Notice::LeftTo(..) => self.shown(),
         }
     }
 
     pub fn shown(&self) -> String {
         match self {
             Notice::Held(Wish::Docked) => KEPT.to_string(),
-            Notice::Held(wish) => format!("logind leaves {} to Bach: {SETTINGS_SAY}", wish.whose()),
-            Notice::LeftTo(action) => format!(
+            Notice::Held(wish) => {
+                let (_, why, _) = wish.lock();
+                format!("logind leaves {} to Bach: {why}", wish.whose())
+            }
+            Notice::LeftTo(Wish::Docked, action) => format!(
                 "logind's settings say `{action}` for a closed lid while a monitor is plugged in, so Bach leaves the lid to logind"
+            ),
+            Notice::LeftTo(wish, action) => format!(
+                "logind's settings say `{action}` for {}, so Bach leaves it to logind",
+                wish.whose()
             ),
             Notice::Failed(Wish::Docked, why) => format!(
                 "{why}; with the lid closed the machine may go to sleep when the screens go off; Bach asks again"
@@ -226,7 +242,7 @@ impl Wishes {
         self.held().granted = granted;
     }
 
-    fn now(&self) -> Option<Wish> {
+    pub fn now(&self) -> Option<Wish> {
         self.held().wish
     }
 
@@ -308,7 +324,7 @@ async fn follow(
             wishes.are_granted(matches!(answer, Some((_, Answer::Lock { .. }))));
             let notice = match &answer {
                 Some((wish, Answer::Lock { .. })) => Some(Notice::Held(*wish)),
-                Some((_, Answer::LeftTo(action))) => Some(Notice::LeftTo(action.clone())),
+                Some((wish, Answer::LeftTo(action))) => Some(Notice::LeftTo(*wish, action.clone())),
                 None => None,
             };
             if let Some(notice) = notice {
@@ -360,9 +376,9 @@ async fn next(
 }
 
 async fn asked(asking: &Connection, logind: &str, wish: Wish) -> Result<Answer, String> {
-    if wish == Wish::Docked {
-        let action = at_the_dock(asking, logind).await?;
-        if action != IGNORED {
+    if let Some((setting, by_itself)) = wish.only_where_logind_says() {
+        let action = setting_of(asking, logind, setting).await?;
+        if action != by_itself {
             return Ok(Answer::LeftTo(action));
         }
     }
@@ -372,21 +388,19 @@ async fn asked(asking: &Connection, logind: &str, wish: Wish) -> Result<Answer, 
         .map_err(|e| format!("logind does not leave {} to Bach: {e}", wish.whose()))
 }
 
-async fn at_the_dock(asking: &Connection, logind: &str) -> Result<String, String> {
+async fn setting_of(asking: &Connection, logind: &str, name: &str) -> Result<String, String> {
     asking
         .call_method(
             Some(logind),
             LOGIND_PATH,
             Some(PROPERTIES),
             "Get",
-            &(MANAGER, DOCKED),
+            &(MANAGER, name),
         )
         .await
         .and_then(|reply| reply.body().deserialize::<OwnedVariant>())
         .and_then(String::try_from)
-        .map_err(|e| {
-            format!("logind did not say what a closed lid does while a monitor is plugged in: {e}")
-        })
+        .map_err(|e| format!("logind did not say what its setting {name} is: {e}"))
 }
 
 #[cfg(test)]
@@ -400,7 +414,7 @@ mod tests {
     use super::*;
     use crate::backend::logind::LOGIND;
     use crate::backend::test_bus::{Bus, folder};
-    use Wish::{Docked, Lid as ByTheSettings, PowerButton};
+    use Wish::{Docked, Lid as ByTheSettings, Menu, PowerButton};
 
     const SOON: Duration = Duration::from_secs(10);
     const A_MOMENT: Duration = Duration::from_millis(300);
@@ -417,9 +431,9 @@ mod tests {
         }
     }
 
-    #[derive(Default)]
     struct Settings {
         docked: String,
+        button: String,
         refuses: bool,
     }
 
@@ -442,6 +456,7 @@ mod tests {
             });
             let settings = Arc::new(Mutex::new(Settings {
                 docked: docked.to_string(),
+                button: "poweroff".to_string(),
                 refuses: false,
             }));
             let (tell, asked) = channel();
@@ -460,6 +475,10 @@ mod tests {
 
         fn is_quiet(&self) -> bool {
             self.asked.recv_timeout(A_MOMENT).is_err()
+        }
+
+        fn says_of_the_button(&self, does: &str) {
+            self.settings.lock().unwrap().button = does.to_string();
         }
 
         fn refuses(&self, refuses: bool) {
@@ -485,10 +504,14 @@ mod tests {
             let member = call.header().member().map(ToString::to_string);
             match member.as_deref() {
                 Some("Get") => {
-                    let asked: (String, String) = call.body().deserialize().unwrap();
-                    assert_eq!(asked, (MANAGER.to_string(), DOCKED.to_string()));
-                    let docked = settings.lock().unwrap().docked.clone();
-                    let answer = zbus::Variant::from(docked);
+                    let (of, name): (String, String) = call.body().deserialize().unwrap();
+                    assert_eq!(of, MANAGER);
+                    let says = match name.as_str() {
+                        "HandleLidSwitchDocked" => settings.lock().unwrap().docked.clone(),
+                        "HandlePowerKey" => settings.lock().unwrap().button.clone(),
+                        _ => panic!("nobody asks logind for {name}"),
+                    };
+                    let answer = zbus::Variant::from(says);
                     connection.reply(&call.header(), &answer).await.unwrap();
                 }
                 Some("Inhibit") => gives_a_lock(&connection, &call, &tell, &settings).await,
@@ -569,7 +592,7 @@ mod tests {
         let logind = FakeLogind::start(&bus, "lock");
         let (wishes, notices) = asks(&bus);
         wishes.is(Some(Docked));
-        let left = Notice::LeftTo("lock".to_string());
+        let left = Notice::LeftTo(Docked, "lock".to_string());
         assert_eq!(notices.recv_timeout(SOON), Ok(left));
         assert!(logind.is_quiet());
     }
@@ -580,7 +603,7 @@ mod tests {
         let logind = FakeLogind::start(&bus, "suspend");
         let (wishes, notices) = asks(&bus);
         wishes.is(Some(Docked));
-        assert!(matches!(notices.recv_timeout(SOON), Ok(Notice::LeftTo(_))));
+        assert!(matches!(notices.recv_timeout(SOON), Ok(Notice::LeftTo(..))));
         wishes.is(Some(ByTheSettings));
         let lid = logind.asked();
         assert_eq!(asked_for(&lid), ("handle-lid-switch", "block"));
@@ -602,6 +625,27 @@ mod tests {
         assert!(button.is_held());
         wishes.is(None);
         button.released.recv_timeout(SOON).unwrap();
+    }
+
+    #[test]
+    fn the_menu_comes_by_itself_only_where_logind_would_shut_down_at_a_press() {
+        let bus = Bus::start(folder());
+        let logind = FakeLogind::start(&bus, "ignore");
+        let (wishes, notices) = asks(&bus);
+        wishes.is(Some(Menu));
+        let button = logind.asked();
+        assert_eq!(asked_for(&button), ("handle-power-key", "block"));
+        assert_eq!(notices.recv_timeout(SOON), Ok(Notice::Held(Menu)));
+        assert!(wishes.held().granted && button.is_held());
+        logind.says_of_the_button("hibernate");
+        logind.comes_back();
+        let left = Notice::LeftTo(Menu, "hibernate".to_string());
+        assert_eq!(notices.recv_timeout(SOON), Ok(left));
+        button.released.recv_timeout(SOON).unwrap();
+        assert!(!wishes.held().granted && logind.is_quiet());
+        wishes.is(Some(PowerButton));
+        assert_eq!(asked_for(&logind.asked()).0, "handle-power-key");
+        assert_eq!(notices.recv_timeout(SOON), Ok(Notice::Held(PowerButton)));
     }
 
     #[test]

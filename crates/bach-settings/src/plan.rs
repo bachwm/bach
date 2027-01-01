@@ -759,8 +759,17 @@ impl Planner<'_> {
         match power.why_not(setting) {
             Some(why) => (self.speech.text(why), Ink::Quiet),
             None if power.is_not_left(setting) => (self.speech.text("not-left"), Ink::Troubled),
+            None if setting.does() == "no-other-screen" && self.stays_awake_beside_another() => {
+                (self.speech.text("awake-by-another"), Ink::Mint)
+            }
             None => (self.speech.text(setting.does()), Ink::Quiet),
         }
+    }
+
+    fn stays_awake_beside_another(&self) -> bool {
+        let mut monitors = self.page.state.iter().flat_map(|state| &state.monitors);
+        self.page.power.has_the_lid()
+            && monitors.any(|monitor| monitor.plugged && !words::is_built_in(monitor))
     }
 
     fn choice(&mut self, setting: &'static Setting, area: Area) -> Option<Area> {

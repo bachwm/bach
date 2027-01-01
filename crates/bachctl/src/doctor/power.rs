@@ -55,6 +55,7 @@ fn parts(told: &str) -> Vec<Finding> {
 struct Handled {
     brief: &'static str,
     by_bach: &'static str,
+    by_itself: Option<&'static str>,
     by_the_system: &'static str,
     not_by_bach: &'static str,
 }
@@ -62,19 +63,24 @@ struct Handled {
 const LID: Handled = Handled {
     brief: "lid",
     by_bach: "closing the lid does what config.kdl says",
+    by_itself: None,
     by_the_system: "the system decides what closing the lid does, on most laptops sleep, and nothing while another monitor is plugged in; `lid-closed-on-battery` in config.kdl lets Bach decide",
     not_by_bach: "config.kdl says what closing the lid does, but the system still decides that",
 };
 const BUTTON: Handled = Handled {
     brief: "power button",
     by_bach: "the power button does what config.kdl says",
-    by_the_system: "the system decides what the power button does, on most computers shut down; `power-button` in config.kdl lets Bach decide",
+    by_itself: Some(
+        "the power button opens the menu to lock, log out, sleep, restart or shut down",
+    ),
+    by_the_system: "the system decides what the power button does; `power-button` in config.kdl lets Bach decide",
     not_by_bach: "config.kdl says what the power button does, but the system still decides that",
 };
 
 impl Handled {
     fn finding(&self, is_set: bool, who: &str) -> Finding {
         let says = match (is_set, who) {
+            (false, "bach") => self.by_itself.unwrap_or(self.by_the_system),
             (false, _) => self.by_the_system,
             (true, "bach") => self.by_bach,
             (true, _) => {
@@ -107,11 +113,14 @@ fn handled(machine: &Machine, settings: &Settings, told: &str) -> Vec<Finding> {
     findings
 }
 
-fn menu(machine: &Machine, settings: &Settings) -> Option<Finding> {
-    let asks = settings.power_button == Some(PowerButton::Ask);
+fn menu(machine: &Machine, settings: &Settings, told: &str) -> Option<Finding> {
+    let asks = match settings.power_button {
+        None => word(told, "button") == "bach",
+        Some(does) => does == PowerButton::Ask,
+    };
     (asks && machine.program(MENU).is_none()).then(|| {
         Finding::problem(
-            "the power button is set to ask, but the menu for that, bach-logout, is not installed",
+            "the power button opens a menu, but its program, bach-logout, is not installed",
         )
         .fixed_by(machine.mends("cargo build --release -p bach-logout, and put it in PATH"))
     })
@@ -172,7 +181,7 @@ pub fn findings(machine: &Machine, files: &Files) -> Vec<Finding> {
         findings.extend(parts(&told));
         findings.extend((settings.iter()).flat_map(|settings| handled(machine, settings, &told)));
     }
-    findings.extend(settings.and_then(|settings| menu(machine, &settings)));
+    findings.extend(settings.and_then(|settings| menu(machine, &settings, &told)));
     let has_a_battery = !["", "none"].contains(&word(&told, "battery"));
     findings.extend(watches(machine, files, has_a_battery));
     findings

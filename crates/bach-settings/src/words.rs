@@ -101,17 +101,20 @@ fn made(name: &str) -> Option<String> {
     }
 }
 
-fn alone(speech: &Speech, monitor: &Monitor) -> String {
-    if let Some(given) = &monitor.given {
-        return given.clone();
-    }
-    let built_in = monitor.port.as_ref().is_some_and(|port| {
+pub fn is_built_in(monitor: &Monitor) -> bool {
+    monitor.port.as_ref().is_some_and(|port| {
         BUILT_IN.iter().any(|kind| {
             port.strip_prefix(kind)
                 .is_some_and(|rest| rest.starts_with('-'))
         })
-    });
-    if built_in {
+    })
+}
+
+fn alone(speech: &Speech, monitor: &Monitor) -> String {
+    if let Some(given) = &monitor.given {
+        return given.clone();
+    }
+    if is_built_in(monitor) {
         return speech.text("built-in");
     }
     made(&monitor.name).unwrap_or_else(|| monitor.name.clone())

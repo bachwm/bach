@@ -1730,6 +1730,7 @@ fn the_template_says_example_wherever_no_test_holds_it_to_what_bach_does() {
             "lid-closed-panel",
             "screens-off-after-minutes",
             "under-load",
+            "power-button",
             "lock",
         ]
     );
