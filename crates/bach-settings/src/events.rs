@@ -90,14 +90,14 @@ hears!(Program, WlSeat, (), |program, seat, event, (), handle| {
     let shapes = program.shapes.as_ref();
     program.hands.hears_the_seat(seat, event, shapes, handle);
     if !program.hands.have_a_keyboard() {
-        program.keyboard.stops_repeating();
+        program.hits.keyboard.stops_repeating();
     }
     if !program.hands.have_a_mouse() {
         program.loses_the_pointer();
     }
 });
 hears!(Program, WlKeyboard, (), |program, _, event, (), _| {
-    if let Some(code) = program.keyboard.hears(event) {
+    if let Some(code) = program.hits.keyboard.hears(event) {
         program.is_hit(code, Instant::now());
     }
 });

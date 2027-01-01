@@ -6,6 +6,7 @@ Newest version first. New settings are named, because an older Bach does not kno
 
 - Closing the lid can also put a laptop to sleep while another monitor is plugged in. The new setting `lid-closed-with-monitors` in `config.kdl` says so, and the page "Power" of the settings window has it too. By itself the laptop stays awake there, as before.
 - Names that you type in the settings window take letters with an accent that are typed with two keys, such as an é on a keyboard with dead keys.
+- In the menu to log out, 4 and 6 on the number pad move to the left and to the right while Num Lock is off, as the arrow keys do.
 
 ## 0.3.0
 

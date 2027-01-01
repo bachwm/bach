@@ -95,11 +95,13 @@ impl Keyboard {
         self.held.map(|(_, at)| at)
     }
 
-    pub fn again(&mut self, now: Instant) -> Option<u32> {
-        let every = self.repeats?.every;
-        let (code, at) = self.held.as_mut().filter(|(_, at)| now >= *at)?;
-        *at = now + every;
-        Some(*code)
+    pub fn again(&mut self, now: Instant) -> bool {
+        let held = self.held.as_mut().filter(|(_, at)| now >= *at);
+        let (Some((_, at)), Some(repeats)) = (held, self.repeats) else {
+            return false;
+        };
+        *at = now + repeats.every;
+        true
     }
 
     pub fn pressed(&mut self, code: u32, takes: impl FnMut(char)) -> Pressed {
@@ -175,11 +177,11 @@ mod tests {
         assert_eq!(keyboard.again_at(), None);
         keyboard.holds(KEY_A, now);
         assert_eq!(keyboard.again_at(), Some(now + DELAY));
-        assert_eq!(keyboard.again(now), None);
+        assert!(!keyboard.again(now));
         let then = now + DELAY;
-        assert_eq!(keyboard.again(then), Some(KEY_A));
-        assert_eq!(keyboard.again(then), None);
-        assert_eq!(keyboard.again(then + EVERY), Some(KEY_A));
+        assert!(keyboard.again(then));
+        assert!(!keyboard.again(then));
+        assert!(keyboard.again(then + EVERY));
         assert_eq!(keyboard.hears(key(KEY_ENTER, KeyState::Released)), None);
         assert_eq!(keyboard.again_at(), Some(then + EVERY * 2));
         assert_eq!(keyboard.hears(key(KEY_A, KeyState::Released)), None);
@@ -199,7 +201,7 @@ mod tests {
         keyboard.holds(KEY_A, now);
         let then = now + Duration::from_secs(10);
         assert_eq!(keyboard.again_at(), Some(then));
-        assert_eq!(keyboard.again(then), Some(KEY_A));
+        assert!(keyboard.again(then));
         assert_eq!(keyboard.again_at(), Some(then + Duration::from_millis(10)));
         for rate in [0, -1, i32::MIN] {
             keyboard.repeats(25, -1);

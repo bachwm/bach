@@ -6,7 +6,6 @@ use std::rc::Rc;
 use std::time::Instant;
 
 use bach_kit::hands::Hands;
-use bach_kit::keyboard::Keyboard;
 use bach_kit::look::Faces;
 use bach_kit::window::{Dots, ONE, Sheets, in_dots, listens, lost, signed};
 use bach_theme::{Followed, LOOKS_EVERY, Part};
@@ -25,7 +24,7 @@ use wayland_protocols::xdg::shell::client::xdg_toplevel::XdgToplevel;
 use wayland_protocols::xdg::shell::client::xdg_wm_base::XdgWmBase;
 
 use crate::bach::{Bach, NOT_THERE, News};
-use crate::keys;
+use crate::keys::Hits;
 use crate::page::{Does, Key, Page, Spot, Tab, Worn};
 use crate::painter::Painter;
 use crate::plan::{Fitted, Plan, plan};
@@ -131,7 +130,7 @@ fn begins(
             waits_for_a_frame: false,
             unseen: None,
         },
-        keyboard: Keyboard::default(),
+        hits: Hits::default(),
         hands: Hands::default(),
         wheel: Wheel::default(),
         at: (0.0, 0.0),
@@ -157,7 +156,7 @@ pub struct Program {
     pub(crate) shapes: Option<WpCursorShapeManagerV1>,
     pub(crate) closed: bool,
     pub(crate) window: Window,
-    pub(crate) keyboard: Keyboard,
+    pub(crate) hits: Hits,
     pub(crate) hands: Hands<()>,
     pub(crate) wheel: Wheel,
     pub(crate) sheets: Sheets<Behind>,
@@ -240,13 +239,11 @@ impl Program {
         let typing = self.page.is_typing();
         if self.typing != typing {
             self.typing = typing;
-            self.keyboard.stops_repeating();
+            self.hits.keyboard.stops_repeating();
+            self.hits.keyboard.starts_anew();
         }
-        if let Some(code) = self.keyboard.again(now)
-            && let Some(key) = self.means(code)
-        {
-            self.does_a_key(key, now);
-        }
+        let again = self.hits.again(now);
+        self.does_the_keys(again, now);
     }
 
     fn wakes_at(&self, now: Instant) -> Option<Instant> {
@@ -257,7 +254,7 @@ impl Program {
             bach,
             page,
             power,
-            self.keyboard.again_at(),
+            self.hits.keyboard.again_at(),
             Some(self.looks_at),
         ]
         .into_iter()
@@ -354,26 +351,17 @@ impl Program {
         self.page.saved = Some(saved.map(|()| file));
     }
 
-    fn means(&mut self, code: u32) -> Option<Key> {
-        let typing = self.page.is_typing();
-        let keys = self.keyboard.keys.as_mut();
-        keys.and_then(|keys| keys::read(keys, code, typing))
-    }
-
     pub(crate) fn is_hit(&mut self, code: u32, now: Instant) {
-        let Some(key) = self.means(code) else {
-            return;
-        };
-        if !matches!(key, Key::Press | Key::Escape) {
-            self.keyboard.holds(code, now);
-        }
-        self.does_a_key(key, now);
+        let keys = self.hits.hit(code, self.page.is_typing(), now);
+        self.does_the_keys(keys, now);
     }
 
-    fn does_a_key(&mut self, key: Key, now: Instant) {
-        self.lays_out();
-        let does = self.page.key(key, &self.plan.order(), now);
-        self.asks(does, now);
+    fn does_the_keys(&mut self, keys: Vec<Key>, now: Instant) {
+        for key in keys {
+            self.lays_out();
+            let does = self.page.key(key, &self.plan.order(), now);
+            self.asks(does, now);
+        }
     }
 
     pub(crate) fn has_the_pointer(&mut self) {
