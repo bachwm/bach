@@ -211,7 +211,6 @@ fn window_json(window: &WindowState) -> Json {
         ("urgent", window.urgent.into()),
         ("x11", window.x11.into()),
         ("scratchpad", window.scratchpad.as_deref().into()),
-        ("behind", window.behind.into()),
         ("rect", window.rect.map_or(Json::Null, rect_json)),
         ("spot", window.spot.map_or(Json::Null, rect_json)),
         ("stack", window.stack.into()),
@@ -668,10 +667,8 @@ fn window_text(window: &WindowState) -> String {
     let pad = window.scratchpad.as_deref().map(pad_text);
     let pad = pad.filter(|_| window.workspace.is_some());
     let pad = pad.map(|pad| format!("of the {pad}"));
-    let behind = window.behind.map(|front| format!("behind {front}"));
     let flags = [
         (window.focused, "focused"),
-        (behind.is_some(), behind.as_deref().unwrap_or_default()),
         (dialog.is_some(), dialog.as_deref().unwrap_or_default()),
         (window.fullscreen, "fullscreen"),
         (window.fake_fullscreen, "fake fullscreen"),

@@ -1686,35 +1686,16 @@ mod bach {
     }
 
     #[test]
-    fn an_app_started_in_a_terminal_takes_its_place_until_it_closes() {
-        let folder = std::env::temp_dir().join(format!("bach-wm-swallow-{}", std::process::id()));
+    fn a_window_is_told_with_the_process_of_its_app() {
+        let folder = std::env::temp_dir().join(format!("bach-wm-process-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&folder);
         std::fs::create_dir_all(&folder).unwrap();
         let socket = folder.join("bach-wm.sock");
-        let path = folder.join("wm.kdl");
-        let settings = "version 1\nrule {\n    match app-id=\"bach-wm-*\"\n    swallow yes\n    swallowed yes\n}\n";
-        std::fs::write(&path, settings).unwrap();
-        let (settings, _, _) = Source::begin(Some(path.clone()), None, vec!["true".to_string()]);
         let beside = Beside {
             socket: Some(socket.clone()),
             ..Beside::default()
         };
-        let bach = Bach::whole(settings, beside, None);
-        let comes = |fits: &dyn Fn(&str) -> bool| {
-            let until = Instant::now() + WAIT;
-            loop {
-                let told = asked(&socket, "windows --json").unwrap();
-                if fits(&told) {
-                    return;
-                }
-                assert!(Instant::now() < until, "{told}");
-                std::thread::sleep(Duration::from_millis(5));
-            }
-        };
-        let count = |told: &str, what: &str| told.matches(what).count();
-        let mut terminal = bach.app();
-        terminal.draw();
-        comes(&|told| count(told, "\"shown\":true") == 1);
+        let bach = Bach::whole(Settings::i3(vec!["true".to_string()]), beside, None);
         let door = folder.join("wayland");
         let listener = UnixListener::bind(&door).unwrap();
         listener.set_nonblocking(true).unwrap();
@@ -1736,27 +1717,15 @@ mod bach {
             std::thread::sleep(Duration::from_millis(5));
         };
         bach.apps.send(connection).unwrap();
-        comes(&|told| {
-            count(told, "\"id\":") == 2
-                && count(told, "\"shown\":true") == 1
-                && count(told, "\"behind\":null") == 1
-        });
-        drop(child.0.stdin.take());
-        let until = Instant::now() + WAIT;
-        let code = loop {
-            if let Some(code) = child.0.try_wait().unwrap() {
-                break code;
+        let process = format!("\"process\":{}}}", child.0.id());
+        loop {
+            let told = asked(&socket, "windows --json").unwrap();
+            if told.contains(&process) {
+                break;
             }
-            assert!(Instant::now() < until);
+            assert!(Instant::now() < until, "{told}");
             std::thread::sleep(Duration::from_millis(5));
-        };
-        assert!(code.success());
-        comes(&|told| {
-            count(told, "\"id\":") == 1
-                && count(told, "\"shown\":true") == 1
-                && count(told, "\"behind\":null") == 1
-        });
-        assert!(bach.wm_still_runs());
+        }
         drop(bach);
         let _ = std::fs::remove_dir_all(&folder);
     }

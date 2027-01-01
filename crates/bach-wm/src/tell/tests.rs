@@ -112,7 +112,6 @@ fn windows_stand_under_their_workspace() {
         WindowState {
             number: Some(3),
             floating: true,
-            behind: Some(9),
             scratchpad: Some(String::new()),
             ..WindowState::default()
         },
@@ -132,7 +131,7 @@ fn windows_stand_under_their_workspace() {
             "workspace 5, not shown",
             "  -  \"Slack\"  \"\"  tiled, maximized, of the scratchpad music, asks for attention, X11",
             "scratchpad",
-            "  3  \"\"  \"\"  floating, behind 9",
+            "  3  \"\"  \"\"  floating",
             "scratchpad music",
             "  4  \"\"  \"\"  floating",
         ]
@@ -141,13 +140,13 @@ fn windows_stand_under_their_workspace() {
     assert_eq!(json.matches('\n').count(), 1);
     assert!(
         json.starts_with(
-            "[{\"id\":7,\"app_id\":\"kitty\",\"title\":\"vim \\\"notes\\\"\\u000amore\",\"parent\":null,\"workspace\":1,\"monitor\":\"desk\",\"shown\":true,\"focused\":true,\"floating\":false,\"fullscreen\":false,\"fake_fullscreen\":false,\"maximized\":false,\"pinned\":false,\"urgent\":false,\"x11\":false,\"scratchpad\":null,\"behind\":null,\"rect\":{\"x\":12,\"y\":12,\"width\":1896,\"height\":1056},\"spot\":{\"x\":1,\"y\":2,\"width\":3,\"height\":4},\"stack\":0,\"process\":77},{\"id\":9,"
+            "[{\"id\":7,\"app_id\":\"kitty\",\"title\":\"vim \\\"notes\\\"\\u000amore\",\"parent\":null,\"workspace\":1,\"monitor\":\"desk\",\"shown\":true,\"focused\":true,\"floating\":false,\"fullscreen\":false,\"fake_fullscreen\":false,\"maximized\":false,\"pinned\":false,\"urgent\":false,\"x11\":false,\"scratchpad\":null,\"rect\":{\"x\":12,\"y\":12,\"width\":1896,\"height\":1056},\"spot\":{\"x\":1,\"y\":2,\"width\":3,\"height\":4},\"stack\":0,\"process\":77},{\"id\":9,"
         ),
         "{json}"
     );
     assert!(json.contains("\"workspace\":null,"), "{json}");
     assert!(
-        json.ends_with("\"scratchpad\":\"music\",\"behind\":null,\"rect\":null,\"spot\":null,\"stack\":null,\"process\":null}]\n"),
+        json.ends_with("\"scratchpad\":\"music\",\"rect\":null,\"spot\":null,\"stack\":null,\"process\":null}]\n"),
         "{json}"
     );
 }
@@ -544,19 +543,18 @@ fn an_answer_holds_no_control_characters_that_a_terminal_would_obey() {
 }
 
 #[test]
-fn a_workspace_whose_first_window_was_swallowed_is_shown() {
-    let window = |number, behind: Option<u64>| WindowState {
+fn a_workspace_whose_first_window_is_out_of_sight_is_shown() {
+    let window = |number, shown| WindowState {
         number: Some(number),
         workspace: Some(2),
-        shown: behind.is_none(),
-        behind,
+        shown,
         ..WindowState::default()
     };
     assert_eq!(
-        text(&Told::Windows(vec![window(7, Some(8)), window(8, None)])),
+        text(&Told::Windows(vec![window(7, false), window(8, true)])),
         [
             "workspace 2",
-            "  7  \"\"  \"\"  tiled, behind 8",
+            "  7  \"\"  \"\"  tiled",
             "  8  \"\"  \"\"  tiled",
         ]
     );

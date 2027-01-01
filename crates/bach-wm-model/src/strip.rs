@@ -17,19 +17,6 @@ pub(crate) struct Eye {
     pub(crate) middle: Option<WindowId>,
 }
 
-impl Eye {
-    pub(crate) fn hand_over(&mut self, old: WindowId, new: WindowId) {
-        if let Some((on, _)) = self.on.as_mut().filter(|(on, _)| *on == old) {
-            *on = new;
-        }
-        for held in [&mut self.glanced, &mut self.middle] {
-            if *held == Some(old) {
-                *held = Some(new);
-            }
-        }
-    }
-}
-
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 struct Column {
     window: WindowId,

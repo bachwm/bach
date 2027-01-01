@@ -1,6 +1,6 @@
 # 0279: Dragging windows between screens
 
-Status: Accepted; a tile that is resized stays in its place and no longer floats as in rule 6 (0589)
+Status: Accepted; a tile that is resized stays in its place and no longer floats as in rule 6 (0589); no app takes the place of a window any more, so that case of rule 7 is gone (0750)
 
 ## Context
 

@@ -510,7 +510,7 @@ fn what_is_no_file_is_not_waited_for() {
 #[test]
 fn rules_reach_the_model_in_their_order() {
     let settings = from(
-        "version 1\nrule {\n  match app-id=\"mpv\" title=\"a*\" window=dialog x11=no at-startup=yes\n  exclude title=\"b\"\n  float yes\n  size width=800 height=\"50%\"\n  position right=20 top=5\n  remember yes\n  swallow yes\n  swallowed no\n  workspace 3\n  fullscreen no\n  maximize yes\n  pin no\n  focus no\n}\nrule {\n  monitor \"big\"\n  position center\n}\n",
+        "version 1\nrule {\n  match app-id=\"mpv\" title=\"a*\" window=dialog x11=no at-startup=yes\n  exclude title=\"b\"\n  float yes\n  size width=800 height=\"50%\"\n  position right=20 top=5\n  remember yes\n  workspace 3\n  fullscreen no\n  maximize yes\n  pin no\n  focus no\n}\nrule {\n  monitor \"big\"\n  position center\n}\n",
     )
     .unwrap();
     let first = Rule {
@@ -536,13 +536,11 @@ fn rules_reach_the_model_in_their_order() {
             pin: Some(false),
             focus: Some(false),
             remember: Some(true),
-            swallow: Some(true),
-            swallowed: Some(false),
         },
         looks: Looks::default(),
     };
     let second = Rule {
-        line: 17,
+        line: 15,
         wanted: Wanted {
             position: Some((Edge::Middle, Edge::Middle)),
             place: Some(Place::Monitor("big".to_string())),

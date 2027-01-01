@@ -787,7 +787,7 @@ fn rule_refused(lines: &str) -> Vec<String> {
 #[test]
 fn a_rule_is_read_with_everything_it_can_say() {
     let found = rules(
-        "match app-id=\"mpv\" title=\"*Picture*\" window=main\nmatch app-id=\"pip\"\nexclude window=dialog\nfloat yes\nsize width=800 height=\"50%\"\nposition right=20 bottom=0\nworkspace 3\nfullscreen no\nmaximize no\npin yes\nfocus no\nremember yes\nswallow yes\nswallowed no",
+        "match app-id=\"mpv\" title=\"*Picture*\" window=main\nmatch app-id=\"pip\"\nexclude window=dialog\nfloat yes\nsize width=800 height=\"50%\"\nposition right=20 bottom=0\nworkspace 3\nfullscreen no\nmaximize no\npin yes\nfocus no\nremember yes",
     );
     let wanted = Rule {
         line: 2,
@@ -818,8 +818,6 @@ fn a_rule_is_read_with_everything_it_can_say() {
             pin: Some(true),
             focus: Some(false),
             remember: Some(true),
-            swallow: Some(true),
-            swallowed: Some(false),
         },
         ..Rule::default()
     };
@@ -1057,7 +1055,6 @@ fn a_command_is_written_like_the_action_of_a_bind_line() {
         ("search previous", Action::Search(Some(Way::Previous))),
         ("focus-window 12", Action::FocusWindow(12)),
         ("close", Action::Close),
-        ("unswallow", Action::Unswallow),
         ("name-workspace", Action::NameWorkspace(String::new())),
         ("name-workspace 5", Action::NameWorkspace("5".to_string())),
         ("mode resize", Action::Mode("resize".to_string())),

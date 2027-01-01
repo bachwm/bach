@@ -44,7 +44,7 @@ impl Summoned {
 
 impl Window {
     pub(crate) fn has_a_spot(&self) -> bool {
-        self.placed || self.stowed || self.behind.is_some()
+        self.placed || self.stowed
     }
 }
 
@@ -252,7 +252,7 @@ impl Wm {
         self.windows
             .get(&id)
             .filter(|window| window.stowed && !window.chosen)
-            .and_then(|_| self.stands_over(id))
+            .and_then(|_| self.parent_of(id))
             .filter(|parent| self.is_stowed(*parent))
     }
 
@@ -287,7 +287,7 @@ impl Wm {
         else {
             return;
         };
-        let parent = self.stands_over(id);
+        let parent = self.parent_of(id);
         let waits_too = parent
             .and_then(|parent| self.windows.get(&parent))
             .is_some_and(|parent| !parent.has_a_spot());
@@ -365,7 +365,7 @@ impl Wm {
                 .copied()
                 .filter(|id| {
                     let waits = self.windows.get(id).is_some_and(|window| !window.chosen);
-                    waits && self.stands_over(*id) == Some(parent)
+                    waits && self.parent_of(*id) == Some(parent)
                 })
                 .collect();
             for id in waiting {
@@ -433,7 +433,7 @@ impl Wm {
 
     pub(crate) fn forget_earlier_wishes(&mut self, but: Option<WindowId>) {
         let comes_anyway = |id: &WindowId| {
-            let parent = self.stands_over(*id);
+            let parent = self.parent_of(*id);
             let parent = parent.and_then(|parent| self.windows.get(&parent));
             parent.is_some_and(|parent| parent.placed)
         };
@@ -472,7 +472,7 @@ impl Wm {
     }
 
     fn descends_from(&self, id: WindowId, first: WindowId) -> bool {
-        let parent = |id: &WindowId| self.stands_over(*id);
+        let parent = |id: &WindowId| self.parent_of(*id);
         std::iter::successors(parent(&id), parent)
             .take(self.windows.len())
             .any(|above| above == first)

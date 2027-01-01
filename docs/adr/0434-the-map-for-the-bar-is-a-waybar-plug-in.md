@@ -1,6 +1,6 @@
 # 0434: The map for the bar is a plug-in for waybar
 
-Status: Accepted; rule 4 changed by 0435
+Status: Accepted; rule 4 changed by 0435, rule 9 superseded by 0750
 
 ## Context
 

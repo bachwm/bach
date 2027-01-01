@@ -1,5 +1,3 @@
-use std::collections::BTreeSet;
-
 use crate::Layout;
 use crate::geometry::Rect;
 use crate::names::cleaned;
@@ -62,7 +60,6 @@ pub(crate) struct Flags {
     pub(crate) pin_waits: bool,
     pub(crate) chosen: bool,
     pub(crate) at_startup: bool,
-    pub(crate) swallows: bool,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -83,7 +80,6 @@ pub(crate) struct Snapshot {
     pub(crate) shares: Vec<(u64, i32)>,
     pub(crate) stowed: Vec<(u64, Option<Rect>)>,
     pub(crate) used: Vec<u64>,
-    pub(crate) behind: Vec<(u64, u64)>,
 }
 
 fn layout_word(layout: Option<Layout>) -> &'static str {
@@ -216,7 +212,6 @@ impl Snapshot {
                 (flags.pin_waits, "pin-waits"),
                 (flags.chosen, "chosen"),
                 (flags.at_startup, "at-startup"),
-                (flags.swallows, "swallows"),
             ] {
                 if on {
                     line.push(' ');
@@ -248,9 +243,6 @@ impl Snapshot {
                 ),
                 None => format!("stowed {window}"),
             });
-        }
-        for (window, front) in &self.behind {
-            lines.push(format!("behind {window} {front}"));
         }
         if !self.used.is_empty() {
             let used: Vec<String> = self.used.iter().rev().map(u64::to_string).collect();
@@ -284,74 +276,6 @@ impl Snapshot {
         Some(snapshot)
     }
 
-    pub(crate) fn fronts_give_back(&mut self, open: &BTreeSet<u64>) {
-        for (back, front) in std::mem::take(&mut self.behind) {
-            if !open.contains(&back) || open.contains(&front) {
-                self.behind.push((back, front));
-                continue;
-            }
-            let flags = |window: u64| {
-                let mut all = self.flags.iter();
-                all.find(|(other, _)| *other == window)
-                    .map(|(_, flags)| *flags)
-                    .unwrap_or_default()
-            };
-            let (own, stood) = (flags(back), flags(front));
-            let joined = Flags {
-                fullscreen: own.fullscreen && stood.fullscreen,
-                maximized: own.maximized && stood.maximized,
-                chosen: true,
-                pinned: stood.pinned,
-                pin_waits: stood.pin_waits,
-                ..own
-            };
-            self.flags
-                .retain(|(window, _)| ![back, front].contains(window));
-            self.flags.push((back, joined));
-            let take_over = |window: &mut u64| {
-                if *window == front {
-                    *window = back;
-                }
-            };
-            for kept in &mut self.workspaces {
-                let mut of_the_split = 0;
-                for word in &mut kept.tree {
-                    if word == "s" {
-                        of_the_split = 2;
-                    } else if of_the_split > 0 {
-                        of_the_split -= 1;
-                    } else if word.parse() == Ok(front) {
-                        *word = back.to_string();
-                    }
-                }
-                kept.floats
-                    .iter_mut()
-                    .for_each(|(window, _)| take_over(window));
-                kept.history.iter_mut().for_each(take_over);
-                kept.eye.1.iter_mut().for_each(take_over);
-                kept.middle.iter_mut().for_each(take_over);
-            }
-            self.used.retain(|window| *window != back);
-            self.used.iter_mut().for_each(take_over);
-            self.pins
-                .iter_mut()
-                .for_each(|(window, _)| take_over(window));
-            self.spots
-                .iter_mut()
-                .for_each(|(window, _)| take_over(window));
-            self.shares.retain(|(window, _)| *window != back);
-            self.shares
-                .iter_mut()
-                .for_each(|(window, _)| take_over(window));
-            self.pads
-                .iter_mut()
-                .for_each(|(window, _)| take_over(window));
-            self.stowed
-                .iter_mut()
-                .for_each(|(window, _)| take_over(window));
-        }
-    }
-
     fn kept(&mut self, number: u32) -> Option<&mut Kept> {
         self.workspaces
             .iter_mut()
@@ -370,10 +294,6 @@ impl Snapshot {
             }
             "used" => {
                 self.used = latest_first(args)?;
-            }
-            "behind" => {
-                let window = args.first()?.parse().ok()?;
-                self.behind.push((window, args.get(1)?.parse().ok()?));
             }
             "previous" => self.previous = Some(numbered(args)?),
             "passing" => self.passing = true,
@@ -513,7 +433,6 @@ impl Snapshot {
                         "pin-waits" => flags.pin_waits = true,
                         "chosen" => flags.chosen = true,
                         "at-startup" => flags.at_startup = true,
-                        "swallows" => flags.swallows = true,
                         _ => {}
                     }
                 }

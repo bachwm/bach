@@ -4,6 +4,7 @@ Newest version first. New settings are named, because an older Bach does not kno
 
 ## Not released yet
 
+- A terminal no longer makes room for an app that you start in it. The lines `swallow` and `swallowed` of a rule, the action `unswallow` and `behind` in the answers of `bach-wm msg` are gone. If your `wm.kdl` has one of them, take it out, because Bach does not read a file with a word that it does not know.
 - Closing the lid can also put a laptop to sleep while another monitor is plugged in. The new setting `lid-closed-with-monitors` in `config.kdl` says so, and the page "Power" of the settings window has it too. By itself the laptop stays awake there, as before.
 - Bach can make your laptop's screen darker when you pull out the charger, for example to 70 %, and as bright as before when you plug it in again. The settings window has a row for it, and the new setting in `power.kdl` is `dim-on-battery-to`. Without it the brightness stays as it is.
 - Names that you type in the settings window take letters with an accent that are typed with two keys, such as an é on a keyboard with dead keys.

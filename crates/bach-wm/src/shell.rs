@@ -13,7 +13,6 @@ use wayland_client::protocol::wl_registry::{self, WlRegistry};
 use wayland_client::{Connection, Dispatch, Proxy, QueueHandle};
 
 use crate::labels::{CARD_AT, Labels, On, WINDOW_AT};
-use crate::lineage::started_by;
 use crate::protocol::bach_wm_key_binding_v1::{self, BachWmKeyBindingV1};
 use crate::protocol::bach_wm_node_v1::BachWmNodeV1;
 use crate::protocol::bach_wm_output_v1::{self, BachWmOutputV1};
@@ -965,7 +964,7 @@ impl Dispatch<BachWmWindowV1, ()> for Shell {
                 shell.wm.window_dimensions(id, width, height);
             }
             bach_wm_window_v1::Event::Process { process } => {
-                shell.wm.window_process(id, process, started_by(process));
+                shell.wm.window_process(id, process);
             }
             bach_wm_window_v1::Event::X11 => shell.wm.window_x11(id),
             bach_wm_window_v1::Event::AppId { app_id } => shell.wm.window_app_id(id, app_id),

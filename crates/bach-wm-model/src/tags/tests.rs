@@ -70,7 +70,7 @@ fn every_workspace_and_every_window_on_a_card_has_a_tag_with_the_one_in_view_fir
     open(&mut wm, 3);
     wm.window_app_id(w(1), Some("kitty".to_string()));
     wm.window_title(w(1), Some("vim".to_string()));
-    wm.window_process(w(1), 77, Vec::new());
+    wm.window_process(w(1), 77);
     wm.names_given(&[(1, "mail".to_string())].into());
     wm.act(Action::Overview);
     round(&mut wm);

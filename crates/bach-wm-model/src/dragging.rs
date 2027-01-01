@@ -147,7 +147,7 @@ impl Wm {
             if self.in_hand(id) {
                 return true;
             }
-            at = self.stands_over(id);
+            at = self.parent_of(id);
         }
         false
     }

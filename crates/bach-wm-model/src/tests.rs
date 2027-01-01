@@ -2106,7 +2106,6 @@ enum Step {
     Later(u8),
     Call(bool),
     PutAway,
-    Unswallow,
     Name(bool),
     Switch(bool),
     LetGo,
@@ -2666,7 +2665,6 @@ fn steps() -> impl Strategy<Value = Step> {
         1 => (1u8..70).prop_map(Step::Later),
         2 => any::<bool>().prop_map(Step::Call),
         1 => Just(Step::PutAway),
-        1 => Just(Step::Unswallow),
         1 => any::<bool>().prop_map(Step::Name),
         2 => any::<bool>().prop_map(Step::Switch),
         1 => Just(Step::LetGo),
@@ -2969,17 +2967,6 @@ fn some_rules(n: u32) -> Vec<Rule> {
     vec![
         Rule {
             matches: vec![Match {
-                app_id: Some(format!("app {}", (n >> 3) % 4)),
-                ..Match::default()
-            }],
-            wanted: Wanted {
-                swallow: Some(n & 1 << 30 == 0),
-                ..Wanted::default()
-            },
-            ..Rule::default()
-        },
-        Rule {
-            matches: vec![Match {
                 app_id: Some(format!("app {}", n % 4)),
                 ..Match::default()
             }],
@@ -3001,8 +2988,6 @@ fn some_rules(n: u32) -> Vec<Rule> {
                 pin: yes(6),
                 focus: yes(8),
                 remember: yes(16),
-                swallow: None,
-                swallowed: yes(26),
             },
             looks: Looks {
                 corners: (n & 1 << 23 != 0).then_some(0),
@@ -3138,7 +3123,6 @@ fn take(wm: &mut Wm, step: Step, open: &mut BTreeSet<u8>) {
             if open.insert(n) {
                 wm.window_opened(id(n));
                 wm.window_app_id(id(n), Some(format!("app {}", n % 4)));
-                wm.window_process(id(n), u32::from(n / 2) + 10, vec![u32::from(n / 4) + 10]);
                 wm.window_identified(id(n), u64::from(n) + 1000);
             }
         }
@@ -3278,9 +3262,6 @@ fn take(wm: &mut Wm, step: Step, open: &mut BTreeSet<u8>) {
         }
         Step::PutAway => {
             wm.act(Action::SendToScratchpad("music".to_string()));
-        }
-        Step::Unswallow => {
-            wm.act(Action::Unswallow);
         }
         Step::Name(some) => {
             let name = if some { "some name" } else { "" };
@@ -3424,7 +3405,6 @@ proptest! {
             let before = WindowId(u64::from(*window));
             let after = WindowId(u64::from(*window) + 100);
             prop_assert_eq!(restarted.is_stowed(after), wm.is_stowed(before));
-            prop_assert_eq!(restarted.is_swallowed(after), wm.is_swallowed(before));
             if wm.window_workspace(before).is_some() {
                 prop_assert_eq!(restarted.window_workspace(after), wm.window_workspace(before));
                 prop_assert_eq!(restarted.is_floating(after), wm.is_floating(before));
@@ -3440,7 +3420,6 @@ proptest! {
             let kept = [
                 wm.window_workspace(id).is_some(),
                 wm.is_stowed(id),
-                wm.is_swallowed(id),
             ];
             prop_assert_eq!(kept.iter().filter(|kept| **kept).count(), 1);
             if let Some(rect) = wm.placement(id) {
@@ -3495,7 +3474,6 @@ proptest! {
             take(&mut wm, Step::AddOutput(3), &mut open);
         }
         take(&mut wm, Step::Round, &mut open);
-        let id = wm.in_front_of(id);
         prop_assert!(wm.visible(id));
         if !wm.is_pinned(id) {
             let shown = wm.focused_output().and_then(|output| wm.shown_workspace(output));
@@ -3794,6 +3772,28 @@ fn numbered(wm: &mut Wm, id: u64) {
     wm.window_opened(w(id));
     wm.window_identified(w(id), id + 1000);
     round(wm);
+}
+
+#[test]
+fn a_window_that_an_older_note_has_behind_another_gets_a_place() {
+    let mut before = wm();
+    numbered(&mut before, 2);
+    press(&mut before, KEY_SPACE, LOGO | SHIFT);
+    round(&mut before);
+    let note = before.note() + "window 1001 swallows\nbehind 1001 1002\n";
+    let mut wm = wm();
+    for id in [1, 2] {
+        wm.window_opened(w(id));
+        wm.window_identified(w(id), id + 1000);
+    }
+    wm.note_read(&note);
+    round(&mut wm);
+    assert_eq!(wm.broken(), None);
+    for id in [1, 2] {
+        assert_eq!(wm.window_workspace(w(id)), Some(1));
+        assert!(wm.visible(w(id)));
+        assert_eq!(wm.is_floating(w(id)), id == 2, "the note was not read");
+    }
 }
 
 #[test]
