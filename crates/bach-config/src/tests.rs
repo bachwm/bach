@@ -2471,6 +2471,37 @@ fn another_mistake_does_not_hide_a_lock_program_that_checks_the_password_itself(
             (line, crate::lock::PLAIN_IS_GONE)
         );
     }
+    for after in [
+        "// \u{200f}\n",
+        "/*",
+        "\"",
+        "}",
+        "mouse 1 (",
+        "mouse { speed \"",
+    ] {
+        for between in ["", "\n"] {
+            let text = format!("version 1\nlock {{ contract \"plain\" }} {between}{after}");
+            let found = crate::plain_lock(text.as_bytes());
+            assert_eq!(found.map(|found| found.line), Some(2), "{text}");
+            let text = text.replace("lock", "/-lock");
+            assert_eq!(crate::plain_lock(text.as_bytes()), None, "{text}");
+        }
+    }
+    for cut in ["", ";", "; key=", "; program \"", "\n}\nmouse 1 }"] {
+        let text = format!("version 1\nlock {{ contract \"plain\" {cut}");
+        assert!(read(text.as_bytes()).is_err());
+        let found = crate::plain_lock(text.as_bytes());
+        assert_eq!(found.map(|found| found.line), Some(2), "{text}");
+        let text = text.replace("lock {", "lock /-{");
+        assert_eq!(crate::plain_lock(text.as_bytes()), None, "{text}");
+    }
+    let not_text = [
+        b"version 1\nlock { contract \"plain\" }\n".as_slice(),
+        &[0xff],
+    ]
+    .concat();
+    let found = crate::plain_lock(&not_text);
+    assert_eq!(found.map(|found| found.line), Some(2));
     for off in [
         "/-lock {\n    contract \"plain\"\n}\n",
         "lock {\n    /-contract \"plain\"\n}\n",

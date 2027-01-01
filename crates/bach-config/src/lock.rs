@@ -251,7 +251,7 @@ fn says(node: &Node, word: &str) -> bool {
 }
 
 pub fn plain_lock(bytes: &[u8]) -> Option<Error> {
-    let nodes = nodes_before_a_fault(std::str::from_utf8(bytes).ok()?);
+    let nodes = nodes_before_a_fault(bytes.utf8_chunks().next()?.valid());
     let blocks = nodes.iter().filter(|node| node.name == "lock");
     let mut lines = blocks.flat_map(|node| node.children.iter().flatten());
     let plain = lines.find(|line| line.name == "contract" && says(line, PLAIN))?;

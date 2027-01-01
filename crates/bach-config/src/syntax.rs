@@ -816,9 +816,20 @@ pub(crate) fn parse(text: &str) -> Result<Vec<Node>, Fault> {
 
 pub(crate) fn nodes_before_a_fault(text: &str) -> Vec<Node> {
     let mut frames = vec![Frame::new(false, 0)];
-    let _ = walk(text, &mut frames);
-    let document = frames.into_iter().next();
-    document.map(|frame| frame.nodes).unwrap_or_default()
+    if let Err(fault) = walk(text, &mut frames) {
+        frames = vec![Frame::new(false, 0)];
+        let _ = walk(text.get(..fault.at).unwrap_or(""), &mut frames);
+    }
+    let mut inner = None;
+    for frame in frames.into_iter().rev() {
+        let mut nodes = frame.nodes;
+        if let Some(Pending { mut node, .. }) = frame.current.filter(|pending| !pending.off) {
+            node.children = inner.or(node.children);
+            nodes.push(node);
+        }
+        inner = (!frame.off).then_some(nodes);
+    }
+    inner.unwrap_or_default()
 }
 
 #[cfg(test)]
