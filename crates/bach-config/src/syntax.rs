@@ -659,10 +659,9 @@ pub(crate) fn after_the_value(text: &str, at: usize) -> usize {
     lexer.pos
 }
 
-pub(crate) fn parse(text: &str) -> Result<Vec<Node>, Fault> {
+fn walk(text: &str, frames: &mut Vec<Frame>) -> Result<(), Fault> {
     check_characters(text)?;
     let mut lexer = Lexer::new(text);
-    let mut frames = vec![Frame::new(false, 0)];
     let mut started = false;
     loop {
         let token = lexer.next()?;
@@ -672,9 +671,9 @@ pub(crate) fn parse(text: &str) -> Result<Vec<Node>, Fault> {
         let Some(mut pending) = frame.current.take() else {
             let (name, off) = match token.kind {
                 Kind::Newline => continue,
-                Kind::End => return end(frames),
+                Kind::End => return Ok(()),
                 Kind::Close => {
-                    close(&mut frames, token.at)?;
+                    close(frames, token.at)?;
                     continue;
                 }
                 Kind::Off => {
@@ -740,11 +739,11 @@ pub(crate) fn parse(text: &str) -> Result<Vec<Node>, Fault> {
             Kind::Newline | Kind::Semi => frame.finish(pending)?,
             Kind::End => {
                 frame.finish(pending)?;
-                return end(frames);
+                return Ok(());
             }
             Kind::Close => {
                 frame.finish(pending)?;
-                close(&mut frames, token.at)?;
+                close(frames, token.at)?;
             }
             Kind::Off => {
                 if !token.spaced {
@@ -756,7 +755,7 @@ pub(crate) fn parse(text: &str) -> Result<Vec<Node>, Fault> {
                     Kind::Open => {
                         pending.blocks = true;
                         frame.current = Some(pending);
-                        open(&mut frames, true, target.at)?;
+                        open(frames, true, target.at)?;
                     }
                     Kind::Word(_) | Kind::Text(_) | Kind::Number(_) if !pending.blocks => {
                         entry(&mut lexer, target)?;
@@ -780,7 +779,7 @@ pub(crate) fn parse(text: &str) -> Result<Vec<Node>, Fault> {
                 pending.blocks = true;
                 pending.node.children = Some(Vec::new());
                 frame.current = Some(pending);
-                open(&mut frames, false, token.at)?;
+                open(frames, false, token.at)?;
             }
             Kind::Word(_) | Kind::Text(_) | Kind::Number(_) => {
                 if pending.blocks {
@@ -807,6 +806,19 @@ pub(crate) fn parse(text: &str) -> Result<Vec<Node>, Fault> {
             }
         }
     }
+}
+
+pub(crate) fn parse(text: &str) -> Result<Vec<Node>, Fault> {
+    let mut frames = vec![Frame::new(false, 0)];
+    walk(text, &mut frames)?;
+    end(frames)
+}
+
+pub(crate) fn nodes_before_a_fault(text: &str) -> Vec<Node> {
+    let mut frames = vec![Frame::new(false, 0)];
+    let _ = walk(text, &mut frames);
+    let document = frames.into_iter().next();
+    document.map(|frame| frame.nodes).unwrap_or_default()
 }
 
 #[cfg(test)]

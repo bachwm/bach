@@ -282,9 +282,10 @@ fn a_deleted_file_means_the_built_in_settings_even_when_a_copy_is_kept() {
     assert_eq!(loaded.settings, Settings::default());
 }
 
-const PLAIN: [&str; 2] = [
+const PLAIN: [&str; 3] = [
     "version 1\ngrace-period-ms 4500\nlock {\n    program \"my-lock\"\n    contract \"plain\"\n}\n",
     "version 1\ngrace-period-ms 4500\nlock {\n    program \"my-lock\"\n    contract \"plain\"\n    fallback yes\n}\n",
+    "version 1\ngrace-period-ms 4500\nlock {\n    program \"my-lock\"\n    contract \"plain\"\n}\nmouse {\n",
 ];
 
 #[test]
@@ -297,6 +298,7 @@ fn a_start_with_a_plain_lock_program_begins_no_session_and_names_the_line() {
         let why = loaded.no_session.unwrap();
         let line = format!("{}:5:", home.file().display());
         assert!(why.starts_with(&line), "{why}");
+        assert!(loaded.layouts.is_none() && loaded.changes.is_none());
         assert_eq!(loaded.settings, Settings::default());
         assert_eq!(loaded.accepted, None);
         assert_eq!(load(&home.paths, true).no_session, None);

@@ -3312,6 +3312,20 @@ find = """self.own = true;"""
 replace = """self.own |= false;"""
 
 [[bug]]
+name = "the opening forgets that a lock program does not fit"
+file = "crates/bach-model/src/locker.rs"
+caught_by = "scenarios"
+find = """
+        self.guard_checks = true;
+        self.kept = None;
+"""
+replace = """
+        self.guard_checks = true;
+        self.note_the_kept(true);
+        self.kept = None;
+"""
+
+[[bug]]
 name = "Bach's own lock stands in although its guard cannot start"
 file = "crates/bach-model/src/locker.rs"
 caught_by = "scenarios"

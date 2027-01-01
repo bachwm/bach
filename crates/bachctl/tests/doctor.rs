@@ -175,8 +175,10 @@ mod tests {
         assert!(text.starts_with("Lock and idle\n"), "{text}");
         assert!(text.contains(STILL_GONE), "{text}");
         assert!(text.contains(OTHER), "{text}");
-        let ends = format!("\n\n{ASKED}.\nDo not rely on the lock before the problem");
-        assert!(text.contains(&ends), "{text}");
+        let ends = ["problem above is", "problems above are"].map(|what| {
+            format!("\n\n{ASKED}.\nDo not rely on the lock before the {what} repaired.\n")
+        });
+        assert!(ends.iter().any(|end| text.ends_with(end)), "{text}");
         assert!(!output.status.success());
         assert_eq!(String::from_utf8(output.stderr).unwrap(), SLOWLY);
         assert_eq!(*heard.lock().unwrap(), ["status", "lock check"]);

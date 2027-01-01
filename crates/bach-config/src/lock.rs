@@ -2,9 +2,9 @@ use std::collections::BTreeMap;
 use std::fmt;
 use std::ops::RangeInclusive;
 
-use crate::syntax::{Node, Value, in_quotes};
+use crate::syntax::{Node, Value, in_quotes, nodes_before_a_fault};
 use crate::wm::{self, ALT, CTRL, Chord, SHIFT, SUPER};
-use crate::{Command, Error, Errors, FLIPS, command, leaf, whole, word};
+use crate::{Command, Error, Errors, FLIPS, command, error_at, leaf, whole, word};
 
 pub const RESTARTS_RANGE: RangeInclusive<u64> = 0..=100;
 pub const LOCK_AFTER_MINUTES_RANGE: RangeInclusive<u64> = 0..=1_440;
@@ -250,8 +250,12 @@ fn says(node: &Node, word: &str) -> bool {
     entries.any(|entry| matches!(&entry.value, Value::Text(text) if text == word))
 }
 
-pub fn plain_lock(errors: &[Error]) -> Option<&Error> {
-    errors.iter().find(|error| error.message == PLAIN_IS_GONE)
+pub fn plain_lock(bytes: &[u8]) -> Option<Error> {
+    let nodes = nodes_before_a_fault(std::str::from_utf8(bytes).ok()?);
+    let blocks = nodes.iter().filter(|node| node.name == "lock");
+    let mut lines = blocks.flat_map(|node| node.children.iter().flatten());
+    let plain = lines.find(|line| line.name == "contract" && says(line, PLAIN))?;
+    Some(error_at(bytes, plain.at, PLAIN_IS_GONE))
 }
 
 fn holders(value: &Value) -> Option<HeldOffBy> {

@@ -2425,7 +2425,11 @@ fn a_lock_program_that_checks_the_password_itself_is_refused_and_the_way_out_is_
         let text = format!("version 1\nlock {{ {block} }}\n");
         assert_eq!(refused(&text), [format!("2:{column}: {gone}")], "{block}");
         let errors = read(text.as_bytes()).unwrap_err();
-        assert_eq!(crate::plain_lock(&errors), errors.first(), "{block}");
+        assert_eq!(
+            crate::plain_lock(text.as_bytes()).as_ref(),
+            errors.first(),
+            "{block}"
+        );
     }
     let before = "lock { program \"hyprlock\"; contract \"plain\"; fallback yes; grace 5 }";
     assert_eq!(
@@ -2440,8 +2444,40 @@ fn a_lock_program_that_checks_the_password_itself_is_refused_and_the_way_out_is_
         "lock { program \"hyprlock\" }",
         "lock { contract \"bare\" }",
     ] {
-        let errors = read(format!("version 1\n{other}\n").as_bytes()).unwrap_err();
-        assert_eq!(crate::plain_lock(&errors), None, "{other}");
+        let text = format!("version 1\n{other}\n");
+        assert!(read(text.as_bytes()).is_err());
+        assert_eq!(crate::plain_lock(text.as_bytes()), None, "{other}");
+    }
+}
+
+#[test]
+fn another_mistake_does_not_hide_a_lock_program_that_checks_the_password_itself() {
+    let plain = "lock {\n    contract \"plain\"\n}\n";
+    let many = "nonsense 1\n".repeat(MAX_ERRORS + 1);
+    for (text, line) in [
+        (format!("version 1\n{plain}mouse {{\n"), 3),
+        (format!("version 1\n{many}{plain}"), MAX_ERRORS + 4),
+        (format!("version 1\nlock {{ }}\n{plain}"), 4),
+        (
+            "version 1\nlock {\n    contract \"guarded 1\"\n    contract \"plain\"\n}\n"
+                .to_string(),
+            4,
+        ),
+    ] {
+        assert!(read(text.as_bytes()).is_err());
+        let found = crate::plain_lock(text.as_bytes()).unwrap();
+        assert_eq!(
+            (found.line, found.message.as_str()),
+            (line, crate::lock::PLAIN_IS_GONE)
+        );
+    }
+    for off in [
+        "/-lock {\n    contract \"plain\"\n}\n",
+        "lock {\n    /-contract \"plain\"\n}\n",
+        "// lock { contract \"plain\" }\n",
+    ] {
+        let text = format!("version 1\n{off}mouse {{\n");
+        assert_eq!(crate::plain_lock(text.as_bytes()), None, "{off}");
     }
 }
 

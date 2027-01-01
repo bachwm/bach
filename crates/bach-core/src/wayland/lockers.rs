@@ -840,18 +840,28 @@ fn a_keyboard_and_a_lock_block_that_change_together_are_judged_together() {
         assert_eq!(bench.stands(at).key.as_deref(), Some(key));
     }
     bench.server.keyboard(Some(&keyed("us", None)));
-    bench.settings(alt_l, 50);
-    bench.asks(60).unwrap();
-    let _locker = bench.holds(bench.came().len() - 1, 70);
-    bench.guard_says_yes(70);
-    bench
-        .server
-        .keyboard(Some(&keyed("us", Some("lv3:alt_switch"))));
-    bench.settings(named(0x6c, SUPER), 80);
-    assert!(!bench.server.locked());
-    assert_eq!(bench.says(unusable), 1);
-    assert_eq!(bench.stands(80).no_key, None);
-    assert_eq!(bench.stands(80).key.as_deref(), Some("Super+l"));
+    for (yes_first, from) in [(true, 50), (false, 100)] {
+        bench.server.keyboard(Some(&keyed("us", None)));
+        bench.settings(alt_l.clone(), from);
+        bench.asks(from + 10).unwrap();
+        let _locker = bench.holds(bench.came().len() - 1, from + 20);
+        if yes_first {
+            bench.guard_says_yes(from + 20);
+        }
+        bench
+            .server
+            .keyboard(Some(&keyed("us", Some("lv3:alt_switch"))));
+        bench.settings(named(0x6c, SUPER), from + 30);
+        assert_eq!(bench.server.locked(), !yes_first);
+        if !yes_first {
+            bench.guard_says_yes(from + 40);
+            bench.follow(from + 40);
+        }
+        assert!(!bench.server.locked());
+        assert_eq!(bench.says(unusable), 1, "{yes_first}");
+        assert_eq!(bench.stands(from + 40).no_key, None);
+        assert_eq!(bench.stands(from + 40).key.as_deref(), Some("Super+l"));
+    }
 }
 
 #[test]
@@ -1046,9 +1056,12 @@ fn a_loop_that_comes_late_still_gives_the_next_lock_program_its_time() {
     bench.tick(14_000);
     assert_eq!(bench.came().len(), 2);
     assert_eq!(bench.state(14_000), LockState::Starting);
-    bench.tick(14_010);
-    assert_eq!(bench.state(14_010), LockState::Starting);
-    bench.holds(1, 14_020);
+    bench.guard.as_ref().unwrap().says("well");
+    bench.follow(14_000);
+    assert_eq!(bench.life.due(), Some(bench.later(24_000)));
+    bench.tick(23_999);
+    assert_eq!(bench.state(23_999), LockState::Starting);
+    bench.holds(1, 23_999);
 }
 
 #[test]
@@ -1364,6 +1377,29 @@ fn a_key_held_for_longer_than_two_seconds_does_not_keep_the_session_shut_and_rea
     bench.server.key(ENTER, false);
     let heard = bench.app.heard(&mut bench.server);
     assert_eq!(bench.app.keyboard_heard(&heard, KEY).len(), 2);
+}
+
+#[test]
+fn a_yes_by_hand_that_waits_for_a_key_opens_nothing_once_the_display_was_away() {
+    let mut bench = Bench::new(Some(block("my-lock", None)));
+    bench.asks(0).unwrap();
+    bench.by_hand(5).unwrap();
+    let mut locker = bench.holds_by_hand(10);
+    bench.server.key(ENTER, true);
+    locker.unlocks(&mut bench.server);
+    bench.follow(20);
+    assert_eq!(bench.life.due(), Some(bench.later(2_020)));
+    bench.life.display_away(true);
+    bench.server.key(ENTER, false);
+    bench.follow(30);
+    assert!(bench.server.locked());
+    bench.life.display_away(false);
+    bench.follow(40);
+    bench.tick(3_000);
+    assert!(bench.server.locked());
+    assert_eq!(bench.says("opened the session"), 0);
+    let _next = bench.holds(1, 3_010);
+    bench.opened(3_020);
 }
 
 #[test]

@@ -356,8 +356,8 @@ fn mistakes(shown: &str, errors: &[bach_config::Error]) -> Vec<String> {
     notes
 }
 
-fn names_a_plain_lock(shown: &str, errors: &[bach_config::Error]) -> Option<String> {
-    bach_config::plain_lock(errors).map(|error| format!("{shown}:{error}"))
+fn names_a_plain_lock(shown: &str, settings: &[u8]) -> Option<String> {
+    bach_config::plain_lock(settings).map(|error| format!("{shown}:{error}"))
 }
 
 fn fall_back(paths: &Paths, trouble: Trouble, seen: Seen, notes: Vec<String>) -> Loaded {
@@ -367,15 +367,15 @@ fn fall_back(paths: &Paths, trouble: Trouble, seen: Seen, notes: Vec<String>) ->
         notes,
         ..Loaded::built_in(String::new())
     };
-    let note = match kept(paths).map(|bytes| bach_config::read(&bytes)) {
+    let note = match kept(paths).map(|bytes| bach_config::read(&bytes).map_err(|_| bytes)) {
         Some(Ok(settings)) => {
             loaded.settings = settings;
             loaded.source = Source::Kept;
             "using the last settings that worked"
         }
-        Some(Err(errors)) if bach_config::plain_lock(&errors).is_some() => {
+        Some(Err(bytes)) if bach_config::plain_lock(&bytes).is_some() => {
             loaded.no_session =
-                names_a_plain_lock("the copy of the last settings that worked", &errors);
+                names_a_plain_lock("the copy of the last settings that worked", &bytes);
             return loaded;
         }
         _ if paths.kept.as_deref().is_some_and(is_link) => {
@@ -389,7 +389,7 @@ fn fall_back(paths: &Paths, trouble: Trouble, seen: Seen, notes: Vec<String>) ->
 
 pub fn load(paths: &Paths, safe_mode: bool) -> Loaded {
     let mut loaded = load_settings(paths, safe_mode);
-    if safe_mode {
+    if safe_mode || loaded.no_session.is_some() {
         return loaded;
     }
     match paths.layouts.as_deref().map(remembered::read) {
@@ -456,7 +456,7 @@ fn load_settings(paths: &Paths, safe_mode: bool) -> Loaded {
             let shown = shown.to_string();
             let notes = mistakes(&shown, &errors);
             let trouble = Trouble::Mistakes(errors.len());
-            match names_a_plain_lock(&shown, &errors) {
+            match names_a_plain_lock(&shown, bytes) {
                 None => fall_back(paths, trouble, seen, notes),
                 refused => Loaded {
                     trouble: Some(trouble),
