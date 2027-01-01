@@ -1,2 +1,2 @@
 #!/bin/sh
-printf 'sleep yes\nbattery 64\ncharger no\nwatts 9\nlid bach\nbutton bach\nruns yes\n'
+printf 'sleep yes\nbattery 64\ncharger no\nwatts 9\nprofile balanced\nprofiles power-saver balanced\nlid bach\nbutton bach\nruns yes\n'

@@ -1,6 +1,6 @@
 use std::time::{Duration, Instant};
 
-use bach_config::power::Power;
+use bach_config::power::{Power, Profile};
 
 use crate::supplies::Reading;
 
@@ -19,15 +19,19 @@ pub enum Why {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Due {
+    Profile(Profile),
     Warn { level: Level, percent: u8 },
     TakeBack,
     Sleep(Why),
 }
 
+type OnTheCharger = bool;
+
 pub struct Rules {
     settings: Power,
     minute: Duration,
     reading: Reading,
+    set: Option<((OnTheCharger, Profile), Option<Instant>)>,
     unused: bool,
     said: Option<Level>,
     shown: bool,
@@ -42,6 +46,7 @@ impl Rules {
             settings,
             minute,
             reading: Reading::default(),
+            set: None,
             unused: false,
             said: None,
             shown: false,
@@ -60,6 +65,7 @@ impl Rules {
             return;
         }
         self.settings = settings;
+        self.set = self.set.filter(|(set, _)| self.profile() == Some(*set));
         self.said = None;
         self.last_since = None;
         self.failed = None;
@@ -70,6 +76,14 @@ impl Rules {
         if self.level() != Some(Level::Last) {
             self.forgets_the_last();
         }
+    }
+
+    fn profile(&self) -> Option<(OnTheCharger, Profile)> {
+        let charger = self.reading.charger;
+        let profile = self.settings.profile(charger);
+        profile
+            .filter(|_| self.settings.manage)
+            .map(|profile| (charger, profile))
     }
 
     pub fn wants(&self) -> Option<Duration> {
@@ -119,6 +133,13 @@ impl Rules {
 
     pub fn due(&self, now: Instant) -> Option<Due> {
         let over = |since: Instant| now.saturating_duration_since(since) >= self.minute;
+        let stands = |wanted: &(OnTheCharger, Profile)| {
+            self.set
+                .is_some_and(|(set, failed)| set == *wanted && !failed.is_some_and(over))
+        };
+        if let Some((_, profile)) = self.profile().filter(|wanted| !stands(wanted)) {
+            return Some(Due::Profile(profile));
+        }
         let level = self.level();
         if self.shown && (!self.reading.falling || self.said.or(level).is_none()) {
             return Some(Due::TakeBack);
@@ -155,6 +176,10 @@ impl Rules {
 
     pub fn done(&mut self, due: Due, worked: bool, now: Instant) {
         match due {
+            Due::Profile(_) => {
+                let failed = (!worked).then_some(now);
+                self.set = self.profile().map(|set| (set, failed));
+            }
             Due::Warn { level, .. } => {
                 if level == Level::Last {
                     self.last_since = Some(now);

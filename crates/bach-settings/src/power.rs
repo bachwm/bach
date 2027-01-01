@@ -42,7 +42,7 @@ pub struct Setting {
 impl Setting {
     pub fn called(&self) -> String {
         let either = self.name.replace("-on-battery", "");
-        either.replace("-on-charger", "")
+        either.replace(ON_CHARGER, "")
     }
 
     pub fn does(&self) -> &'static str {
@@ -51,6 +51,7 @@ impl Setting {
             "battery-very-low" => "stays-there",
             "sleep-at-battery" => "also-in-use",
             "power-button" => "held-a-second",
+            _ if self.offers == PROFILES => "how-fast",
             _ if self.offers == LID => "no-other-screen",
             _ => "when-unused",
         }
@@ -73,8 +74,12 @@ const fn one(
 
 const SLEEPS_AFTER: &[&str] = &["5", "10", "15", "30", "60", "0"];
 const LID: &[&str] = &["sleep", "stay-awake"];
+const ON_CHARGER: &str = "-on-charger";
+const PROFILES: &[&str] = &["power-saver", "balanced", "performance"];
 
 pub static MANAGE: Setting = one("manage", POWER, "yes", &["yes", "no"]);
+static PROFILE_ON_BATTERY: Setting = one("profile-on-battery", POWER, "", PROFILES);
+static PROFILE_ON_THE_CHARGER: Setting = one("profile-on-charger", POWER, "", PROFILES);
 pub static ON_BATTERY: Setting = one("sleep-on-battery-after-minutes", POWER, "15", SLEEPS_AFTER);
 pub static ON_THE_CHARGER: Setting =
     one("sleep-on-charger-after-minutes", POWER, "0", SLEEPS_AFTER);
@@ -96,7 +101,8 @@ pub static BUTTON: Setting = one(
 static LID_ON_BATTERY: Setting = one("lid-closed-on-battery", BACH, "", LID);
 static LID_ON_THE_CHARGER: Setting = one("lid-closed-on-charger", BACH, "", LID);
 
-pub static PAIRS: [[&Setting; 2]; 2] = [
+pub static PAIRS: [[&Setting; 2]; 3] = [
+    [&PROFILE_ON_BATTERY, &PROFILE_ON_THE_CHARGER],
     [&ON_BATTERY, &ON_THE_CHARGER],
     [&LID_ON_BATTERY, &LID_ON_THE_CHARGER],
 ];
@@ -141,13 +147,13 @@ impl Power {
     }
 
     pub fn value(&self, setting: &Setting) -> &str {
-        let lid = |name: &&str| name.starts_with("lid-");
-        let usual = if lid(&setting.name) && self.set.keys().any(lid) {
-            "sleep"
-        } else if *setting == BUTTON && self.told("button") == "system" {
-            ""
-        } else {
-            setting.usual
+        let mut pair = all().filter(|one| one.offers == setting.offers);
+        let is_set = pair.any(|one| self.set.contains_key(one.name));
+        let usual = match setting.offers {
+            LID if is_set => "sleep",
+            PROFILES if is_set => "balanced",
+            _ if *setting == BUTTON && self.told("button") == "system" => "",
+            _ => setting.usual,
         };
         self.set.get(setting.name).map_or(usual, String::as_str)
     }
@@ -155,7 +161,7 @@ impl Power {
     fn is_there(&self, setting: &Setting) -> bool {
         match setting.file {
             _ if setting.offers == LID => self.has("lid"),
-            POWER => self.is_on() && (self.has_a_battery() || *setting == ON_THE_CHARGER),
+            POWER => self.is_on() && (self.has_a_battery() || setting.name.contains(ON_CHARGER)),
             _ => true,
         }
     }
@@ -186,7 +192,9 @@ impl Power {
             LID => self.value(setting) != "stay-awake",
             _ => setting.name.starts_with("sleep-"),
         };
-        self.no_sleep().filter(|_| sleeps)
+        let no_profiles = setting.offers == PROFILES && !self.has("profiles");
+        let no_sleep = self.no_sleep().filter(|_| sleeps);
+        no_sleep.or(no_profiles.then_some("no-profiles"))
     }
 
     pub fn can_change(&self, setting: &Setting) -> bool {
@@ -219,10 +227,7 @@ impl Power {
         self.told("charger") == "yes"
     }
 
-    pub fn state(&self, speech: &Speech) -> String {
-        if !self.has_a_battery() {
-            return String::new();
-        }
+    fn charge(&self, speech: &Speech) -> String {
         let text = match self.told("charger") {
             "yes" => "on-the-charger",
             _ if self.has("watts") => "using",
@@ -234,13 +239,28 @@ impl Power {
         speech.texts.with(text, told)
     }
 
+    pub fn state(&self, speech: &Speech) -> String {
+        let charge = self.has_a_battery().then(|| self.charge(speech));
+        let profile = self.has("profile").then_some(self.told("profile"));
+        let profile = profile.map(|now| words::value(speech, &PROFILE_ON_BATTERY, now));
+        let told: Vec<String> = charge.into_iter().chain(profile).collect();
+        told.join(" · ")
+    }
+
+    fn can(&self, value: &str, setting: &Setting) -> bool {
+        match setting.offers {
+            PROFILES => (self.told("profiles").split(' ')).any(|offered| offered == value),
+            _ => value != "sleep" || self.no_sleep().is_none(),
+        }
+    }
+
     pub fn rows(&self, speech: &Speech, setting: &'static Setting) -> Vec<Row> {
         let row = |value: &&'static str| Row {
             label: words::value(speech, setting, value),
             below: String::new(),
             tag: String::new(),
             on: *value == self.value(setting),
-            can: *value != "sleep" || self.no_sleep().is_none(),
+            can: self.can(value, setting),
             act: Act::Set(setting, value),
         };
         setting.offers.iter().map(row).collect()

@@ -527,11 +527,13 @@ fn in_every_language_the_page_of_the_power_fits_and_offers_what_can_work() {
     let kept = LAPTOP.replace(" bach", " system");
     let stopped = LAPTOP.replace("runs yes", "runs no");
     let on_the_charger = LAPTOP.replace("charger no", "charger yes");
+    let no_profiles = LAPTOP.replace("power-saver balanced", "none");
     let computers = [
-        (LAPTOP, 9),
-        (&on_the_charger, 9),
-        (&kept, 9),
-        (&cannot_sleep, 6),
+        (LAPTOP, 11),
+        (&on_the_charger, 11),
+        (&kept, 11),
+        (&cannot_sleep, 8),
+        (&no_profiles, 9),
         (&stopped, 4),
         (DESKTOP, 3),
         ("", 2),
@@ -571,7 +573,7 @@ fn in_every_language_the_lists_of_the_power_page_cover_their_field_and_fit() {
         let now = Instant::now();
         let mut page = Page::with(Rc::clone(speech));
         page.press(Spot::Tab(Tab::Power), now);
-        page.power = power(LAPTOP);
+        page.power = power(&LAPTOP.replace("saver balanced", "saver balanced performance"));
         for setting in all() {
             let opens = Spot::Opens(List::Power(setting));
             let field = plan(&page, &faces, board, now).area(opens).unwrap();

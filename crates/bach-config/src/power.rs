@@ -2,21 +2,49 @@ use std::collections::BTreeMap;
 use std::ops::RangeInclusive;
 
 use crate::syntax::Node;
-use crate::{Error, Errors, MAX_ERRORS, examine_as, version_first, whole, yes_no};
+use crate::{Error, Errors, MAX_ERRORS, examine_as, one_word, version_first, whole, yes_no};
 
 pub const MINUTES: RangeInclusive<u64> = 0..=1440;
 pub const PERCENT: RangeInclusive<u64> = 0..=99;
 
+pub const PROFILES: [(&str, Profile); 3] = [
+    (Profile::PowerSaver.word(), Profile::PowerSaver),
+    (Profile::Balanced.word(), Profile::Balanced),
+    (Profile::Performance.word(), Profile::Performance),
+];
+
 const MANAGE: &str = "manage";
+const PROFILE_ON_BATTERY: &str = "profile-on-battery";
+const PROFILE_ON_THE_CHARGER: &str = "profile-on-charger";
 const ON_BATTERY: &str = "sleep-on-battery-after-minutes";
 const ON_THE_CHARGER: &str = "sleep-on-charger-after-minutes";
 const LOW: &str = "battery-low";
 const VERY_LOW: &str = "battery-very-low";
 const SLEEPS_AT: &str = "sleep-at-battery";
 
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Profile {
+    PowerSaver,
+    #[default]
+    Balanced,
+    Performance,
+}
+
+impl Profile {
+    pub const fn word(self) -> &'static str {
+        match self {
+            Profile::PowerSaver => "power-saver",
+            Profile::Balanced => "balanced",
+            Profile::Performance => "performance",
+        }
+    }
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Power {
     pub manage: bool,
+    pub profile_on_battery: Option<Profile>,
+    pub profile_on_the_charger: Option<Profile>,
     pub on_battery_after_minutes: u64,
     pub on_the_charger_after_minutes: u64,
     pub low: u64,
@@ -28,12 +56,25 @@ impl Default for Power {
     fn default() -> Power {
         Power {
             manage: true,
+            profile_on_battery: None,
+            profile_on_the_charger: None,
             on_battery_after_minutes: 15,
             on_the_charger_after_minutes: 0,
             low: 15,
             very_low: 5,
             sleeps_at: 3,
         }
+    }
+}
+
+impl Power {
+    pub fn profile(&self, on_the_charger: bool) -> Option<Profile> {
+        let (now, other) = if on_the_charger {
+            (self.profile_on_the_charger, self.profile_on_battery)
+        } else {
+            (self.profile_on_battery, self.profile_on_the_charger)
+        };
+        now.or(other.map(|_| Profile::default()))
     }
 }
 
@@ -60,6 +101,16 @@ fn power(nodes: &[Node], errors: &mut Errors<'_>) -> Power {
             power.manage = yes_no(node, errors).unwrap_or(power.manage);
             continue;
         }
+        let profile = match name {
+            PROFILE_ON_BATTERY => Some(&mut power.profile_on_battery),
+            PROFILE_ON_THE_CHARGER => Some(&mut power.profile_on_the_charger),
+            _ => None,
+        };
+        if let Some(profile) = profile {
+            seen.insert(name, node.at);
+            *profile = one_word(node, &PROFILES, errors);
+            continue;
+        }
         let (slot, range, unit) = match name {
             ON_BATTERY => (&mut power.on_battery_after_minutes, MINUTES, "minutes"),
             ON_THE_CHARGER => (&mut power.on_the_charger_after_minutes, MINUTES, "minutes"),
@@ -70,7 +121,7 @@ fn power(nodes: &[Node], errors: &mut Errors<'_>) -> Power {
                 errors.add(
                     node.at,
                     format!(
-                        "`power.kdl` knows no setting `{name}`; it holds `{MANAGE}`, `{ON_BATTERY}`, `{ON_THE_CHARGER}`, `{LOW}`, `{VERY_LOW}` and `{SLEEPS_AT}`"
+                        "`power.kdl` knows no setting `{name}`; it holds `{MANAGE}`, `{PROFILE_ON_BATTERY}`, `{PROFILE_ON_THE_CHARGER}`, `{ON_BATTERY}`, `{ON_THE_CHARGER}`, `{LOW}`, `{VERY_LOW}` and `{SLEEPS_AT}`"
                     ),
                 );
                 continue;
@@ -105,9 +156,11 @@ mod tests {
 
     #[test]
     fn every_setting_is_read() {
-        let file = "version 1\nmanage no\nsleep-on-battery-after-minutes 20\nsleep-on-charger-after-minutes 90\nbattery-low 30\nbattery-very-low 10\nsleep-at-battery 0\n";
+        let file = "version 1\nmanage no\nprofile-on-battery power-saver\nprofile-on-charger performance\nsleep-on-battery-after-minutes 20\nsleep-on-charger-after-minutes 90\nbattery-low 30\nbattery-very-low 10\nsleep-at-battery 0\n";
         let wanted = Power {
             manage: false,
+            profile_on_battery: Some(Profile::PowerSaver),
+            profile_on_the_charger: Some(Profile::Performance),
             on_battery_after_minutes: 20,
             on_the_charger_after_minutes: 90,
             low: 30,
@@ -115,6 +168,20 @@ mod tests {
             sleeps_at: 0,
         };
         assert_eq!(read(file.as_bytes()), Ok(wanted));
+    }
+
+    #[test]
+    fn a_profile_that_is_not_written_is_balanced_once_the_other_one_is() {
+        let (saver, balanced) = (Some(Profile::PowerSaver), Some(Profile::Balanced));
+        for (text, on_battery, on_the_charger) in [
+            ("", None, None),
+            ("profile-on-battery power-saver", saver, balanced),
+            ("profile-on-charger power-saver", balanced, saver),
+        ] {
+            let power = read(format!("version 1\n{text}\n").as_bytes()).unwrap();
+            assert_eq!(power.profile(false), on_battery, "{text}");
+            assert_eq!(power.profile(true), on_the_charger, "{text}");
+        }
     }
 
     #[test]
@@ -143,9 +210,15 @@ mod tests {
             ]
         );
         assert_eq!(
+            refused("profile-on-battery fast"),
+            [
+                "2:20: `profile-on-battery` takes one of the words `power-saver`, `balanced` and `performance`, without quotes"
+            ]
+        );
+        assert_eq!(
             refused("hibernate yes"),
             [
-                "2:1: `power.kdl` knows no setting `hibernate`; it holds `manage`, `sleep-on-battery-after-minutes`, `sleep-on-charger-after-minutes`, `battery-low`, `battery-very-low` and `sleep-at-battery`"
+                "2:1: `power.kdl` knows no setting `hibernate`; it holds `manage`, `profile-on-battery`, `profile-on-charger`, `sleep-on-battery-after-minutes`, `sleep-on-charger-after-minutes`, `battery-low`, `battery-very-low` and `sleep-at-battery`"
             ]
         );
     }

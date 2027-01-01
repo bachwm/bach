@@ -7,8 +7,9 @@
 //
 // A line with two slashes in front is only text. A setting with /- in front is
 // switched off: take the /- away to switch it on. It shows what bach-power
-// does anyway. A saved file counts at once, and `bach-power check` names each
-// mistake with its line.
+// does anyway. Only where the text above it says "Example" does it show
+// something that bach-power does not do by itself. A saved file counts at
+// once, and `bach-power check` names each mistake with its line.
 
 
 // The version of these settings. It has to be the first line, and it is 1.
@@ -16,11 +17,29 @@
 version 1
 
 
-// Whether bach-power does anything. With `no` it runs, but gives no warning
-// and puts nothing to sleep, for when another program does that. What closing
-// the lid and the power button do is set in config.kdl and counts all the same.
+// Whether bach-power does anything. With `no` it runs, but sets no profile,
+// gives no warning and puts nothing to sleep, for when another program does
+// that. What closing the lid and the power button do is set in config.kdl and
+// counts all the same.
 
 /-manage yes
+
+// How fast the computer may work, on battery and with the charger in.
+//
+//   power-saver   slower and quieter, and the battery lasts longest
+//   balanced      full speed when it is needed, and saving in between
+//   performance   as fast as it can, but warmer and louder; not every computer
+//                 has it
+//
+// bach-power sets it when it starts, when the charger is plugged in or pulled,
+// and when you change it here. What you pick elsewhere, in a bar for example,
+// holds until then. With one of the two lines, the other one is `balanced`
+// until you write it too. Without both, bach-power leaves the profile alone.
+// It needs power-profiles-daemon, or a program that offers the same, such as
+// tuned-ppd on Fedora. Example:
+
+/-profile-on-battery power-saver
+/-profile-on-charger balanced
 
 // The computer goes to sleep after so many minutes in which nobody used it, up
 // to 1440. 0 is never. A film that plays keeps it awake, and so does a program
