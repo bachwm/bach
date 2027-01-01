@@ -134,7 +134,6 @@ fn begins(
         hands: Hands::default(),
         wheel: Wheel::default(),
         at: (0.0, 0.0),
-        typing: false,
         bach: socket.map(|path| Bach::at(path, now)),
         page,
         plan: Plan::default(),
@@ -164,7 +163,6 @@ pub struct Program {
     bach: Option<Bach>,
     page: Page,
     at: (f64, f64),
-    typing: bool,
     plan: Plan,
     fitted: Fitted,
     painter: Painter,
@@ -236,13 +234,7 @@ impl Program {
                 News::Answered(refused) => self.page.is_answered(refused, now),
             }
         }
-        let typing = self.page.is_typing();
-        if self.typing != typing {
-            self.typing = typing;
-            self.hits.keyboard.stops_repeating();
-            self.hits.keyboard.starts_anew();
-        }
-        let again = self.hits.again(now);
+        let again = self.hits.again(self.page.front(), now);
         self.does_the_keys(again, now);
     }
 
@@ -352,7 +344,7 @@ impl Program {
     }
 
     pub(crate) fn is_hit(&mut self, code: u32, now: Instant) {
-        let keys = self.hits.hit(code, self.page.is_typing(), now);
+        let keys = self.hits.hit(code, self.page.front(), now);
         self.does_the_keys(keys, now);
     }
 

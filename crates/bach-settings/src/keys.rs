@@ -3,29 +3,40 @@ use std::time::Instant;
 use bach_kit::keyboard::Keyboard;
 use bach_kit::keys::{Goes, Keys, Moves, Pressed};
 
-use crate::page::Key;
+use crate::page::{Front, Key};
 
 #[derive(Default)]
 pub struct Hits {
     pub keyboard: Keyboard,
     mean: Vec<Key>,
+    front: Front,
 }
 
 impl Hits {
-    pub fn hit(&mut self, code: u32, typing: bool, now: Instant) -> Vec<Key> {
+    pub fn hit(&mut self, code: u32, front: Front, now: Instant) -> Vec<Key> {
+        self.turns(front);
         let keys = self.keyboard.keys.as_mut();
-        self.mean = keys.map_or_else(Vec::new, |keys| read(keys, code, typing));
+        self.mean = keys.map_or_else(Vec::new, |keys| read(keys, code, front == Front::Name));
         if !matches!(self.mean.as_slice(), [] | [Key::Press | Key::Escape]) {
             self.keyboard.holds(code, now);
         }
         self.mean.clone()
     }
 
-    pub fn again(&mut self, now: Instant) -> Vec<Key> {
+    pub fn again(&mut self, front: Front, now: Instant) -> Vec<Key> {
+        self.turns(front);
         if self.keyboard.again(now) {
             self.mean.clone()
         } else {
             Vec::new()
+        }
+    }
+
+    fn turns(&mut self, front: Front) {
+        if self.front != front {
+            self.front = front;
+            self.keyboard.stops_repeating();
+            self.keyboard.starts_anew();
         }
     }
 }

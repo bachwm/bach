@@ -7,6 +7,7 @@ Newest version first. New settings are named, because an older Bach does not kno
 - Closing the lid can also put a laptop to sleep while another monitor is plugged in. The new setting `lid-closed-with-monitors` in `config.kdl` says so, and the page "Power" of the settings window has it too. By itself the laptop stays awake there, as before.
 - Bach can make your laptop's screen darker when you pull out the charger, for example to 70 %, and as bright as before when you plug it in again. The settings window has a row for it, and the new setting in `power.kdl` is `dim-on-battery-to`. Without it the brightness stays as it is.
 - Names that you type in the settings window take letters with an accent that are typed with two keys, such as an é on a keyboard with dead keys.
+- When the settings window asks whether a profile may be deleted, an arrow key that is still held down no longer moves from "Cancel" to "Delete".
 - In the menu to log out, 4 and 6 on the number pad move to the left and to the right while Num Lock is off, as the arrow keys do.
 
 ## 0.3.0

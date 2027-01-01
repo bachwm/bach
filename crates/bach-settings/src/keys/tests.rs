@@ -52,12 +52,16 @@ fn each_key_means_one_thing() {
         (LETTER, None),
         (u32::MAX, None),
     ] {
-        assert_eq!(hits.hit(code, false, now), Vec::from_iter(key), "{code}");
+        assert_eq!(
+            hits.hit(code, Front::Page, now),
+            Vec::from_iter(key),
+            "{code}"
+        );
     }
     stands(&mut hits, SHIFT);
-    assert_eq!(hits.hit(TAB, false, now), [Key::Before]);
+    assert_eq!(hits.hit(TAB, Front::Page, now), [Key::Before]);
     stands(&mut hits, CONTROL);
-    assert_eq!(hits.hit(ENTER, false, now), []);
+    assert_eq!(hits.hit(ENTER, Front::Page, now), []);
 }
 
 #[test]
@@ -78,49 +82,53 @@ fn while_a_name_is_typed_keys_mean_letters() {
         (ESCAPE, Some(Key::Escape)),
         (SHIFT_KEY, None),
     ] {
-        assert_eq!(hits.hit(code, true, now), Vec::from_iter(key), "{code}");
+        assert_eq!(
+            hits.hit(code, Front::Name, now),
+            Vec::from_iter(key),
+            "{code}"
+        );
     }
     for code in [HOME, END, BACKSPACE, DELETE] {
-        assert_eq!(hits.hit(code, false, now), [], "{code}");
+        assert_eq!(hits.hit(code, Front::Page, now), [], "{code}");
     }
     stands(&mut hits, SHIFT);
-    assert_eq!(hits.hit(LETTER, true, now), [Key::Typed('A')]);
+    assert_eq!(hits.hit(LETTER, Front::Name, now), [Key::Typed('A')]);
     stands(&mut hits, CONTROL);
-    assert_eq!(hits.hit(LETTER, true, now), []);
+    assert_eq!(hits.hit(LETTER, Front::Name, now), []);
 }
 
 #[test]
 fn a_dead_key_makes_letters_only_while_a_name_is_typed() {
     let now = Instant::now();
     let mut hits = hits("intl");
-    assert_eq!(hits.hit(QUOTE, true, now), []);
-    assert_eq!(hits.hit(LETTER_E, true, now), [Key::Typed('é')]);
-    assert_eq!(hits.hit(QUOTE, true, now), []);
+    assert_eq!(hits.hit(QUOTE, Front::Name, now), []);
+    assert_eq!(hits.hit(LETTER_E, Front::Name, now), [Key::Typed('é')]);
+    assert_eq!(hits.hit(QUOTE, Front::Name, now), []);
     let both = ['a', '\u{301}'].map(Key::Typed);
-    assert_eq!(hits.hit(LETTER, true, now), both);
-    assert_eq!(hits.hit(QUOTE, false, now), []);
-    assert_eq!(hits.hit(SPACE, false, now), [Key::Press]);
+    assert_eq!(hits.hit(LETTER, Front::Name, now), both);
+    assert_eq!(hits.hit(QUOTE, Front::Page, now), []);
+    assert_eq!(hits.hit(SPACE, Front::Page, now), [Key::Press]);
 }
 
 #[test]
 fn only_keys_that_move_or_type_come_again_while_they_are_held() {
     let now = Instant::now();
-    for (code, typing, comes) in [
-        (TAB, false, true),
-        (RIGHT, false, true),
-        (LETTER, true, true),
-        (SPACE, true, true),
-        (BACKSPACE, true, true),
-        (ENTER, false, false),
-        (ENTER, true, false),
-        (SPACE, false, false),
-        (ESCAPE, true, false),
-        (LETTER, false, false),
+    for (code, front, comes) in [
+        (TAB, Front::Page, true),
+        (RIGHT, Front::Page, true),
+        (LETTER, Front::Name, true),
+        (SPACE, Front::Name, true),
+        (BACKSPACE, Front::Name, true),
+        (ENTER, Front::Page, false),
+        (ENTER, Front::Name, false),
+        (SPACE, Front::Page, false),
+        (ESCAPE, Front::Name, false),
+        (LETTER, Front::Page, false),
     ] {
         let mut hits = hits("");
-        let meant = hits.hit(code, typing, now);
-        assert_eq!(hits.again(now), [], "{code}");
-        let again = hits.again(now + DELAY);
+        let meant = hits.hit(code, front, now);
+        assert_eq!(hits.again(front, now), [], "{code}");
+        let again = hits.again(front, now + DELAY);
         assert_eq!(again, if comes { meant } else { Vec::new() }, "{code}");
     }
 }
@@ -130,8 +138,36 @@ fn a_held_key_keeps_what_it_meant_when_shift_is_let_go() {
     let now = Instant::now();
     let mut hits = hits("");
     stands(&mut hits, SHIFT);
-    assert_eq!(hits.hit(TAB, false, now), [Key::Before]);
+    assert_eq!(hits.hit(TAB, Front::Page, now), [Key::Before]);
     stands(&mut hits, 0);
-    assert_eq!(hits.again(now + DELAY), [Key::Before]);
-    assert_eq!(hits.again(now + DELAY + EVERY), [Key::Before]);
+    assert_eq!(hits.again(Front::Page, now + DELAY), [Key::Before]);
+    assert_eq!(hits.again(Front::Page, now + DELAY + EVERY), [Key::Before]);
+}
+
+#[test]
+fn a_held_key_ends_where_a_question_begins() {
+    let now = Instant::now();
+    for (from, to) in [
+        (Front::Page, Front::Question),
+        (Front::Page, Front::Name),
+        (Front::Name, Front::Question),
+        (Front::Question, Front::Page),
+    ] {
+        let mut hits = hits("");
+        assert_eq!(hits.hit(DOWN, from, now), [Key::Down]);
+        assert_eq!(hits.again(to, now + DELAY), []);
+        assert_eq!(hits.again(from, now + DELAY), []);
+    }
+}
+
+#[test]
+fn the_first_keys_in_a_name_count_however_soon_they_come() {
+    let now = Instant::now();
+    let mut hits = hits("intl");
+    assert_eq!(hits.hit(ENTER, Front::Page, now), [Key::Press]);
+    assert_eq!(hits.hit(QUOTE, Front::Name, now), []);
+    assert_eq!(hits.again(Front::Name, now), []);
+    let e = [Key::Typed('é')];
+    assert_eq!(hits.hit(LETTER_E, Front::Name, now), e);
+    assert_eq!(hits.again(Front::Name, now + DELAY), e);
 }
