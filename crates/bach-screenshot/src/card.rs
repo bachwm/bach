@@ -1,8 +1,8 @@
 use std::path::Path;
 use std::time::{Duration, Instant};
 
+use bach_kit::look::Face;
 use bach_locale::Texts;
-use bach_look::Face;
 use tiny_skia::Pixmap;
 
 use crate::draw::{AROUND, Canvas, ICON_SIDE, Icon, Look};
@@ -120,7 +120,7 @@ pub fn shortened(face: &Face, text: &str, size: f32, width: f32) -> String {
         return text.to_owned();
     }
     let letters: Vec<char> = text.chars().collect();
-    let most = letters.len().min(bach_look::LONGEST);
+    let most = letters.len().min(bach_kit::look::LONGEST);
     let ending = |count: usize| -> String {
         let end = letters.iter().skip(letters.len() - count);
         CUT.chars().chain(end.copied()).collect()

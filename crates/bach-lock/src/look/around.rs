@@ -1,4 +1,4 @@
-use bach_look::{DARK, Face, WHITE, fill, flat, rounded};
+use bach_kit::look::{DARK, Face, WHITE, fill, flat, rounded};
 use tiny_skia::{Paint, Stroke, Transform};
 
 use super::icons::Icon;
@@ -359,7 +359,7 @@ mod tests {
     use super::super::painter::{Ink, Scene, Typed};
     use super::super::picture::Picture;
     use super::*;
-    use bach_window::Dots;
+    use bach_kit::window::Dots;
 
     type Change = fn(&mut Login);
 

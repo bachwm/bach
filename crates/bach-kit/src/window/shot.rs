@@ -12,8 +12,8 @@ use wayland_protocols::ext::image_copy_capture::v1::client::ext_image_copy_captu
 };
 use wayland_protocols::ext::image_copy_capture::v1::client::ext_image_copy_capture_session_v1::{self as session, ExtImageCopyCaptureSessionV1};
 
-use crate::picture::{Picture, Turned};
-use crate::{Sheet, signed};
+use super::picture::{Picture, Turned};
+use super::{Sheet, signed};
 
 pub struct Camera {
     sources: ExtOutputImageCaptureSourceManagerV1,

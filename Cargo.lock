@@ -145,13 +145,19 @@ dependencies = [
 ]
 
 [[package]]
-name = "bach-keys"
+name = "bach-kit"
 version = "0.3.0"
 dependencies = [
- "bach-locale",
- "bach-secret",
+ "harfrust",
+ "png",
  "rustix 1.1.6",
+ "skrifa",
+ "tiny-skia",
+ "unicode-bidi",
+ "wayland-client",
+ "wayland-protocols",
  "xkbcommon",
+ "zeroize",
 ]
 
 [[package]]
@@ -172,13 +178,11 @@ version = "0.3.0"
 dependencies = [
  "bach-config",
  "bach-file",
- "bach-keys",
+ "bach-kit",
  "bach-locale",
- "bach-look",
  "bach-secret",
  "bach-theme",
  "bach-version",
- "bach-window",
  "png",
  "rustix 1.1.6",
  "tiny-skia",
@@ -192,28 +196,16 @@ dependencies = [
 name = "bach-logout"
 version = "0.3.0"
 dependencies = [
- "bach-keys",
+ "bach-kit",
  "bach-locale",
- "bach-look",
  "bach-theme",
  "bach-version",
- "bach-window",
  "rustix 1.1.6",
  "serde_json",
  "tiny-skia",
  "wayland-client",
  "wayland-protocols",
  "wayland-protocols-wlr",
-]
-
-[[package]]
-name = "bach-look"
-version = "0.3.0"
-dependencies = [
- "harfrust",
- "skrifa",
- "tiny-skia",
- "unicode-bidi",
 ]
 
 [[package]]
@@ -250,12 +242,10 @@ dependencies = [
 name = "bach-screenshot"
 version = "0.3.0"
 dependencies = [
- "bach-keys",
+ "bach-kit",
  "bach-locale",
- "bach-look",
  "bach-theme",
  "bach-version",
- "bach-window",
  "png",
  "rustix 1.1.6",
  "serde_json",
@@ -280,12 +270,11 @@ dependencies = [
  "bach-config",
  "bach-core",
  "bach-file",
+ "bach-kit",
  "bach-locale",
- "bach-look",
  "bach-model",
  "bach-theme",
  "bach-version",
- "bach-window",
  "png",
  "rustix 1.1.6",
  "serde_json",
@@ -337,17 +326,6 @@ name = "bach-version"
 version = "0.3.0"
 
 [[package]]
-name = "bach-window"
-version = "0.3.0"
-dependencies = [
- "png",
- "rustix 1.1.6",
- "tiny-skia",
- "wayland-client",
- "wayland-protocols",
-]
-
-[[package]]
 name = "bach-wlcs"
 version = "0.3.0"
 dependencies = [
@@ -363,9 +341,8 @@ dependencies = [
  "bach-config",
  "bach-core",
  "bach-file",
- "bach-keys",
+ "bach-kit",
  "bach-locale",
- "bach-look",
  "bach-model",
  "bach-signs",
  "bach-theme",
@@ -3548,6 +3525,12 @@ dependencies = [
  "syn 2.0.119",
  "synstructure 0.13.2",
 ]
+
+[[package]]
+name = "zeroize"
+version = "1.8.2"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "b97154e67e32c85465826e8bcc1c59429aaaf107c1e4a9e53c8d8ccd5eff88d0"
 
 [[package]]
 name = "zerotrie"

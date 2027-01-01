@@ -1,6 +1,6 @@
 use std::rc::Rc;
 
-use bach_look::Faces;
+use bach_kit::look::Faces;
 use bach_theme::between;
 use tiny_skia::Pixmap;
 

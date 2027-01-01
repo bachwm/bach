@@ -5,7 +5,7 @@ use std::rc::Rc;
 use std::time::Instant;
 use std::{env, error};
 
-use bach_look::Faces;
+use bach_kit::look::Faces;
 use bach_settings::page::{Key, List, Page, Spot, Tab, Worn, scrolling};
 use bach_settings::painter::Painter;
 use bach_settings::plan::{Fitted, plan};

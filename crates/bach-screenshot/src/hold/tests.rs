@@ -1,4 +1,4 @@
-use bach_look::Faces;
+use bach_kit::look::Faces;
 
 use super::*;
 use crate::piece::{Ink, Wide};

@@ -5,9 +5,9 @@ use std::path::PathBuf;
 use std::rc::Rc;
 use std::time::Instant;
 
-use bach_look::Faces;
+use bach_kit::look::Faces;
+use bach_kit::window::{Dots, ONE, Sheets, in_dots, listens, lost, signed};
 use bach_theme::{Followed, LOOKS_EVERY, Part};
-use bach_window::{Dots, ONE, Sheets, in_dots, listens, lost, signed};
 use wayland_client::globals::registry_queue_init;
 use wayland_client::protocol::wl_compositor::WlCompositor;
 use wayland_client::protocol::wl_keyboard::WlKeyboard;

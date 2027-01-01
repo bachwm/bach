@@ -137,7 +137,7 @@ fn takes(small: &mut Shrinking, row: &[u8], colours: png::ColorType) {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use bach_window::Dots;
+    use bach_kit::window::Dots;
 
     fn png(colours: png::ColorType, depth: png::BitDepth, width: u32, data: &[u8]) -> Vec<u8> {
         let row = width as usize * colours.samples() * depth as usize / 8;

@@ -10,11 +10,12 @@ use std::sync::mpsc::{TryRecvError, channel};
 use std::thread;
 use std::time::{Duration, Instant};
 
-use bach_keys::{Goes, Pressed};
+use bach_kit::hands::Hands;
+use bach_kit::keys::{Goes, Pressed};
+use bach_kit::look::Faces;
+use bach_kit::window::{Camera, Shot, listens, lost};
 use bach_locale::Texts;
-use bach_look::Faces;
 use bach_theme::{Followed, Part};
-use bach_window::{Camera, Shot, listens, lost};
 use rustix::fs::{FlockOperation, flock};
 use tiny_skia::{Color, Pixmap};
 use wayland_client::globals::{BindError, registry_queue_init};
@@ -36,7 +37,6 @@ use wayland_protocols_wlr::layer_shell::v1::client::zwlr_layer_surface_v1::{
 };
 
 use crate::act::{Act, others};
-use crate::hands::Hands;
 use crate::pane::{Pane, Place};
 use crate::panel::{Does, Look, Panel};
 use crate::talk::{Open, Session};
@@ -74,7 +74,7 @@ pub struct Program {
     look: Look,
     camera: Option<Camera>,
     pub(crate) shapes: Option<WpCursorShapeManagerV1>,
-    pub(crate) hands: Hands,
+    pub(crate) hands: Hands<Place>,
     pub(crate) shot: Option<Shot>,
     output: Option<WlOutput>,
     curtain: Option<Pane>,
@@ -545,8 +545,7 @@ impl Program {
         });
     }
 
-    pub(crate) fn leaves_the_pointer(&mut self) {
-        self.hands.lets_all_go();
+    pub(crate) fn loses_the_pointer(&mut self) {
         self.held = None;
         if self.curtain.is_none() {
             self.chooses(Does::Back);

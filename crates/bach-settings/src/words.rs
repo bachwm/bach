@@ -355,7 +355,7 @@ fn arranged(speech: &Speech, state: &State) -> Vec<String> {
 
 pub fn automatic(speech: &Speech, state: &State) -> String {
     let automatic = speech.text("automatic");
-    let lower = bach_look::unsteered(&automatic).to_lowercase();
+    let lower = bach_kit::look::unsteered(&automatic).to_lowercase();
     let mut all = state.profiles.iter().flat_map(|told| &told.all);
     if all.any(|one| one.name.to_lowercase() == lower) {
         speech.text("automatic-no-profile")

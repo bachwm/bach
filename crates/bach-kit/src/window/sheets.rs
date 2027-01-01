@@ -9,7 +9,7 @@ use wayland_client::protocol::wl_surface::WlSurface;
 use wayland_client::{Dispatch, QueueHandle};
 use wayland_protocols::wp::viewporter::client::wp_viewport::WpViewport;
 
-use crate::{DOT, Dots, signed};
+use super::{DOT, Dots, signed};
 
 const MOST: usize = 2;
 

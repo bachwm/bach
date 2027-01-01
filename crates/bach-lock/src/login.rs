@@ -5,8 +5,8 @@ use std::os::fd::{AsFd, OwnedFd};
 use std::rc::Rc;
 use std::time::Instant;
 
+use bach_kit::window::waits;
 use bach_locale::Texts;
-use bach_window::waits;
 use rustix::event::PollFlags;
 use rustix::fs::{SealFlags, fcntl_get_seals, fstat};
 use rustix::io::Errno;

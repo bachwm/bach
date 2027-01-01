@@ -1,5 +1,5 @@
+use bach_kit::look::{Face, Faces, fading, fill, flat, rounded};
 use bach_locale::Texts;
-use bach_look::{Face, Faces, fading, fill, flat, rounded};
 use bach_signs::{Ink, Sign, draws};
 use bach_theme::{Colour, Colours, between};
 use bach_wm_model::tags::CardTag;

@@ -3,8 +3,8 @@ use std::os::fd::{AsFd, OwnedFd};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant};
 
+use bach_kit::look::Faces;
 use bach_locale::Texts;
-use bach_look::Faces;
 use bach_signs::icons::{Folders, Icons, Places};
 use bach_signs::tmux::Waits;
 use bach_signs::{App, Signs, inside};

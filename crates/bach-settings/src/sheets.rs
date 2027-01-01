@@ -1,4 +1,4 @@
-use bach_window::{DOT, Dots, Sheet, Sheets};
+use bach_kit::window::{DOT, Dots, Sheet, Sheets};
 use tiny_skia::Pixmap;
 use wayland_client::QueueHandle;
 use wayland_client::protocol::wl_shm::{Format, WlShm};

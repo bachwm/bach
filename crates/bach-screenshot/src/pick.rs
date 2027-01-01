@@ -1,4 +1,4 @@
-use bach_window::Dots;
+use bach_kit::window::Dots;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct Area {

@@ -1,5 +1,5 @@
+use bach_kit::window::picture::Picture;
 use bach_theme::Colour;
-use bach_window::picture::Picture;
 use tiny_skia::Pixmap;
 
 const LONG: u32 = 640;

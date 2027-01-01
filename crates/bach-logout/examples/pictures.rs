@@ -3,14 +3,14 @@ use std::ffi::OsString;
 use std::path::Path;
 use std::{env, fs};
 
+use bach_kit::look::Faces;
+use bach_kit::window::picture::Picture;
 use bach_locale::Texts;
 use bach_logout::Open;
 use bach_logout::act::Act;
 use bach_logout::panel::{Look, Panel};
 use bach_logout::veil::veiled;
-use bach_look::Faces;
 use bach_theme::BUILT_IN;
-use bach_window::picture::Picture;
 use tiny_skia::{FilterQuality, Pixmap, PixmapPaint, Transform};
 
 const SCREEN: (u32, u32) = (1920, 1080);

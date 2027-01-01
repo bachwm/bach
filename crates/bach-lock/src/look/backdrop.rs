@@ -1,8 +1,8 @@
 use std::iter;
 
 use bach_config::theme::{BUILT_IN, Colours, contrast};
-use bach_look::{DARK, WHITE};
-use bach_window::Dots;
+use bach_kit::look::{DARK, WHITE};
+use bach_kit::window::Dots;
 
 const MOST: usize = 640;
 const BLUR: f32 = 0.018;

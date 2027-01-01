@@ -1,6 +1,6 @@
 use std::time::{Duration, Instant};
 
-use bach_look::{Face, Faces, LONGEST, steered};
+use bach_kit::look::{Face, Faces, LONGEST, steered};
 
 use bach_theme::{Colours, Shade};
 

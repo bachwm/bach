@@ -1,7 +1,7 @@
 use std::rc::Rc;
 
+use bach_kit::window::{DOT, Dots, Sheets, signed};
 use bach_locale::Texts;
-use bach_window::{DOT, Dots, Sheets, signed};
 use tiny_skia::Pixmap;
 use wayland_client::protocol::wl_buffer::WlBuffer;
 use wayland_client::protocol::wl_shm::{Format, WlShm};

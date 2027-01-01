@@ -1,5 +1,5 @@
+use bach_kit::look::{Face, Faces, WHITE, fading, fill, flat, glows, rounded};
 use bach_locale::{Texts, Value};
-use bach_look::{Face, Faces, WHITE, fading, fill, flat, glows, rounded};
 use bach_theme::{Colour, Colours, between};
 use tiny_skia::{
     FillRule, LineCap, LineJoin, Path, PathBuilder, Pixmap, PixmapPaint, Stroke, Transform,

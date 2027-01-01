@@ -1,7 +1,7 @@
 use xkbcommon::xkb::compose::{self, Table};
 use xkbcommon::xkb::{self, Keymap};
 
-use crate::Keys;
+use super::Keys;
 
 pub const KEY_ESCAPE: u32 = 1;
 pub const KEY_BACKSPACE: u32 = 14;

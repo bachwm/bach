@@ -7,10 +7,10 @@ use skrifa::{FontRef, GlyphId, MetadataProvider};
 use tiny_skia::{Path, PathBuilder};
 use unicode_bidi::{BidiClass, ParagraphBidiInfo, bidi_class, get_base_direction};
 
-const LIGHT: &[u8] = include_bytes!("../font/Manrope-Light.ttf");
-const MEDIUM: &[u8] = include_bytes!("../font/Manrope-Medium.ttf");
-const HEBREW_LIGHT: &[u8] = include_bytes!("../font/Heebo-Hebrew-Light.ttf");
-const HEBREW_MEDIUM: &[u8] = include_bytes!("../font/Heebo-Hebrew-Medium.ttf");
+const LIGHT: &[u8] = include_bytes!("../../font/Manrope-Light.ttf");
+const MEDIUM: &[u8] = include_bytes!("../../font/Manrope-Medium.ttf");
+const HEBREW_LIGHT: &[u8] = include_bytes!("../../font/Heebo-Hebrew-Light.ttf");
+const HEBREW_MEDIUM: &[u8] = include_bytes!("../../font/Heebo-Hebrew-Medium.ttf");
 const UNKNOWN: char = '?';
 const MORE: char = '…';
 const TO_THE_RIGHT: char = '\u{200e}';

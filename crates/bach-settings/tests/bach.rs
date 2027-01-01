@@ -12,7 +12,7 @@ mod bach {
     use std::time::{Duration, Instant};
 
     use bach_core::{Canvas, Server};
-    use bach_look::Faces;
+    use bach_kit::look::Faces;
     use bach_model::{DeviceId, PlaceId, Point, Size, Spot};
     use bach_settings::page::{Key, List, Page, Spot as On, Tab, Worn};
     use bach_settings::painter::Painter;

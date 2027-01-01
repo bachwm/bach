@@ -5,7 +5,7 @@ use bach_locale::Texts;
 
 use crate::entry::Entry;
 use crate::look::{Field, Ink, Note, Typed};
-use bach_keys::Stands;
+use bach_kit::keys::Stands;
 
 const TEXTS: usize = 9;
 const PAGE: u64 = 6;

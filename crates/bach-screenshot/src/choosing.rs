@@ -1,10 +1,10 @@
 use std::rc::Rc;
 use std::time::{Duration, Instant};
 
-use bach_keys::{Keys, Pressed};
+use bach_kit::keys::{Keys, Pressed};
+use bach_kit::look::{DARK, Faces, WHITE};
+use bach_kit::window::{Dots, signed};
 use bach_locale::Texts;
-use bach_look::{DARK, Faces, WHITE};
-use bach_window::{Dots, signed};
 use tiny_skia::{Color, Pixmap};
 use wayland_protocols::wp::cursor_shape::v1::client::wp_cursor_shape_device_v1::Shape;
 

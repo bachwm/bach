@@ -1,7 +1,7 @@
 use std::hash::{BuildHasher, BuildHasherDefault, DefaultHasher};
 
-use bach_look::{DARK, Faces, WHITE, flat, rounded};
-use bach_window::Dots;
+use bach_kit::look::{DARK, Faces, WHITE, flat, rounded};
+use bach_kit::window::Dots;
 use tiny_skia::{
     FillRule, LineCap, LineJoin, Paint, Path, PathBuilder, Pixmap, Rect, Stroke, StrokeDash,
     Transform,
