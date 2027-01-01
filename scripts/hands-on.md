@@ -320,6 +320,8 @@ C13. The settings window
             while the charger is out and as bright as before when it is back.
             Half a minute before it is dark its picture gets darker still,
             and moving the mouse then brings the light back.
+            Where "Charge the battery" is there, choose the percentage: on
+            the charger, a battery above it stops charging.
 
 C14. The doctor
     Do:     `bachctl doctor`

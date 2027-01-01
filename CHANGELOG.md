@@ -11,6 +11,7 @@ Newest version first. New settings are named, because an older Bach does not kno
 - When the settings window asks whether a profile may be deleted, an arrow key that is still held down no longer moves from "Cancel" to "Delete".
 - In the menu to log out, 4 and 6 on the number pad move to the left and to the right while Num Lock is off, as the arrow keys do.
 - The screens can go dark sooner on battery than on the charger, with the new setting `screens-off-on-battery-after-minutes` in `config.kdl`, which has its place on the page "Power" too. Half a minute before the screens go dark, or before Bach locks because nobody uses the computer, the picture now gets darker. Move the mouse then, and it is as bright as before.
+- Bach can stop charging your laptop's battery at about 80 %, so that it ages slower. The settings window has a row for it on laptops that can do it, and the new setting in `power.kdl` is `charge-limit`. It needs UPower, which most systems have. Without the setting the battery is charged as before.
 - Any program can take the colours of your theme. Bach keeps them in the small file `colours.json` in `$XDG_RUNTIME_DIR/bach-theme` and changes it with the theme, as long as `bach-theme` runs.
 
 ## 0.3.0

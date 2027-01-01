@@ -164,8 +164,8 @@ pub fn value(speech: &Speech, setting: &Setting, value: &str) -> String {
             .texts
             .with("after-minutes", [("count", count.into())]),
         Ok(_) => {
-            let dims = setting.name.starts_with("dim-");
-            let text = if dims { "to-percent" } else { "at-percent" };
+            let to = ["dim-on-battery-to", "charge-limit"].contains(&setting.name);
+            let text = if to { "to-percent" } else { "at-percent" };
             speech.about(text, "percent", &format!("{value}%"))
         }
     }
