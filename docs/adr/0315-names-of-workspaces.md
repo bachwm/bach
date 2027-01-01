@@ -1,6 +1,6 @@
 # 0315: Names of workspaces
 
-Status: Accepted
+Status: Accepted; 0750 ends the exception for a swallowed window in rule 2
 
 ## Context
 

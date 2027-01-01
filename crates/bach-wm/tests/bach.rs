@@ -5,8 +5,9 @@ mod bach {
     use std::io::{BufRead, BufReader, Read, Write};
     use std::net::Shutdown;
     use std::os::fd::AsFd;
-    use std::os::unix::net::UnixStream;
+    use std::os::unix::net::{UnixListener, UnixStream};
     use std::path::{Path, PathBuf};
+    use std::process::{Command, Stdio};
     use std::sync::Arc;
     use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
     use std::sync::mpsc::{self, Receiver, Sender, SyncSender};
@@ -1301,8 +1302,6 @@ mod bach {
         let focused = |json: &str| json.contains("\"focused\":true");
         let seen = ask("windows --json").unwrap();
         assert!(focused(&seen), "{seen}");
-        let process = format!("\"process\":{}", std::process::id());
-        assert!(seen.contains(&process), "{seen}");
         let (_, id) = seen.split_once("\"id\":").unwrap();
         let (id, _) = id.split_once(',').unwrap();
         assert_eq!(ask("workspace 2"), Ok(String::new()));
@@ -1662,6 +1661,72 @@ mod bach {
         assert!(bach.wm_still_runs());
         drop(bach);
         assert_eq!(program.join().unwrap(), Err("bach-wm ended".to_string()));
+        let _ = std::fs::remove_dir_all(&folder);
+    }
+
+    const OWN_PROCESS: &str = "BACH_WM_TEST_APP_ON";
+
+    #[test]
+    fn an_app_in_a_process_of_its_own() {
+        let Some(socket) = std::env::var_os(OWN_PROCESS) else {
+            return;
+        };
+        let mut app = App::connect(UnixStream::connect(socket).unwrap());
+        app.draw();
+        let _ = std::io::stdin().read(&mut [0]);
+    }
+
+    struct Ended(std::process::Child);
+
+    impl Drop for Ended {
+        fn drop(&mut self) {
+            let _ = self.0.kill();
+            let _ = self.0.wait();
+        }
+    }
+
+    #[test]
+    fn a_window_is_told_with_the_process_of_its_app() {
+        let folder = std::env::temp_dir().join(format!("bach-wm-process-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&folder);
+        std::fs::create_dir_all(&folder).unwrap();
+        let socket = folder.join("bach-wm.sock");
+        let beside = Beside {
+            socket: Some(socket.clone()),
+            ..Beside::default()
+        };
+        let bach = Bach::whole(Settings::i3(vec!["true".to_string()]), beside, None);
+        let door = folder.join("wayland");
+        let listener = UnixListener::bind(&door).unwrap();
+        listener.set_nonblocking(true).unwrap();
+        let child = Command::new(std::env::current_exe().unwrap())
+            .args(["--exact", "bach::an_app_in_a_process_of_its_own"])
+            .env(OWN_PROCESS, &door)
+            .stdin(Stdio::piped())
+            .stdout(Stdio::null())
+            .spawn()
+            .unwrap();
+        let mut child = Ended(child);
+        let until = Instant::now() + WAIT;
+        let connection = loop {
+            if let Ok((connection, _)) = listener.accept() {
+                break connection;
+            }
+            assert_eq!(child.0.try_wait().unwrap(), None);
+            assert!(Instant::now() < until);
+            std::thread::sleep(Duration::from_millis(5));
+        };
+        bach.apps.send(connection).unwrap();
+        let process = format!("\"process\":{}}}", child.0.id());
+        loop {
+            let told = asked(&socket, "windows --json").unwrap();
+            if told.contains(&process) {
+                break;
+            }
+            assert!(Instant::now() < until, "{told}");
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        drop(bach);
         let _ = std::fs::remove_dir_all(&folder);
     }
 

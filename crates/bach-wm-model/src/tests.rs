@@ -3778,6 +3778,8 @@ fn numbered(wm: &mut Wm, id: u64) {
 fn a_window_that_an_older_note_has_behind_another_gets_a_place() {
     let mut before = wm();
     numbered(&mut before, 2);
+    press(&mut before, KEY_SPACE, LOGO | SHIFT);
+    round(&mut before);
     let note = before.note() + "window 1001 swallows\nbehind 1001 1002\n";
     let mut wm = wm();
     for id in [1, 2] {
@@ -3790,6 +3792,7 @@ fn a_window_that_an_older_note_has_behind_another_gets_a_place() {
     for id in [1, 2] {
         assert_eq!(wm.window_workspace(w(id)), Some(1));
         assert!(wm.visible(w(id)));
+        assert_eq!(wm.is_floating(w(id)), id == 2, "the note was not read");
     }
 }
 

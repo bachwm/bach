@@ -1,6 +1,6 @@
 # 0750: Windows do not swallow each other
 
-Status: Accepted. Supersedes 0314, apart from its rule 1.
+Status: Accepted. Supersedes 0314, apart from its rule 1, and rule 9 of 0434. Ends what 0315 rule 2 and 0279 rule 7 say about swallowed windows.
 
 ## Context
 
