@@ -374,23 +374,27 @@ fn the_template_of_power_kdl_shows_every_setting_as_it_is_without_the_file() {
     let Power {
         profile_on_battery,
         profile_on_the_charger,
+        charge_limit,
         ..
     } = shown;
     shows(&[
         ("profile-on-battery", profile_on_battery.is_some()),
         ("profile-on-charger", profile_on_the_charger.is_some()),
+        ("charge-limit", charge_limit.is_some()),
     ]);
     says(POWER, PROFILES.map(|(word, _)| word));
-    let without_a_profile = Power {
+    let without_the_examples = Power {
         profile_on_battery: None,
         profile_on_the_charger: None,
+        charge_limit: None,
         ..shown
     };
-    assert_eq!(without_a_profile, Power::default());
+    assert_eq!(without_the_examples, Power::default());
     let Power {
         manage,
         profile_on_battery: None,
         profile_on_the_charger: None,
+        charge_limit: None,
         dims_to,
         on_battery_after_minutes,
         on_the_charger_after_minutes,
@@ -399,7 +403,7 @@ fn the_template_of_power_kdl_shows_every_setting_as_it_is_without_the_file() {
         sleeps_at,
     } = Power::default()
     else {
-        panic!("without the file bach-power leaves the profile alone");
+        panic!("without the file bach-power leaves the profile and the charge alone");
     };
     shows(&[("manage", manage && on.contains("\nmanage yes\n"))]);
     for (name, value) in [

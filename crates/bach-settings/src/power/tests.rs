@@ -3,8 +3,8 @@ use std::sync::atomic::{AtomicU32, Ordering};
 
 use super::*;
 
-pub const LAPTOP: &str = "sleep yes\nbattery 64\ncharger no\nwatts 9\nprofile balanced\nprofiles power-saver balanced\nbacklight yes\nlid bach\nbutton bach\nruns yes";
-pub const DESKTOP: &str = "sleep yes\nbattery none\ncharger yes\nwatts none\nprofile none\nprofiles none\nbacklight none\nlid none\nbutton system\nruns yes";
+pub const LAPTOP: &str = "sleep yes\nbattery 64\ncharger no\nwatts 9\nprofile balanced\nprofiles power-saver balanced\nbacklight yes\nlimit off\nlimit-at 80\nlid bach\nbutton bach\nruns yes";
+pub const DESKTOP: &str = "sleep yes\nbattery none\ncharger yes\nwatts none\nprofile none\nprofiles none\nbacklight none\nlimit none\nlimit-at none\nlid none\nbutton system\nruns yes";
 pub const PROGRAMS: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/bin");
 const IN_WM: &str = "version 1\nautostart \"waybar\"\n";
 
@@ -101,9 +101,13 @@ fn what_is_shown_without_a_setting_is_what_the_template_says_and_every_offer_can
 fn a_computer_shows_only_what_it_has_and_what_bach_does() {
     let mut laptop = power(LAPTOP);
     assert_eq!(names(&laptop).len(), all().count());
-    let undimmed = power(&LAPTOP.replace("backlight yes", "backlight none"));
-    let dims = |power: &Power| names(power).contains(&"dim-on-battery-to");
-    assert!(dims(&laptop) && !dims(&undimmed));
+    for (has, lacks, name) in [
+        ("backlight yes", "backlight none", "dim-on-battery-to"),
+        ("limit off", "limit none", "charge-limit"),
+    ] {
+        let without = names(&power(&LAPTOP.replace(has, lacks)));
+        assert!(names(&laptop).contains(&name) && !without.contains(&name));
+    }
     laptop.set.insert("manage", "no".to_owned());
     let by_bach_itself = [
         "screens-off-on-battery-after-minutes",
@@ -209,6 +213,22 @@ fn one_profile_stands_for_both_and_only_what_the_computer_has_is_offered() {
     power.works.insert("profiles".to_owned(), "none".to_owned());
     assert_eq!(power.why_not(battery), Some("no-profiles"));
     assert!(power.lacks());
+}
+
+#[test]
+fn a_limited_charge_is_told_in_percent_where_upower_names_them() {
+    let speech = Speech::named(|_| None);
+    let says = |told: &str| {
+        let rows = power(told).rows(&speech, &CHARGE_LIMIT).into_iter();
+        rows.map(|row| row.label).collect::<Vec<_>>()
+    };
+    assert_eq!(says(LAPTOP), ["To 80%", "Fully"]);
+    let vague = LAPTOP.replace("limit-at 80", "limit-at none");
+    assert_eq!(says(&vague), ["Not fully", "Fully"]);
+    assert!(!power(&vague).lacks());
+    let silent = power(&LAPTOP.replace("limit off", "limit no upower"));
+    assert_eq!(silent.why_not(&CHARGE_LIMIT), Some("no-upower"));
+    assert!(silent.lacks());
 }
 
 #[test]

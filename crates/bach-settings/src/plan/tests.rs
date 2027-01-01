@@ -528,12 +528,14 @@ fn in_every_language_the_page_of_the_power_fits_and_offers_what_can_work() {
     let stopped = LAPTOP.replace("runs yes", "runs no");
     let on_the_charger = LAPTOP.replace("charger no", "charger yes");
     let no_profiles = LAPTOP.replace("power-saver balanced", "none");
+    let no_upower = LAPTOP.replace("limit off", "limit no upower");
     let computers = [
-        (LAPTOP, 14),
-        (&on_the_charger, 14),
-        (&kept, 14),
-        (&cannot_sleep, 11),
-        (&no_profiles, 12),
+        (LAPTOP, 15),
+        (&on_the_charger, 15),
+        (&kept, 15),
+        (&cannot_sleep, 12),
+        (&no_profiles, 13),
+        (&no_upower, 14),
         (&stopped, 6),
         (DESKTOP, 3),
         ("", 2),
@@ -586,7 +588,7 @@ fn in_every_language_the_lists_of_the_power_page_cover_their_field_and_fit() {
             page.shuts();
             for offer in setting.offers {
                 page.power.set.insert(setting.name, (*offer).to_owned());
-                let whole = words::value(speech, setting, offer);
+                let whole = page.power.says(speech, setting, offer);
                 assert!(says(&plan(&page, &faces, board, now), &whole), "{whole}");
             }
         }

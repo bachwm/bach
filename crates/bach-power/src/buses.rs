@@ -5,7 +5,7 @@ use std::time::Duration;
 use bach_config::power::{PROFILES, Power, Profile};
 use bach_locale::Texts;
 use zbus::connection::Builder;
-use zbus::{Connection, OwnedVariant, Variant};
+use zbus::{Connection, OwnedObjectPath, OwnedVariant, Variant};
 
 use crate::rules::{Level, Why};
 
@@ -17,6 +17,11 @@ const SESSION: &str = "org.freedesktop.login1.Session";
 const PROPERTIES: &str = "org.freedesktop.DBus.Properties";
 const SWITCHER: &str = "org.freedesktop.UPower.PowerProfiles";
 const SWITCHER_PATH: &str = "/org/freedesktop/UPower/PowerProfiles";
+const CHARGER: &str = "org.freedesktop.UPower";
+const CHARGER_PATH: &str = "/org/freedesktop/UPower";
+const DEVICE: &str = "org.freedesktop.UPower.Device";
+const MOST_DEVICES: usize = 64;
+const LIMIT_DIFFERS: &str = "the charging limit is not as power.kdl says";
 const NOTICES: &str = "org.freedesktop.Notifications";
 const NOTICES_PATH: &str = "/org/freedesktop/Notifications";
 const ANSWER_WITHIN: Duration = Duration::from_secs(5);
@@ -46,6 +51,12 @@ fn known(word: OwnedVariant) -> Option<Profile> {
     let word = String::try_from(word).ok()?;
     let mut profiles = PROFILES.into_iter();
     profiles.find_map(|(known, profile)| (known == word).then_some(profile))
+}
+
+#[derive(Debug, PartialEq, Eq)]
+pub struct Limit {
+    pub on: bool,
+    pub at: Option<u32>,
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -210,6 +221,40 @@ impl Buses {
         .map_err(because("the screen keeps its brightness"))
     }
 
+    pub fn limit(&self) -> Result<Option<Limit>, String> {
+        let batteries = zbus::block_on(async {
+            let system = self.system.as_deref();
+            let bus = answering(TOLD_WITHIN, system, Builder::system()).await?;
+            can_be_limited(&bus).await
+        });
+        let batteries = batteries.map_err(because("UPower does not answer"))?;
+        let limits = batteries.into_iter().map(|(_, limit)| limit);
+        Ok(limits.reduce(|all, next| Limit {
+            on: all.on && next.on,
+            at: all.at.filter(|at| next.at == Some(*at)),
+        }))
+    }
+
+    pub fn limits(&self, on: bool) -> Result<(), String> {
+        let batteries = zbus::block_on(async {
+            let bus = connected(self.system.as_deref(), Builder::system()).await?;
+            let batteries = can_be_limited(&bus).await?;
+            let mut all = Ok(batteries.len());
+            for (battery, _) in batteries.iter().filter(|(_, limit)| limit.on != on) {
+                let how = "EnableChargeThreshold";
+                let asked = bus
+                    .call_method(Some(CHARGER), battery, Some(DEVICE), how, &(on,))
+                    .await;
+                all = asked.and(all);
+            }
+            all
+        });
+        match batteries.map_err(because(LIMIT_DIFFERS))? {
+            0 if on => Err(format!("{LIMIT_DIFFERS}: UPower cannot change it here")),
+            _ => Ok(()),
+        }
+    }
+
     pub fn may_sleep(&self, why: Why) -> Result<Cleared, String> {
         zbus::block_on(async {
             let bus = connected(self.system.as_deref(), Builder::system())
@@ -275,6 +320,43 @@ impl Buses {
             .map_err(because("the notification stays"))
         })
     }
+}
+
+async fn can_be_limited(bus: &Connection) -> zbus::Result<Vec<(OwnedObjectPath, Limit)>> {
+    let devices = bus
+        .call_method(
+            Some(CHARGER),
+            CHARGER_PATH,
+            Some(CHARGER),
+            "EnumerateDevices",
+            &(),
+        )
+        .await?;
+    let devices: Vec<OwnedObjectPath> = devices.body().deserialize()?;
+    let mut batteries = Vec::new();
+    for device in devices.into_iter().take(MOST_DEVICES) {
+        let about = bus
+            .call_method(
+                Some(CHARGER),
+                &device,
+                Some(PROPERTIES),
+                "GetAll",
+                &(DEVICE,),
+            )
+            .await?;
+        let mut about: Properties = about.body().deserialize()?;
+        let mut is = |name| {
+            let is = about.remove(name).map(bool::try_from);
+            is.is_some_and(|is| is == Ok(true))
+        };
+        if is("PowerSupply") && is("ChargeThresholdSupported") {
+            let on = is("ChargeThresholdEnabled");
+            let at = about.remove("ChargeEndThreshold").map(u32::try_from);
+            let at = at.and_then(Result::ok).filter(|at| (1..100).contains(at));
+            batteries.push((device, Limit { on, at }));
+        }
+    }
+    Ok(batteries)
 }
 
 async fn inhibitors(bus: &Connection) -> Result<Vec<Inhibitor>, String> {

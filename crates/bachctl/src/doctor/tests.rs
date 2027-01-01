@@ -3523,6 +3523,57 @@ fn a_screen_that_cannot_be_dimmed_is_a_warning_only_when_the_file_dims_it() {
 }
 
 #[test]
+fn a_charge_that_is_not_limited_as_the_file_says_is_a_warning() {
+    use Verdict::{Fine, Warning};
+    let fake = Fake::healthy();
+    let on = "the battery is charged only to 80%";
+    let off = "can be charged only to 80%; `charge-limit yes`";
+    let none = "UPower finds no way to do it here";
+    let silent = "UPower does not answer, so Bach cannot see";
+    let full = "but it is still charged fully";
+    for (wants, limit, verdict, says, fix) in [
+        ("", "on", Fine, on, ""),
+        ("", "off", Fine, off, ""),
+        ("", "none", Fine, none, ""),
+        ("", "no upower", Fine, silent, ""),
+        ("charge-limit yes", "on", Fine, on, ""),
+        ("charge-limit yes", "off", Warning, full, "in a terminal"),
+        (
+            "charge-limit yes",
+            "none",
+            Warning,
+            none,
+            "`charge-limit` out",
+        ),
+        ("charge-limit yes", "no upower", Warning, silent, "upower"),
+        (
+            "charge-limit no",
+            "on",
+            Warning,
+            "charged fully, but",
+            "in a terminal",
+        ),
+        ("charge-limit no", "off", Fine, off, ""),
+        ("charge-limit no", "none", Fine, none, ""),
+        ("charge-limit no", "no upower", Warning, silent, "upower"),
+        ("manage no\ncharge-limit yes", "off", Fine, off, ""),
+    ] {
+        fake.put(
+            "/h/.config/bach/power.kdl",
+            &format!("version 1\n{wants}\n"),
+        );
+        fake.works(&format!(
+            "sleep yes\\nbattery 83\\nlimit {limit}\\nlimit-at 80"
+        ));
+        fake.finds(POWER, verdict, says, fix);
+    }
+    fake.works("sleep yes\\nbattery 83\\nlimit on\\nlimit-at none");
+    fake.finds(POWER, Fine, "the battery is charged only in part", "");
+    fake.works("sleep yes\\nbattery none\\nlimit no upower");
+    fake.says_nothing_of(silent);
+}
+
+#[test]
 fn a_laptop_that_nobody_watches_is_a_warning_unless_another_program_does() {
     let fake = Fake::healthy();
     fake.works(OF_A_LAPTOP);

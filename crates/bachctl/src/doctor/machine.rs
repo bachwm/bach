@@ -131,6 +131,7 @@ pub enum Package {
     Slurp,
     Xwayland,
     Satellite,
+    UPower,
 }
 
 impl Package {
@@ -151,6 +152,7 @@ impl Package {
             Package::Slurp => ["slurp"; 3],
             Package::Xwayland => ["xorg-xwayland", "xwayland", "xorg-x11-server-Xwayland"],
             Package::Satellite => ["xwayland-satellite"; 3],
+            Package::UPower => ["upower"; 3],
         }
     }
 }

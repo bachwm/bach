@@ -18,9 +18,9 @@ version 1
 
 
 // Whether bach-power does anything. With `no` it runs, but sets no profile,
-// dims nothing, gives no warning and puts nothing to sleep, for when another
-// program does that. What closing the lid and the power button do is set in
-// config.kdl and counts all the same.
+// dims nothing, limits no charge, gives no warning and puts nothing to sleep,
+// for when another program does that. What closing the lid and the power button
+// do is set in config.kdl and counts all the same.
 
 /-manage yes
 
@@ -47,6 +47,13 @@ version 1
 // unless you changed the brightness in the meantime.
 
 /-dim-on-battery-to 0
+
+// With `yes` the battery is charged to about 80% and not further, and so ages
+// slower. `no` charges it fully. Without this line bach-power leaves that as it
+// is. UPower does it and picks the percentage, on laptops where Linux can;
+// `bachctl doctor` says whether yours is one. Example:
+
+/-charge-limit yes
 
 // The computer goes to sleep after so many minutes in which nobody used it, up
 // to 1440. 0 is never. A film that plays keeps it awake, and so does a program

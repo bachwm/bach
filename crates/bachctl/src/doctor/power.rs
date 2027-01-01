@@ -100,6 +100,46 @@ fn light(files: &Files, told: &str) -> Option<Finding> {
     }
 }
 
+fn limit(machine: &Machine, files: &Files, told: &str) -> Option<Finding> {
+    let power = files.power.values().filter(|power| power.manage);
+    let wanted = power.and_then(|power| power.charge_limit);
+    let to = match word(told, "limit-at") {
+        "" | "none" => "in part".to_string(),
+        at => format!("to {at}%"),
+    };
+    let why = "end bach-power and start it in a terminal; it says why";
+    let no_way = "the charge of this battery cannot be limited: UPower finds no way to do it here";
+    let unknown =
+        "UPower does not answer, so Bach cannot see or change how far the battery is charged";
+    let finding = match (word(told, "limit"), wanted) {
+        ("on", Some(false)) => Finding::warning(told!(
+            "power.kdl wants the battery charged fully, but it is charged only {to}"
+        ))
+        .fixed_by(why),
+        ("on", _) => {
+            Finding::fine(told!("the battery is charged only {to}")).in_short("charging limit")
+        }
+        ("off", Some(true)) => Finding::warning(
+            "power.kdl limits the charge of the battery, but it is still charged fully",
+        )
+        .fixed_by(why),
+        ("off", _) => Finding::fine(told!(
+            "the battery can be charged only {to}; `charge-limit yes` in power.kdl does that"
+        ))
+        .in_short("charging limit"),
+        ("none", Some(true)) => {
+            Finding::warning(no_way).fixed_by("take the line `charge-limit` out of power.kdl")
+        }
+        ("none", _) => Finding::fine(no_way).in_short("no charging limit"),
+        ("no upower", Some(_)) => {
+            Finding::warning(unknown).fixed_by(machine.installs(&Package::UPower))
+        }
+        ("no upower", None) => Finding::fine(unknown).in_short("charging limit unknown"),
+        _ => return None,
+    };
+    Some(finding)
+}
+
 struct Handled {
     brief: &'static str,
     by_bach: &'static str,
@@ -230,6 +270,9 @@ pub fn findings(machine: &Machine, files: &Files) -> Vec<Finding> {
         findings.extend(parts(&told));
         findings.extend(profile(machine, files, &told));
         findings.extend(light(files, &told));
+        if word(&told, "battery") != "none" {
+            findings.extend(limit(machine, files, &told));
+        }
         findings.extend((settings.iter()).flat_map(|settings| handled(machine, settings, &told)));
     }
     findings.extend(settings.and_then(|settings| menu(machine, &settings, &told)));
