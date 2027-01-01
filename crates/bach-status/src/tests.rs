@@ -1633,7 +1633,7 @@ fn each_graphics_card_that_is_not_used_has_a_line_and_a_dark_monitor_on_it_count
     ));
     status.card_passed_over = Some("0000:09:00.0".to_string());
     assert!(status.text().contains(
-        "\ndrawing-card in the settings: degraded: 0000:09:00.0 is not there or cannot be used, so Bach took another card\nother graphics card: "
+        "\ndrawing-card in the settings: degraded: 0000:09:00.0 is not the card in use, because Bach had to take another one\nother graphics card: "
     ));
     assert_eq!(
         Status::read(status.clone().told().strip_suffix(END).unwrap()),

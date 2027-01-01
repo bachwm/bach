@@ -134,7 +134,7 @@ impl Status {
         lines.extend(self.card_passed_over.as_ref().map(|card| {
             Said::degraded(
                 "",
-                format!("{card} is not there or cannot be used, so Bach took another card"),
+                format!("{card} is not the card in use, because Bach had to take another one"),
             )
             .line(About::Card, "drawing-card in the settings: ")
         }));
