@@ -28,7 +28,7 @@ pub fn is_there(folder: &Path) -> bool {
 }
 
 struct Set {
-    percent: u64,
+    percent: Option<u64>,
     before: u64,
     to: u64,
 }
@@ -46,26 +46,24 @@ impl Backlight {
         let mut all = Ok(());
         for Light { name, now, full } in lights(folder) {
             let set = self.0.get(&name);
-            if set.is_some_and(|set| set.percent == percent) {
+            if set.is_some_and(|set| set.percent == Some(percent)) {
                 continue;
             }
             let ours = set.filter(|set| set.to == now);
             let before = ours.map_or(now, |set| set.before);
             let to = (full.saturating_mul(percent) / 100).max(1).min(before);
+            let mut set = Set {
+                percent: Some(percent),
+                before,
+                to,
+            };
             if to != now
                 && let Err(why) = sets(&name, u32::try_from(to).unwrap_or(u32::MAX))
             {
                 all = Err(why);
-                continue;
+                (set.percent, set.to) = (None, now);
             }
-            self.0.insert(
-                name,
-                Set {
-                    percent,
-                    before,
-                    to,
-                },
-            );
+            self.0.insert(name, set);
         }
         all
     }
@@ -155,6 +153,13 @@ mod tests {
         panel.puts(ONE, "brightness", 280);
         assert!(panel.go_to(&mut backlight, 100, ""));
         assert_eq!(panel.at(ONE), 280);
+        assert!(panel.go_to(&mut backlight, 70, ""));
+        panel.puts(ONE, "brightness", 320);
+        assert!(!panel.go_to(&mut backlight, 50, ONE));
+        for (percent, now) in [(70, 280), (100, 320)] {
+            assert!(panel.go_to(&mut backlight, percent, ""));
+            assert_eq!(panel.at(ONE), now);
+        }
         assert!(is_there(&panel.0) && !is_there(&panel.0.join("nowhere")));
     }
 
