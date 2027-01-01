@@ -75,6 +75,14 @@ pub enum Spot {
     No,
 }
 
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Front {
+    #[default]
+    Page,
+    Question,
+    Name,
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Key {
     Next,
@@ -312,6 +320,16 @@ impl Page {
     pub fn is_typing(&self) -> bool {
         let named = self.dialog.as_ref().is_some_and(Dialog::names);
         named && self.focus == Some(Spot::Name)
+    }
+
+    pub fn front(&self) -> Front {
+        if self.is_typing() {
+            Front::Name
+        } else if self.dialog.is_some() || self.trial().is_some() {
+            Front::Question
+        } else {
+            Front::Page
+        }
     }
 
     fn closes(&mut self) {

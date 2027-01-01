@@ -10,6 +10,7 @@ use std::sync::Arc;
 use std::time::{Duration, Instant, SystemTime};
 
 use bach_kit::hands::Hands;
+use bach_kit::keyboard::Keyboard;
 use bach_kit::keys::{Keys, Pressed};
 use bach_kit::window::{Camera, Shot, flushed, listens, lost, signed};
 use bach_locale::Texts;
@@ -109,6 +110,7 @@ pub struct Program {
     pub(crate) screens: Vec<Screen>,
     pub(crate) curtains: Vec<Curtain>,
     pub(crate) shown: Option<Shown>,
+    pub(crate) keyboard: Keyboard,
     pub(crate) hands: Hands<Place>,
     pub(crate) clip: Option<Clip>,
     pub(crate) chosen: Option<Option<Mark>>,
@@ -333,6 +335,7 @@ fn begins(
         screens: outputs(&globals, &handle),
         curtains: Vec::new(),
         shown: None,
+        keyboard: Keyboard::default(),
         hands: Hands::default(),
         clip: None,
         chosen: None,
@@ -828,18 +831,18 @@ impl Program {
     }
 
     pub(crate) fn is_hit(&mut self, code: u32) {
-        if let (Some(choosing), Some(keys)) = (&mut self.choosing, &mut self.hands.keys) {
+        if let (Some(choosing), Some(keys)) = (&mut self.choosing, &mut self.keyboard.keys) {
             choosing.is_hit(keys, code);
             return;
         }
-        if let (Some(drawing), Some(keys)) = (&mut self.drawing, &mut self.hands.keys) {
+        if let (Some(drawing), Some(keys)) = (&mut self.drawing, &mut self.keyboard.keys) {
             drawing.is_hit(keys, code, &self.look.faces);
             return;
         }
         if !self.is_picking() {
             return;
         }
-        let Some(keys) = &mut self.hands.keys else {
+        let Some(keys) = &mut self.keyboard.keys else {
             return;
         };
         let chosen = match keys.pressed(code, |_| {}) {
@@ -869,7 +872,7 @@ impl Program {
         }
         if let Some(drawing) = &mut self.drawing {
             if self.hands.over == Some(Place::Board) {
-                let keys = self.hands.keys.as_ref();
+                let keys = self.keyboard.keys.as_ref();
                 let even = keys.is_some_and(Keys::is_with_shift);
                 let shape = drawing.moves(at, even, &self.look.faces);
                 self.hands.points(shape);

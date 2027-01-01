@@ -217,7 +217,7 @@ hears!(Program, WlSeat, (), |program, seat, event, (), handle| {
     }
 });
 hears!(Program, WlKeyboard, (), |program, _, event, (), _| {
-    if let Some(key) = program.hands.hears_the_keyboard(event) {
+    if let Some(key) = program.keyboard.hears(event) {
         program.is_hit(key);
     }
 });

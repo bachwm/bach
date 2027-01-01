@@ -1,6 +1,6 @@
-use std::os::fd::OwnedFd;
-
-use bach_kit::keys::{Keys, Pressed};
+use bach_kit::hears;
+use bach_kit::keyboard::Keyboard;
+use bach_kit::keys::Pressed;
 use bach_locale::Texts;
 use bach_wm_model::OutputId;
 use bach_wm_model::finding::{Finding, Typed};
@@ -8,7 +8,7 @@ use wayland_client::protocol::wl_compositor::WlCompositor;
 use wayland_client::protocol::wl_keyboard::{self, WlKeyboard};
 use wayland_client::protocol::wl_seat::{self, WlSeat};
 use wayland_client::protocol::wl_surface::WlSurface;
-use wayland_client::{Connection, Dispatch, QueueHandle, WEnum};
+use wayland_client::{QueueHandle, WEnum};
 use wayland_protocols_wlr::layer_shell::v1::client::zwlr_layer_shell_v1::ZwlrLayerShellV1;
 use wayland_protocols_wlr::layer_shell::v1::client::zwlr_layer_surface_v1::{
     Anchor, KeyboardInteractivity, ZwlrLayerSurfaceV1,
@@ -28,8 +28,8 @@ pub struct Field {
     pub shell: Option<ZwlrLayerShellV1>,
     pub seat: Option<WlSeat>,
     has_keyboard: bool,
-    keyboard: Option<WlKeyboard>,
-    keys: Option<Keys>,
+    asked: Option<WlKeyboard>,
+    keyboard: Keyboard,
     typed: Vec<Typed>,
     asks: Option<Asks>,
     closed_on: Option<OutputId>,
@@ -121,9 +121,9 @@ impl Field {
     fn hears(&mut self, handle: &QueueHandle<Shell>) {
         let seat = self.seat.as_ref().filter(|_| self.has_keyboard);
         if let Some(seat) = seat
-            && self.keyboard.is_none()
+            && self.asked.is_none()
         {
-            self.keyboard = Some(seat.get_keyboard(handle, ()));
+            self.asked = Some(seat.get_keyboard(handle, ()));
         }
     }
 
@@ -152,20 +152,14 @@ impl Field {
     }
 
     pub fn starts_anew(&mut self) {
-        if let Some(keys) = &mut self.keys {
-            keys.starts_anew();
-        }
-    }
-
-    fn reads(&mut self, keymap: &OwnedFd, size: u32) {
-        let keymap = bach_kit::keys::handed(keymap, size);
-        let locale = bach_kit::keys::locale(|name| std::env::var_os(name));
-        self.keys = keymap.and_then(|keymap| Keys::read(keymap, &locale));
+        self.keyboard.starts_anew();
     }
 
     fn pressed(&mut self, code: u32) -> bool {
-        let Self { keys, typed, .. } = self;
-        let Some(keys) = keys.as_mut().filter(|_| typed.len() < MOST_TYPED) else {
+        let Self {
+            keyboard, typed, ..
+        } = self;
+        let Some(keys) = keyboard.keys.as_mut().filter(|_| typed.len() < MOST_TYPED) else {
             return false;
         };
         let before = typed.len();
@@ -189,79 +183,35 @@ fn is_foreign(letter: char) -> bool {
     letter.is_alphabetic() && !latin
 }
 
-impl Dispatch<WlSeat, ()> for Shell {
-    fn event(
-        shell: &mut Self,
-        _: &WlSeat,
-        event: wl_seat::Event,
-        (): &(),
-        _: &Connection,
-        handle: &QueueHandle<Self>,
-    ) {
-        if let wl_seat::Event::Capabilities {
-            capabilities: WEnum::Value(has),
-        } = event
-        {
-            let field = &mut shell.labels.field;
-            field.has_keyboard = has.contains(wl_seat::Capability::Keyboard);
-            if !field.has_keyboard {
-                if let Some(keyboard) = field.keyboard.take() {
-                    keyboard.release();
-                }
-                field.keys = None;
-            } else if field.asks.is_some() {
-                field.hears(handle);
-            }
-        }
-    }
-}
-
-impl Dispatch<WlKeyboard, ()> for Shell {
-    fn event(
-        shell: &mut Self,
-        _: &WlKeyboard,
-        event: wl_keyboard::Event,
-        (): &(),
-        _: &Connection,
-        _: &QueueHandle<Self>,
-    ) {
+hears!(Shell, WlSeat, (), |shell, _, event, (), handle| {
+    if let wl_seat::Event::Capabilities {
+        capabilities: WEnum::Value(has),
+    } = event
+    {
         let field = &mut shell.labels.field;
-        match event {
-            wl_keyboard::Event::Keymap {
-                format: WEnum::Value(wl_keyboard::KeymapFormat::XkbV1),
-                fd,
-                size,
-            } => field.reads(&fd, size),
-            wl_keyboard::Event::Keymap { .. } => field.keys = None,
-            wl_keyboard::Event::Enter { .. } | wl_keyboard::Event::Leave { .. } => {
-                field.starts_anew();
+        field.has_keyboard = has.contains(wl_seat::Capability::Keyboard);
+        if !field.has_keyboard {
+            if let Some(asked) = field.asked.take() {
+                asked.release();
             }
-            wl_keyboard::Event::Modifiers {
-                mods_depressed,
-                mods_latched,
-                mods_locked,
-                group,
-                ..
-            } => {
-                if let Some(keys) = &mut field.keys {
-                    keys.stand([mods_depressed, mods_latched, mods_locked, group]);
-                }
-            }
-            wl_keyboard::Event::Key {
-                key,
-                state: WEnum::Value(wl_keyboard::KeyState::Pressed),
-                ..
-            } => {
-                if field.pressed(key)
-                    && let Some(manager) = &shell.manager
-                {
-                    manager.manage_dirty();
-                }
-            }
-            _ => {}
+            field.keyboard.has_keys(None);
+        } else if field.asks.is_some() {
+            field.hears(handle);
         }
     }
-}
+});
+hears!(Shell, WlKeyboard, (), |shell, _, event, (), _| {
+    let field = &mut shell.labels.field;
+    if let wl_keyboard::Event::Enter { .. } | wl_keyboard::Event::Leave { .. } = event {
+        field.starts_anew();
+    }
+    if let Some(code) = field.keyboard.hears(event)
+        && field.pressed(code)
+        && let Some(manager) = &shell.manager
+    {
+        manager.manage_dirty();
+    }
+});
 
 #[cfg(test)]
 mod tests {
@@ -271,14 +221,11 @@ mod tests {
 
     #[test]
     fn what_is_typed_waits_with_the_latin_letters_of_its_keys_until_it_is_asked_for() {
-        let mut field = Field {
-            keys: trying::keys("ru,us", ",", ""),
-            ..Field::default()
-        };
+        let mut field = with("ru,us", ",");
         assert!(field.pressed(KEY_A));
         assert!(!field.pressed(KEY_ENTER));
         assert!(field.pressed(KEY_BACKSPACE));
-        field.keys.as_mut().unwrap().stand([0, 0, 0, 1]);
+        field.keyboard.keys.as_mut().unwrap().stand([0, 0, 0, 1]);
         assert!(field.pressed(KEY_E));
         let letter = |typed, latin| Typed::Letter { typed, latin };
         let typed = [letter('ф', Some('a')), Typed::Backspace, letter('e', None)];
@@ -290,11 +237,14 @@ mod tests {
         assert!(!field.pressed(KEY_E));
     }
 
+    fn with(layouts: &str, variants: &str) -> Field {
+        let mut field = Field::default();
+        field.keyboard.has_keys(trying::keys(layouts, variants, ""));
+        field
+    }
+
     fn with_dead_keys() -> Field {
-        Field {
-            keys: trying::keys("us", "intl", ""),
-            ..Field::default()
-        }
+        with("us", "intl")
     }
 
     fn text(field: &mut Field) -> String {
@@ -321,7 +271,12 @@ mod tests {
         const EQUALS: u32 = 13;
         const SHIFT: u32 = 1;
         let mut field = with_dead_keys();
-        field.keys.as_mut().unwrap().stand([SHIFT, 0, 0, 0]);
+        field
+            .keyboard
+            .keys
+            .as_mut()
+            .unwrap()
+            .stand([SHIFT, 0, 0, 0]);
         assert!(field.pressed(EQUALS));
         let plus = Typed::Letter {
             typed: '+',

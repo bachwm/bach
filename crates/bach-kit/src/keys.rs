@@ -90,6 +90,14 @@ pub enum Goes {
     Down,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Moves {
+    Left,
+    Right,
+    First,
+    Last,
+}
+
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Stands {
     pub layout: String,
@@ -174,6 +182,7 @@ impl Keys {
     }
 
     pub fn pressed(&mut self, code: u32, mut takes: impl FnMut(char)) -> Pressed {
+        let is_a_command = self.is_a_command(code);
         let code = Keycode::new(code.saturating_add(EVDEV));
         let key = self.state.key_get_one_sym(code);
         let pressed = match key.raw() {
@@ -182,6 +191,7 @@ impl Keys {
             }
             keysyms::KEY_Escape => Pressed::Escape,
             keysyms::KEY_BackSpace => Pressed::Backspace,
+            _ if is_a_command => return Pressed::Nothing,
             _ => return self.typed(code, key, &mut takes),
         };
         let stopped = self.is_composing();
@@ -203,6 +213,17 @@ impl Keys {
         }
     }
 
+    pub fn moves(&self, code: u32) -> Option<Moves> {
+        let code = Keycode::new(code.saturating_add(EVDEV));
+        match self.state.key_get_one_sym(code).raw() {
+            keysyms::KEY_Left | keysyms::KEY_KP_Left => Some(Moves::Left),
+            keysyms::KEY_Right | keysyms::KEY_KP_Right => Some(Moves::Right),
+            keysyms::KEY_Home | keysyms::KEY_KP_Home => Some(Moves::First),
+            keysyms::KEY_End | keysyms::KEY_KP_End => Some(Moves::Last),
+            _ => None,
+        }
+    }
+
     pub fn latin(&self, code: u32) -> Option<char> {
         let code = Keycode::new(code.saturating_add(EVDEV));
         let keymap = self.state.get_keymap();
@@ -218,6 +239,12 @@ impl Keys {
         self.commands(code, xkb::MOD_NAME_CTRL)
     }
 
+    pub fn is_a_command(&self, code: u32) -> bool {
+        let code = Keycode::new(code.saturating_add(EVDEV));
+        let commands = [xkb::MOD_NAME_CTRL, xkb::MOD_NAME_ALT, xkb::MOD_NAME_LOGO];
+        commands.iter().any(|name| self.commands(code, name))
+    }
+
     pub fn is_with_shift(&self) -> bool {
         self.is_on(xkb::MOD_NAME_SHIFT)
     }
@@ -229,10 +256,6 @@ impl Keys {
     }
 
     fn typed(&mut self, code: Keycode, key: Keysym, takes: &mut impl FnMut(char)) -> Pressed {
-        let commands = [xkb::MOD_NAME_CTRL, xkb::MOD_NAME_ALT, xkb::MOD_NAME_LOGO];
-        if commands.iter().any(|name| self.commands(code, name)) {
-            return Pressed::Nothing;
-        }
         if let Some(compose) = &mut self.compose
             && key != Keysym::NoSymbol
             && !key.is_modifier_key()
@@ -347,7 +370,10 @@ mod tests {
     const KEYPAD_7: u32 = 71;
     const KEYPAD_DOT: u32 = 83;
     const KEYPAD_ENTER: u32 = 96;
+    const KEY_HOME: u32 = 102;
     const KEY_LEFT: u32 = 105;
+    const KEY_RIGHT: u32 = 106;
+    const KEY_END: u32 = 107;
     const KEY_DELETE: u32 = 111;
 
     fn keys(layouts: &str, variants: &str, options: &str) -> Keys {
@@ -411,6 +437,27 @@ mod tests {
         }
         keys.stand([0, 0, NUM, 0]);
         assert!(!keys.is_delete(KEYPAD_DOT));
+    }
+
+    #[test]
+    fn keys_that_move_and_commands_are_known_in_every_layout() {
+        let mut keys = keys("us,ru", ",", "");
+        for layout in 0..2 {
+            for (held, command) in [(0, false), (CTRL, true), (ALT, true), (SUPER, true)] {
+                keys.stand([held, 0, 0, layout]);
+                for (code, moves) in [
+                    (KEY_LEFT, Some(Moves::Left)),
+                    (KEY_RIGHT, Some(Moves::Right)),
+                    (KEY_HOME, Some(Moves::First)),
+                    (KEY_END, Some(Moves::Last)),
+                    (KEY_A, None),
+                    (u32::MAX, None),
+                ] {
+                    assert_eq!(keys.moves(code), moves, "{code}");
+                    assert_eq!(keys.is_a_command(code), command, "{code} {held}");
+                }
+            }
+        }
     }
 
     #[test]
