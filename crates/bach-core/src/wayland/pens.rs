@@ -21,6 +21,7 @@ pub const TIP: u32 = 0x110;
 const BUTTONS: [(u32, u32); 2] = [(0x14b, 0x111), (0x14c, 0x112)];
 const TOOLS: usize = 16;
 const RESTS: f64 = 0.02;
+const TRUE_SIDES: [((u32, u32), (f64, f64)); 1] = [((0x0928, 0x28bd), (177.8, 111.1))];
 
 type Aimed = (WlSurface, Spot);
 pub(super) type DrawsOn = (PlaceId, Option<DrawingArea>);
@@ -118,6 +119,9 @@ impl Server {
     ) {
         let seat = self.hands.seat.tablet_seat();
         let tablet = seat.add_wp_tablet(&self.handle, about);
+        let mut known = TRUE_SIDES.iter();
+        let known = known.find(|(usb_id, _)| about.usb_id == Some(*usb_id));
+        let sides = known.map(|(_, sides)| *sides).or(sides);
         self.hands.tablets.insert(device, (tablet, sides));
     }
 
