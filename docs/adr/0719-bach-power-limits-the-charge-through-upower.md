@@ -12,7 +12,7 @@ UPower, which most distributions install with their desktops, writes these files
 
 1. **One setting in `power.kdl`,** `charge-limit`, with `yes` or `no`. Without the line `bach-power` leaves the limit alone, because another program or the computer's own setup may have set one. There is no percentage to choose, since UPower takes none.
 2. **`bach-power` asks UPower** with `EnableChargeThreshold`, for every battery that feeds the computer and of which UPower says that it can be limited. `bach-power` writes no file of the system and has no list of computers of its own.
-3. **It asks when it starts and when the setting changes,** as for the power profile (ADR 0716), and never in between. A battery that is as the file wants it is not asked for again. When UPower refuses, or leaves a question without an answer, `bach-power` writes the reason once and tries again every minute. The first question without an answer ends the try, because the warnings of the battery wait for it. With `manage no` it asks nothing.
+3. **It asks when it starts and when the setting changes,** as for the power profile (ADR 0716), and never in between. A battery that is as the file wants it is not asked for again. When UPower refuses, or does not tell about one of its devices, `bach-power` writes the reason once and tries again every minute. The first device of which nothing is told ends the try, because the warnings of the battery wait for it. With `manage no` it asks nothing.
 4. **`bach-power works` has two more lines** (ADR 0714):
 
    | Line | Answers |
@@ -27,6 +27,7 @@ UPower, which most distributions install with their desktops, writes these files
 - UPower is no dependency. Without it nothing else is missing, and `bachctl doctor` names the package.
 - Which laptops can do it depends on the version of UPower. The one of Debian 13, 1.90.9, knows only batteries that have both files.
 - The limit stays when `bach-power` ends or Bach is taken away, since it is UPower's. Only `charge-limit no` takes it back.
+- Where one of two batteries refuses, `limit` is `off`. So `bachctl doctor` sees that with `yes` and not with `no`. `bach-power` writes it in both cases.
 - There is no way to charge fully once, before a journey. `no`, and `yes` again afterwards, does it.
 - **Tests.** When it is asked: `rules.rs`. The whole program with a stand-in for UPower on a real bus: `crates/bach-power/tests/bach.rs`. The doctor and the page each have their own. By hand, the code has limited a pretended battery through the real UPower 1.90.9: both files changed, and the limit was still there after UPower had started again.
 

@@ -21,7 +21,7 @@ const CHARGER: &str = "org.freedesktop.UPower";
 const CHARGER_PATH: &str = "/org/freedesktop/UPower";
 const DEVICE: &str = "org.freedesktop.UPower.Device";
 const MOST_DEVICES: usize = 64;
-const LIMIT_STAYS: &str = "the charging limit stays as it is";
+const LIMIT_DIFFERS: &str = "the charging limit is not as power.kdl says";
 const NOTICES: &str = "org.freedesktop.Notifications";
 const NOTICES_PATH: &str = "/org/freedesktop/Notifications";
 const ANSWER_WITHIN: Duration = Duration::from_secs(5);
@@ -249,8 +249,8 @@ impl Buses {
             }
             all
         });
-        match batteries.map_err(because(LIMIT_STAYS))? {
-            0 if on => Err(format!("{LIMIT_STAYS}: UPower cannot change it here")),
+        match batteries.map_err(because(LIMIT_DIFFERS))? {
+            0 if on => Err(format!("{LIMIT_DIFFERS}: UPower cannot change it here")),
             _ => Ok(()),
         }
     }

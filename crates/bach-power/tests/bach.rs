@@ -681,8 +681,8 @@ mod bach {
         };
         let says = |why: &str| {
             let said = laptop.said();
-            let stays = format!("the charging limit stays as it is: {why}");
-            assert!(said.starts_with(&stays), "{said}");
+            let differs = format!("the charging limit is not as power.kdl says: {why}");
+            assert!(said.starts_with(&differs), "{said}");
             assert!(laptop.is_quiet());
             assert!(laptop.said.try_recv().is_err(), "it is said once");
         };
