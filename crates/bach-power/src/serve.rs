@@ -19,6 +19,7 @@ use wayland_protocols::ext::idle_notify::v1::client::ext_idle_notification_v1::{
 };
 use wayland_protocols::ext::idle_notify::v1::client::ext_idle_notifier_v1::ExtIdleNotifierV1;
 
+use crate::backlight::{self, Backlight};
 use crate::buses::{Buses, Cleared};
 use crate::rules::{Due, Rules, Why};
 use crate::supplies;
@@ -35,6 +36,7 @@ type Named = dyn Fn(&str) -> Option<OsString> + Send;
 
 pub struct Surroundings {
     pub supplies: PathBuf,
+    pub backlights: PathBuf,
     pub settings: Option<PathBuf>,
     pub buses: Buses,
     pub pace: Pace,
@@ -47,6 +49,7 @@ impl Surroundings {
     pub fn real(settings: Option<PathBuf>, say: impl Fn(&str) + Send + 'static) -> Surroundings {
         Surroundings {
             supplies: PathBuf::from(supplies::FOLDER),
+            backlights: PathBuf::from(backlight::FOLDER),
             settings,
             buses: Buses::default(),
             pace: Pace {
@@ -89,6 +92,8 @@ struct Program {
     no_notice: Option<String>,
     no_sleep: Option<String>,
     no_profile: Option<String>,
+    no_light: Option<String>,
+    backlight: Backlight,
 }
 
 fn once<T>(said: &mut Option<String>, result: Result<T, String>, say: impl Fn(&str)) -> Option<T> {
@@ -176,7 +181,12 @@ impl Program {
         let Some(due) = self.due(now) else {
             return;
         };
-        let Surroundings { buses, say, .. } = &self.around;
+        let Surroundings {
+            backlights,
+            buses,
+            say,
+            ..
+        } = &self.around;
         let worked = match due {
             Due::Profile(profile) => {
                 let taken = once(&mut self.no_profile, buses.takes(profile), say).is_some();
@@ -184,6 +194,11 @@ impl Program {
                     say(&format!("the power profile is now {}", profile.word()));
                 }
                 taken
+            }
+            Due::Light(percent) => {
+                let sets = |name: &str, to| buses.sets_light(name, to);
+                let lit = self.backlight.goes_to(backlights, percent, sets);
+                once(&mut self.no_light, lit, say).is_some()
             }
             Due::Warn { level, percent } => {
                 let settings = self.rules.settings();
@@ -293,6 +308,8 @@ fn begins(
         no_notice: None,
         no_sleep: None,
         no_profile: None,
+        no_light: None,
+        backlight: Backlight::default(),
         texts: Texts::of_the_power(&around.named),
         around,
     };

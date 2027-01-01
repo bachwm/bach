@@ -145,6 +145,7 @@ sleep-after-minutes = שינה
 battery-low = אזהרה ראשונה
 battery-very-low = אזהרה אחרונה
 sleep-at-battery = שינה כשהסוללה כמעט ריקה
+dim-to = עמעום המסך על סוללה
 screens-off-after-minutes = כיבוי המסך
 power-button = לחצן ההפעלה
 lid-closed = סגירת המכסה
@@ -153,6 +154,7 @@ when-unused = כשאף אחד לא משתמש במחשב
 goes-away = נעלמת מעצמה
 stays-there = נשארת עד שסוגרים אותה
 also-in-use = גם באמצע העבודה
+until-the-charger = עד שהמטען חוזר
 held-a-second = לפעמים צריך ללחוץ במשך שנייה
 no-other-screen = כשלא מחובר מסך נוסף
 beside-another-screen = כשמחובר מסך נוסף
@@ -163,6 +165,7 @@ after-minutes = { $count ->
    *[other] אחרי { $count } דקות
 }
 at-percent = ב־{ $percent }
+to-percent = ל־{ $percent }
 system-decides = המערכת מחליטה
 does-power-saver = חיסכון בחשמל
 does-balanced = מאוזן

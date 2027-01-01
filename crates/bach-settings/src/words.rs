@@ -163,7 +163,11 @@ pub fn value(speech: &Speech, setting: &Setting, value: &str) -> String {
         Ok(count) if setting.name.ends_with("-minutes") => speech
             .texts
             .with("after-minutes", [("count", count.into())]),
-        Ok(_) => speech.about("at-percent", "percent", &format!("{value}%")),
+        Ok(_) => {
+            let dims = setting.name.starts_with("dim-");
+            let text = if dims { "to-percent" } else { "at-percent" };
+            speech.about(text, "percent", &format!("{value}%"))
+        }
     }
 }
 

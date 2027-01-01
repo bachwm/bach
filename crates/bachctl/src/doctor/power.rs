@@ -83,6 +83,23 @@ fn profile(machine: &Machine, files: &Files, told: &str) -> Option<Finding> {
     Some(finding)
 }
 
+fn light(files: &Files, told: &str) -> Option<Finding> {
+    let settings = files.power.values();
+    let dims = settings.is_some_and(|power| power.manage && power.dims_to > 0);
+    match word(told, "backlight") {
+        "yes" => Some(
+            Finding::fine("Linux finds a screen here that can be dimmed").in_short("brightness"),
+        ),
+        "none" if dims => Some(
+            Finding::warning(
+                "power.kdl dims the screen on battery, but Linux finds no brightness to change here",
+            )
+            .fixed_by("take the line `dim-on-battery-to` out of power.kdl"),
+        ),
+        _ => None,
+    }
+}
+
 struct Handled {
     brief: &'static str,
     by_bach: &'static str,
@@ -212,6 +229,7 @@ pub fn findings(machine: &Machine, files: &Files) -> Vec<Finding> {
     if !told.is_empty() {
         findings.extend(parts(&told));
         findings.extend(profile(machine, files, &told));
+        findings.extend(light(files, &told));
         findings.extend((settings.iter()).flat_map(|settings| handled(machine, settings, &told)));
     }
     findings.extend(settings.and_then(|settings| menu(machine, &settings, &told)));

@@ -20,18 +20,45 @@ pub enum Why {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Due {
     Profile(Profile),
+    Light(u64),
     Warn { level: Level, percent: u8 },
     TakeBack,
     Sleep(Why),
 }
 
+pub const FULL: u64 = 100;
+
 type OnTheCharger = bool;
+
+#[derive(Clone, Copy)]
+struct Told<T> {
+    last: T,
+    failed: Option<Instant>,
+}
+
+impl<T: Copy + PartialEq> Told<T> {
+    fn new(last: T) -> Told<T> {
+        Told { last, failed: None }
+    }
+
+    fn holds(&self, wanted: T, over: impl Fn(Instant) -> bool) -> bool {
+        self.last == wanted && !self.failed.is_some_and(over)
+    }
+
+    fn done(&mut self, wanted: T, worked: bool, now: Instant) {
+        *self = Told {
+            last: wanted,
+            failed: (!worked).then_some(now),
+        };
+    }
+}
 
 pub struct Rules {
     settings: Power,
     minute: Duration,
     reading: Reading,
-    set: Option<((OnTheCharger, Profile), Option<Instant>)>,
+    profile: Told<Option<(OnTheCharger, Profile)>>,
+    light: Told<u64>,
     unused: bool,
     said: Option<Level>,
     shown: bool,
@@ -46,7 +73,8 @@ impl Rules {
             settings,
             minute,
             reading: Reading::default(),
-            set: None,
+            profile: Told::new(None),
+            light: Told::new(FULL),
             unused: false,
             said: None,
             shown: false,
@@ -65,7 +93,9 @@ impl Rules {
             return;
         }
         self.settings = settings;
-        self.set = self.set.filter(|(set, _)| self.profile() == Some(*set));
+        if self.wanted_profile() != self.profile.last {
+            self.profile = Told::new(None);
+        }
         self.said = None;
         self.last_since = None;
         self.failed = None;
@@ -78,12 +108,19 @@ impl Rules {
         }
     }
 
-    fn profile(&self) -> Option<(OnTheCharger, Profile)> {
+    fn wanted_profile(&self) -> Option<(OnTheCharger, Profile)> {
         let charger = self.reading.charger;
         let profile = self.settings.profile(charger);
         profile
             .filter(|_| self.settings.manage)
             .map(|profile| (charger, profile))
+    }
+
+    fn wanted_light(&self) -> u64 {
+        let dims = self.settings.manage && !self.reading.charger;
+        Some(self.settings.dims_to)
+            .filter(|percent| dims && *percent > 0)
+            .unwrap_or(FULL)
     }
 
     pub fn wants(&self) -> Option<Duration> {
@@ -133,12 +170,15 @@ impl Rules {
 
     pub fn due(&self, now: Instant) -> Option<Due> {
         let over = |since: Instant| now.saturating_duration_since(since) >= self.minute;
-        let stands = |wanted: &(OnTheCharger, Profile)| {
-            self.set
-                .is_some_and(|(set, failed)| set == *wanted && !failed.is_some_and(over))
-        };
-        if let Some((_, profile)) = self.profile().filter(|wanted| !stands(wanted)) {
-            return Some(Due::Profile(profile));
+        let profile = self.wanted_profile();
+        if let Some((_, wanted)) = profile
+            && !self.profile.holds(profile, over)
+        {
+            return Some(Due::Profile(wanted));
+        }
+        let light = self.wanted_light();
+        if !self.light.holds(light, over) {
+            return Some(Due::Light(light));
         }
         let level = self.level();
         if self.shown && (!self.reading.falling || self.said.or(level).is_none()) {
@@ -176,10 +216,8 @@ impl Rules {
 
     pub fn done(&mut self, due: Due, worked: bool, now: Instant) {
         match due {
-            Due::Profile(_) => {
-                let failed = (!worked).then_some(now);
-                self.set = self.profile().map(|set| (set, failed));
-            }
+            Due::Profile(_) => self.profile.done(self.wanted_profile(), worked, now),
+            Due::Light(light) => self.light.done(light, worked, now),
             Due::Warn { level, .. } => {
                 if level == Level::Last {
                     self.last_since = Some(now);

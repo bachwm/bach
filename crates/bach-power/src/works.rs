@@ -5,6 +5,7 @@ use std::path::Path;
 
 use bach_config::power::Profile;
 
+use crate::backlight;
 use crate::buses::{Buses, Inhibitor};
 use crate::supplies::{self, word};
 
@@ -90,6 +91,10 @@ pub fn told(classes: &Path, processes: &Path, buses: &Buses, uid: u32) -> String
     } else {
         offers.join(" ")
     };
+    let backlight = match backlight::is_there(&classes.join("backlight")) {
+        true => "yes",
+        false => "none",
+    };
     let lid = if has_a_lid(&classes.join("input")) {
         decides("handle-lid-switch", held, uid)
     } else {
@@ -98,7 +103,7 @@ pub fn told(classes: &Path, processes: &Path, buses: &Buses, uid: u32) -> String
     let button = decides("handle-power-key", held, uid);
     let runs = yes_no(runs(processes, uid));
     format!(
-        "sleep {sleep}\nbattery {battery}\ncharger {charger}\nwatts {watts}\nprofile {profile}\nprofiles {offers}\nlid {lid}\nbutton {button}\nruns {runs}"
+        "sleep {sleep}\nbattery {battery}\ncharger {charger}\nwatts {watts}\nprofile {profile}\nprofiles {offers}\nbacklight {backlight}\nlid {lid}\nbutton {button}\nruns {runs}"
     )
 }
 

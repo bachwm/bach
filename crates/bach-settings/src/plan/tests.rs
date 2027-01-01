@@ -529,11 +529,11 @@ fn in_every_language_the_page_of_the_power_fits_and_offers_what_can_work() {
     let on_the_charger = LAPTOP.replace("charger no", "charger yes");
     let no_profiles = LAPTOP.replace("power-saver balanced", "none");
     let computers = [
-        (LAPTOP, 12),
-        (&on_the_charger, 12),
-        (&kept, 12),
-        (&cannot_sleep, 9),
-        (&no_profiles, 10),
+        (LAPTOP, 13),
+        (&on_the_charger, 13),
+        (&kept, 13),
+        (&cannot_sleep, 10),
+        (&no_profiles, 11),
         (&stopped, 5),
         (DESKTOP, 3),
         ("", 2),

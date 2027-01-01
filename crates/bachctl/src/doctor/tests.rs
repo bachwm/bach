@@ -3509,6 +3509,20 @@ fn a_power_profile_that_nobody_can_switch_is_a_warning() {
 }
 
 #[test]
+fn a_screen_that_cannot_be_dimmed_is_a_warning_only_when_the_file_dims_it() {
+    let fake = Fake::healthy();
+    let says = "Linux finds no brightness to change here";
+    fake.works("sleep yes\\nbattery 83\\nbacklight none");
+    fake.says_nothing_of(says);
+    let text = "version 1\ndim-on-battery-to 70\n";
+    fake.put("/h/.config/bach/power.kdl", text);
+    fake.finds(POWER, Verdict::Warning, says, "dim-on-battery-to");
+    fake.works("sleep yes\\nbattery 83\\nbacklight yes");
+    let says = "Linux finds a screen here that can be dimmed";
+    fake.finds(POWER, Verdict::Fine, says, "");
+}
+
+#[test]
 fn a_laptop_that_nobody_watches_is_a_warning_unless_another_program_does() {
     let fake = Fake::healthy();
     fake.works(OF_A_LAPTOP);
