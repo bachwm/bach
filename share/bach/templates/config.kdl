@@ -338,7 +338,9 @@ version 1
 /-lid-closed-on-battery sleep
 /-lid-closed-on-charger stay-awake
 
-// What a short press of the power button does.
+// What a press of the power button does. Some laptops pass on only a press of
+// about a second, and Bach never hears of a shorter one. Holding the button for
+// several seconds cuts the power, whatever this says.
 //
 //   ask           a menu opens: lock, log out, sleep, restart or shut down
 //   sleep         the computer goes to sleep

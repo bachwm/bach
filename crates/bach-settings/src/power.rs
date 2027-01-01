@@ -50,7 +50,7 @@ impl Setting {
             "battery-low" => "goes-away",
             "battery-very-low" => "stays-there",
             "sleep-at-battery" => "also-in-use",
-            "power-button" => "short-press",
+            "power-button" => "held-a-second",
             _ if self.offers == LID => "no-other-screen",
             _ => "when-unused",
         }
