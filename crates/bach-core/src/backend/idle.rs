@@ -614,27 +614,29 @@ mod tests {
         };
         assert_eq!(both(7, None), waits(Some(7)));
         let start = Instant::now();
-        let ends = |waits: Waits, on_battery: bool| {
-            let mut idle = Idle::new(waits, start);
+        let ends = |waits: Waits, on_battery: fn(u64) -> bool| {
+            let mut in_use: InUse<()> = InUse::new(waits, (start, None));
             let mut asked = Vec::new();
             let dark = (0..1_200).find(|passed| {
                 let now = start + Duration::from_secs(*passed);
-                if idle.asks_for_the_supply(now) {
+                if in_use.asks_for_the_supply(now) {
                     asked.push(*passed);
-                    idle.on_battery = on_battery;
+                    in_use.is_on_battery(on_battery(*passed));
                 }
-                idle.due(now)
+                in_use.screens_are_due(now)
             });
             (dark, asked)
         };
-        assert_eq!(ends(both(5, Some(2)), true), (Some(120), vec![80]));
+        assert_eq!(ends(both(5, Some(2)), |_| true), (Some(120), vec![80]));
         let asked = vec![80, 140, 200, 260];
-        assert_eq!(ends(both(5, Some(2)), false), (Some(300), asked));
-        assert_eq!(ends(both(0, Some(2)), true).0, Some(120));
-        assert_eq!(ends(both(0, Some(2)), false).0, None);
-        assert_eq!(ends(both(5, Some(0)), true).0, None);
-        assert_eq!(ends(both(5, Some(5)), true), (Some(300), Vec::new()));
-        assert_eq!(ends(both(5, None), true), (Some(300), Vec::new()));
+        assert_eq!(ends(both(5, Some(2)), |_| false), (Some(300), asked));
+        let pulled_out = ends(both(5, Some(2)), |at| at > 80);
+        assert_eq!(pulled_out, (Some(140), vec![80, 140]));
+        assert_eq!(ends(both(0, Some(2)), |_| true).0, Some(120));
+        assert_eq!(ends(both(0, Some(2)), |_| false).0, None);
+        assert_eq!(ends(both(5, Some(0)), |_| true).0, None);
+        assert_eq!(ends(both(5, Some(5)), |_| true), (Some(300), Vec::new()));
+        assert_eq!(ends(both(5, None), |_| true), (Some(300), Vec::new()));
     }
 
     #[test]

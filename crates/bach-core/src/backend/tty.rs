@@ -2713,7 +2713,8 @@ impl State {
         if held {
             self.in_use.held_on(moment(now));
         }
-        if self.in_use.asks_for_the_supply(now) {
+        let lit = self.driver.power() == control::Power::On;
+        if lit && self.in_use.asks_for_the_supply(now) {
             self.asks_for_the_supply();
         }
         if self.in_use.screens_are_due(now) {

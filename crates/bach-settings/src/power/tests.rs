@@ -156,9 +156,11 @@ fn what_cannot_work_says_why_and_is_not_offered() {
             let can = why.is_none() || setting == lid;
             assert_eq!(power.can_change(setting), can, "{}", setting.name);
         }
-        for setting in [&BUTTON, named("battery-low")] {
+        for setting in [&BUTTON, named("battery-low"), &SCREENS_OFF] {
             assert_eq!(power.why_not(setting), None, "{}", setting.name);
         }
+        let asks_logind = power.why_not(&SCREENS_OFF_ON_BATTERY);
+        assert_eq!(asks_logind, why.filter(|why| *why == "no-logind"));
         assert_eq!(power.lacks(), why.is_some());
         let speech = Speech::named(|_| None);
         for setting in [&BUTTON, lid] {

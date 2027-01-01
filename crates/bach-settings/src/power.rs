@@ -211,7 +211,8 @@ impl Power {
             _ => setting.name.starts_with("sleep-"),
         };
         let no_profiles = setting.offers == PROFILES && !self.has("profiles");
-        let no_sleep = self.no_sleep().filter(|_| sleeps);
+        let no_supply = *setting == SCREENS_OFF_ON_BATTERY && self.told("sleep") == "no logind";
+        let no_sleep = self.no_sleep().filter(|_| sleeps || no_supply);
         no_sleep.or(no_profiles.then_some("no-profiles"))
     }
 
