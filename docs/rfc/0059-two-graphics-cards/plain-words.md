@@ -14,13 +14,15 @@ Today Bach drives one chip. So on such a laptop the built-in panel works and the
 
 **If the other chip has trouble, the rest goes on.** Bach talks to it beside its main work. So when it hangs, or takes ten seconds to wake up, only its own monitors wait.
 
-**The lock covers every monitor.** When the session locks, each chip shows black by itself and waits for no other chip.
+**The lock covers every monitor.** When the session locks, each chip shows black by itself and waits for no other chip. There is one case in which nothing can help. It stands under "What can go wrong".
+
+**The login screen shows on every monitor too.** It uses the same code.
 
 **The strong chip sleeps** when no monitor hangs on it, so the battery lasts as long as before.
 
 ## The one setting
 
-Somebody who plays games on a monitor of the strong chip can let that chip draw everything. It is one line in `config.kdl` and counts from the next login. Games then reach the monitor without a detour. The laptop needs more power for that.
+Somebody who plays games on a monitor of the strong chip can let that chip draw everything. It is one line in `config.kdl` and counts from the next login. Games then reach the monitor without a detour. The laptop needs more power for that. And when the strong chip hangs, everything stands still and not only its monitors.
 
 Everybody else leaves it alone.
 
@@ -37,7 +39,8 @@ It can be added later, monitor by monitor. This plan already builds what it woul
 - **Monitors on an NVIDIA chip may not run smoothly.** On many laptops they show only about half of the pictures, in GNOME, KDE and COSMIC alike. NVIDIA has known of it since 2024 and has repaired a part. Nobody knows yet whether Bach has it too. It is measured early. There are two ways out: Bach draws one picture ahead, or the NVIDIA chip draws everything.
 - **A sleeping chip may not notice a new monitor.** With some laptops the monitor then stays dark until something wakes the chip. This is so in every desktop. In Bach, opening the page of the monitors in the settings window wakes it.
 - **The strong chip may not fall asleep** again after a monitor was unplugged. Others have seen that. It is checked on a real laptop.
-- **A monitor whose chip hangs cannot be covered by the lock.** No program can take away the picture that it shows. Bach does not call the session locked then, and says which monitor it is.
+- **A chip's driver can hang deep inside the system.** Then no program can take the last picture off its monitors, not even the lock, whichever desktop you use. Nobody can use your session, because keyboard and mouse go to the lock. But that monitor can go on showing your mail until somebody switches it off. Today everything stands still when that happens, so you notice it. With two chips the rest goes on. So the lock screen should tell you, which is question 5.
+- **After such a hang you can go on working, but not log in again.** When you log out, no login screen comes back, and the computer has to be restarted.
 - **Everything here was read and not tried yet.**
 
 ## What it means for remote desktops
