@@ -85,7 +85,7 @@ These facts shaped the design. Each one says what Bach does about it.
 *Bach:* starts to draw as soon as the last picture is shown, while KDE starts late on purpose to save delay. So Bach leaves the chip more time. Whether that is enough is not known. Bach notes the time of each stage of a frame, so that the cause can be told.
 
 **2. A call into a driver can take seconds.** A chip that sleeps has to wake up first, and whoever opens it waits. One user of KDE saw the desktop [stand still for about 12 seconds](https://forum.manjaro.org/t/kwin-wayland-main-thread-hangs-12s-on-amd-hybrid-gpu-rog-g14-kwin-trying-to-open-d3cold-dgpu/186640) and traced it to KWin opening the sleeping AMD chip. NVIDIA's driver holds some requests for up to 3 seconds for each of its screens when its own notice does not come, and Bach's first request to a card is one of those. NVIDIA's OpenGL also waits at moments where other drivers do not ([KDE](https://bugs.kde.org/show_bug.cgi?id=452219), [GNOME](https://phoronix.com/news/gnome-mutter-50.rc)).
-*Bach:* makes no call to a showing card on its main loop. A thread for each showing card does it.
+*Bach:* makes no call into the driver of a showing card on its main loop. A thread for each showing card does it.
 
 **3. NVIDIA's OpenGL cannot draw into a plain picture,** the only kind that every other card can read ([a KWin developer](https://zamundaaa.github.io/wayland/2026/12/18/fixing-multi-gpu-2.html), sixth footnote). So "Intel draws, NVIDIA copies" works, and "NVIDIA draws, Intel copies" does not without a detour.
 *Bach:* asks each card what it can do and goes by the answer, not by the maker. In that direction the processor carries the picture over. A faster way is listed under "What comes after".
@@ -185,7 +185,7 @@ For each buffer the thread remembers, as one rectangle, what changed since it wa
 
 **No card ever waits for another.** It would be a little faster to hand the showing card a sign of the drawing card to wait for, as GNOME does for a showing NVIDIA card. But then work that hangs on one card would also hang on the other. Bach's loop stands between them instead: it gives the order only when the drawing is done. That costs one more wake-up for each frame.
 
-**A picture that a card may still read is never written again.** When a copy by the card is not done after one second, Bach lets go of that picture and gives the screen a new one. From then on the processor carries, until the card is taken anew. There is no second try. When the thread itself hangs inside a call, another way of copying does not help, because the same thread would have to do it. Then the rule of the 10 seconds holds.
+**Both ends of a copy are left alone until it is done.** No picture is written while a card may still read it, and no buffer is used again while a card may still write into it. When a copy by the card is not done after one second, Bach lets go of both, gives the screen new ones and begins with a whole picture. From then on the processor carries, until the card is taken anew. There is no second try. When the thread itself hangs inside a call, another way of copying does not help, because the same thread would have to do it. Then the rule of the 10 seconds holds.
 
 **Apps notice nothing.** A screen whose picture the processor carries is still drawn by a card. Today Bach stops offering the card's pictures to all apps as soon as any screen is filled by the processor (ADR 0245). That rule must look at who draws, not at how the picture gets across. Otherwise a second monitor would slow down every app.
 
@@ -267,7 +267,7 @@ Virtual screens, and sessions that are used from another computer, are planned a
 - One frame under way for each screen, and one change for each card.
 - The wait for a late driver at the start: at most 2 seconds.
 - A copy that is not done after one second counts as a fault of that card (ADR 0111 rule 7).
-- An order that is not answered for 10 seconds makes the card count as gone.
+- An order that is not answered for 10 seconds makes the card count as gone. Only waking a chip and opening it may take longer.
 
 ## Failure scenarios and recovery
 
@@ -383,10 +383,10 @@ Smithay has a module for several cards (`renderer::multigpu`), which niri and CO
 - T6. A mirror, a profile and the main screen over two cards, and the workspaces of a lost card go to the main screen.
 - T7. **Who draws:** the list, a setting for a card that is missing or cannot draw, no card that can draw, a card that appears in the first 2 seconds and one that appears later, the loss and the return of the drawing card, safe mode with the only monitor on the second card. **The drawing card is lost while the thread of the next one is inside a call:** no card ever has two owners, and a thread that hangs is skipped.
 - T8. **Which cards are open:** a card without a monitor is closed and gets no request for a minute, also after a plug and an unplug, with a socket that always says "unknown", and with a driver that sends word of a change whenever it is opened. A monitor that is plugged in while Bach looks is found. One that nobody told of lights after the settings window asked. `simpledrm` gives way to a card with a monitor and not to one without.
-- T9. **A thread that hangs** in each of its orders: the other card's screens miss no refresh, after 10 seconds the card counts as gone, and there is never a second thread for it, nor a second order while it hangs. Neither a change of consoles nor a sleep waits for it.
+- T9. **A thread that hangs** in each of its orders: the other card's screens miss no refresh, after 10 seconds the card counts as gone, except while it wakes up, and there is never a second thread for it, nor a second order while it hangs. Neither a change of consoles nor a sleep waits for it.
 - T10. **The finished picture, dot by dot,** on Mesa's software renderer: a screen drawn directly and the same one through the processor's way and through the card's way, with three buffers that take turns, changes in a different corner each time, and a frame that is left out. Also with a turned and a scaled screen and a row length that is no multiple of 256.
 - T11. A copy that fails, one that never ends while its thread still answers, and a test picture that comes out black: the processor carries, Bach says so once, the other screens miss nothing.
-- T12. A finished picture is not written while the copy from it is not done, nor ever again after a copy that timed out.
+- T12. Neither end of a copy is used while the copy is not done, nor ever again after it timed out: not the finished picture, and not the buffer that it went to.
 - T13. A screen that the processor carries takes nothing from the apps: their card pictures go on being offered.
 - T14. With one card: the same requests in the same order as before this RFC.
 - T15. **Lock while the drawing card is restarting or gone:** each showing card shows black, and only then `locked` is sent.
@@ -430,7 +430,7 @@ None of this is decided. Each point says what it would give, what it costs and w
 
 1. **Full-screen games and films straight to the monitor** (direct scanout). It saves the drawing of a whole picture for each frame, on one card already. It gives the most to games and needs care with the lock, with notifications and with the pointer, which the card would then have to show.
 2. **The pointer as a layer of its own.** Every card can lay a small picture over the screen by itself. Then moving the mouse needs no drawing and no copy at all. On a second card that is worth more than on the first. To be known first: how recordings and turned screens get their pointer.
-3. **Telling apps about both cards** (`linux-dmabuf`, [version 6](https://gitlab.freedesktop.org/wayland/wayland-protocols/-/merge_requests/268)). An app can then put its picture where the monitor can show it. With a graphics card in a box outside, a KWin developer saw a game go [from 27 to 50 pictures a second](https://zamundaaa.github.io/wayland/2026/07/31/fixing-multi-gpu.html), together with point 1. For laptops he guesses 5 to 10 %. To be known first: whether NVIDIA's driver and Xwayland take part.
+3. **Telling apps about both cards** (`linux-dmabuf`, [version 6](https://gitlab.freedesktop.org/wayland/wayland-protocols/-/merge_requests/268)). An app can then put its picture where the monitor can show it. With a graphics card in a box outside, a KWin developer saw a game go [from 27 to 50 pictures a second](https://zamundaaa.github.io/wayland/2026/07/31/fixing-multi-gpu.html), together with point 1. For laptops the developer guesses 5 to 10 %. To be known first: whether NVIDIA's driver and Xwayland take part.
 4. **Letting the screen's own card draw** (way B), chosen once when the screen lights. To be known first: what KDE's change brings. Its beta is out in January.
 5. **A faster way when the NVIDIA chip draws.** Either a copy with Vulkan, as KDE does, or a window surface of NVIDIA's library with a plain layout, [as GNOME does](https://gitlab.gnome.org/GNOME/mutter/-/merge_requests/4284). The first brings a second graphics interface into Bach. The second needs more `unsafe` code, and GNOME users have [reported a standstill](https://forums.developer.nvidia.com/t/eglswapbuffers-deadlock-in-libegl-nvidia-so-595-58-03-lost-wakeup-due-to-toctou-on-internal-flag/366254) inside that library's call. To be known first: how well the processor's way does on a built-in panel.
 6. **Choosing the drawing card without a new login.** Useful for somebody who works with the lid closed at a desk and without a monitor on the way. To be known first: how many apps survive it.
