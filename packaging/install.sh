@@ -64,8 +64,8 @@ puts_bach-desktop() {
   file usr/share/bach/desktop/wallpapers $desktop/wallpapers/*
   install -Dm755 $desktop/{keys,own-kitty-conf,themed} -t "$to/usr/share/bach/desktop"
   file usr/share/glib-2.0/schemas share/glib-2.0/schemas/50_bach-desktop.gschema.override
-  file usr/share/fonts/bach crates/bach-look/font/Manrope-*.ttf
-  install -Dm644 crates/bach-look/font/OFL.txt "$to/usr/share/licenses/bach-desktop/MANROPE.txt"
+  file usr/share/fonts/bach crates/bach-kit/font/Manrope-*.ttf
+  install -Dm644 crates/bach-kit/font/OFL.txt "$to/usr/share/licenses/bach-desktop/MANROPE.txt"
   [ "$system" = debian ] || return 0
   local service
   for service in waybar mako; do

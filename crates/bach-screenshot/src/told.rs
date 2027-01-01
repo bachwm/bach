@@ -3,7 +3,7 @@ use std::os::unix::net::UnixStream;
 use std::path::PathBuf;
 use std::time::Duration;
 
-use bach_window::{ONE, in_dots};
+use bach_kit::window::{ONE, in_dots};
 use serde_json::Value;
 
 use crate::pick::{Area, Window};

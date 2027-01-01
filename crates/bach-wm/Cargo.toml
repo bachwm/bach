@@ -10,9 +10,8 @@ license.workspace = true
 [dependencies]
 bach-config.workspace = true
 bach-file.workspace = true
-bach-keys.workspace = true
+bach-kit.workspace = true
 bach-locale.workspace = true
-bach-look.workspace = true
 bach-signs.workspace = true
 bach-theme.workspace = true
 bach-version.workspace = true

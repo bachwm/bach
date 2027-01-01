@@ -1,7 +1,9 @@
 use std::rc::Rc;
 
+use bach_kit::look::{
+    DARK, Face, Faces, QUIET, TROUBLED, WHITE, fading, fill, flat, glows, rounded,
+};
 use bach_locale::Texts;
-use bach_look::{DARK, Face, Faces, QUIET, TROUBLED, WHITE, fading, fill, flat, glows, rounded};
 use tiny_skia::{Path, PathBuilder, Pixmap, PixmapPaint, Rect, Transform};
 
 use super::around::{Around, Button, KEPT_FREE, Login, Panel, Spot};
@@ -601,7 +603,7 @@ fn fitted(dots: usize, room: f32, unit: f32) -> (usize, f32) {
 #[cfg(test)]
 pub(super) mod tests {
     use super::*;
-    use bach_window::Dots;
+    use bach_kit::window::Dots;
 
     pub const SCREENS: [((u32, u32), f32); 13] = [
         ((1920, 1080), 1.0),

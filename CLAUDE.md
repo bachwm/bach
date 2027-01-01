@@ -47,7 +47,7 @@ This file is a map, the rules and the commands, and stays under 2,500 words (ADR
 - `bach-crab`: a small game in the terminal.
 
 **Shared by them**
-- `bach-look`: the font, text and shapes of our programs. `bach-theme`: finds the colours they draw with and notices when the person changes them; its program tells other people's apps to be dark or light. `bach-signs`: icons of apps. `bach-keys`: what a key types. `bach-locale`: times, dates, numbers and the texts in each language. `bach-version`: the version and the commit. `bach-window`: the pictures of a window and its wait for Bach. `bach-file`: where a settings file lies, how it is read and changed, and how a save is noticed. `bach-status`: what Bach tells `bachctl` about itself, with the sentences for people.
+- `bach-kit`: what a window of our programs is made of: the font, text and shapes, its pictures and its wait for Bach, the mouse, the keyboard and what a key types. It uses no other crate of Bach, so that programs in other repositories can use it (ADR 0740). `bach-theme`: finds the colours they draw with and notices when the person changes them; its program tells other people's apps to be dark or light. `bach-signs`: icons of apps. `bach-locale`: times, dates, numbers and the texts in each language. `bach-version`: the version and the commit. `bach-file`: where a settings file lies, how it is read and changed, and how a save is noticed. `bach-status`: what Bach tells `bachctl` about itself, with the sentences for people.
 
 **For tests and tools**
 - `bach-test`: the fake backend, the test harness and the list of planted bugs. `bach-wlcs`: lets the conformance suite WLCS run Bach's server.

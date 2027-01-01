@@ -1,5 +1,5 @@
 [package]
-name = "bach-window"
+name = "bach-kit"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
@@ -7,11 +7,16 @@ publish.workspace = true
 license.workspace = true
 
 [dependencies]
+harfrust = { workspace = true }
 png = { workspace = true }
 rustix = { workspace = true, features = ["event", "fs"] }
+skrifa = { workspace = true }
 tiny-skia = { workspace = true }
+unicode-bidi = "0.3.18"
 wayland-client = "0.31"
 wayland-protocols = { version = "0.32", features = ["client", "staging"] }
+xkbcommon = { version = "0.9.0", default-features = false }
+zeroize = "1"
 
 [lints]
 workspace = true

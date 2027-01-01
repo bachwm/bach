@@ -1,10 +1,10 @@
 use std::ffi::{OsStr, OsString};
 use std::os::fd::OwnedFd;
 
-use bach_secret::wiped;
 use rustix::io::Errno;
 use xkbcommon::xkb::compose::{self, Status, Table};
 use xkbcommon::xkb::{self, Keycode, Keymap, Keysym, State, keysyms};
+use zeroize::Zeroize;
 
 pub mod trying;
 
@@ -242,10 +242,9 @@ impl Keys {
                 Status::Nothing => {}
                 Status::Composing | Status::Cancelled => return Pressed::Nothing,
                 Status::Composed => {
-                    let mut composed = compose.utf8().unwrap_or_default().into_bytes();
-                    let letters = str::from_utf8(&composed).unwrap_or_default().chars();
-                    let typed = taken(letters, takes);
-                    wiped(&mut composed);
+                    let mut composed = compose.utf8().unwrap_or_default();
+                    let typed = taken(composed.chars(), takes);
+                    composed.zeroize();
                     compose.reset();
                     return typed;
                 }
@@ -288,7 +287,11 @@ fn taken(letters: impl Iterator<Item = char>, takes: &mut impl FnMut(char)) -> P
 }
 
 pub fn locale(named: impl Fn(&str) -> Option<OsString>) -> OsString {
-    bach_locale::named("LC_CTYPE", named).unwrap_or_else(|| OsString::from("C"))
+    ["LC_ALL", "LC_CTYPE", "LANG"]
+        .into_iter()
+        .filter_map(named)
+        .find(|named| !named.is_empty())
+        .unwrap_or_else(|| OsString::from("C"))
 }
 
 fn labels(names: Vec<String>) -> Vec<String> {
@@ -327,8 +330,8 @@ fn code(name: &str) -> String {
 mod tests {
     use rustix::fs::{MemfdFlags, memfd_create};
 
+    use super::trying::{KEY_A, KEY_BACKSPACE, KEY_E, KEY_ENTER, KEY_QUOTE, KEY_SHIFT, keymap};
     use super::*;
-    use crate::trying::{KEY_A, KEY_BACKSPACE, KEY_E, KEY_ENTER, KEY_QUOTE, KEY_SHIFT, keymap};
 
     const SHIFT: u32 = 1;
     const CAPS: u32 = 2;
@@ -348,7 +351,7 @@ mod tests {
     const KEY_DELETE: u32 = 111;
 
     fn keys(layouts: &str, variants: &str, options: &str) -> Keys {
-        crate::trying::keys(layouts, variants, options).unwrap()
+        super::trying::keys(layouts, variants, options).unwrap()
     }
 
     fn types(keys: &mut Keys, codes: &[u32]) -> (String, Pressed) {

@@ -9,10 +9,11 @@ use std::rc::Rc;
 use std::sync::Arc;
 use std::time::{Duration, Instant, SystemTime};
 
-use bach_keys::{Keys, Pressed};
+use bach_kit::hands::Hands;
+use bach_kit::keys::{Keys, Pressed};
+use bach_kit::window::{Camera, Shot, flushed, listens, lost, signed};
 use bach_locale::Texts;
 use bach_theme::{Followed, Part};
-use bach_window::{Camera, Shot, flushed, listens, lost, signed};
 use rustix::event::PollFlags;
 use tiny_skia::Pixmap;
 use wayland_client::globals::{BindError, GlobalList, registry_queue_init};
@@ -43,7 +44,6 @@ use crate::choosing::{Asks, Choosing};
 use crate::clip::Clip;
 use crate::draw::{AROUND, Icon, Look, Stamp, label, pill};
 use crate::edit::{Drawing, Ends};
-use crate::hands::Hands;
 use crate::pane::{Answer, Answered, Curtain, Pane, Place, Shown};
 use crate::pick::{Area, Mark, Pick, Window};
 use crate::picture::Picture;
@@ -109,7 +109,7 @@ pub struct Program {
     pub(crate) screens: Vec<Screen>,
     pub(crate) curtains: Vec<Curtain>,
     pub(crate) shown: Option<Shown>,
-    pub(crate) hands: Hands,
+    pub(crate) hands: Hands<Place>,
     pub(crate) clip: Option<Clip>,
     pub(crate) chosen: Option<Option<Mark>>,
     pub(crate) drawing: Option<Drawing>,

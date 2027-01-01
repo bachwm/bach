@@ -1,6 +1,5 @@
 pub mod act;
 mod events;
-mod hands;
 mod pane;
 pub mod panel;
 mod program;

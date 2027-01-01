@@ -14,19 +14,17 @@ license = "GPL-3.0-or-later"
 bach-config = { path = "crates/bach-config" }
 bach-core = { path = "crates/bach-core" }
 bach-file = { path = "crates/bach-file" }
+bach-kit = { path = "crates/bach-kit" }
 bach-locale = { path = "crates/bach-locale" }
 bach-model = { path = "crates/bach-model" }
 bach-lock = { path = "crates/bach-lock" }
-bach-keys = { path = "crates/bach-keys" }
 bach-logout = { path = "crates/bach-logout" }
-bach-look = { path = "crates/bach-look" }
 bach-signs = { path = "crates/bach-signs" }
 bach-screenshot = { path = "crates/bach-screenshot" }
 bach-secret = { path = "crates/bach-secret" }
 bach-status = { path = "crates/bach-status" }
 bach-theme = { path = "crates/bach-theme" }
 bach-version = { path = "crates/bach-version" }
-bach-window = { path = "crates/bach-window" }
 bach-wm-model = { path = "crates/bach-wm-model" }
 calloop = { version = "0.14.5", features = ["signals"] }
 harfrust = "0.16.2"
@@ -60,13 +58,13 @@ indexing_slicing = "deny"
 [profile.dev.package.bach-crab]
 opt-level = 2
 
+[profile.dev.package.bach-kit]
+opt-level = 2
+
 [profile.dev.package.bach-lock]
 opt-level = 2
 
 [profile.dev.package.bach-logout]
-opt-level = 2
-
-[profile.dev.package.bach-look]
 opt-level = 2
 
 [profile.dev.package.bach-screenshot]

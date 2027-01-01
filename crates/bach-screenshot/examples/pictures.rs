@@ -1,11 +1,11 @@
-use bach_window::Dots;
+use bach_kit::window::Dots;
 use std::error::Error;
 use std::path::Path;
 use std::rc::Rc;
 use std::{env, fs};
 
+use bach_kit::look::Faces;
 use bach_locale::Texts;
-use bach_look::Faces;
 use bach_screenshot::bar::{Bar, Press, Stands};
 use bach_screenshot::board::{Board, Past};
 use bach_screenshot::card::{Card, Does, Title, in_two_lines};

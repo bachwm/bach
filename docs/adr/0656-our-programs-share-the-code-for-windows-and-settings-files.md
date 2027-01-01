@@ -1,6 +1,6 @@
 # 0656: Our programs share the code for windows and settings files
 
-Status: Accepted. Supersedes in part 0012 (rule 5: how Bach notices a save), 0088 (rules 1 to 3 and 13), 0149 (rule 1: how the thread is asked) and 0270 (rule 1).
+Status: Accepted, partly superseded by 0740 (rule 1: one crate for windows and keys). Supersedes in part 0012 (rule 5: how Bach notices a save), 0088 (rules 1 to 3 and 13), 0149 (rule 1: how the thread is asked) and 0270 (rule 1).
 
 ## Context
 

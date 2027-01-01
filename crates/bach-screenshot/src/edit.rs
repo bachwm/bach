@@ -1,6 +1,6 @@
-use bach_keys::{Keys, Pressed};
-use bach_look::Faces;
-use bach_window::Dots;
+use bach_kit::keys::{Keys, Pressed};
+use bach_kit::look::Faces;
+use bach_kit::window::Dots;
 use wayland_client::QueueHandle;
 use wayland_client::protocol::wl_shm::WlShm;
 use wayland_protocols::wp::cursor_shape::v1::client::wp_cursor_shape_device_v1::Shape;

@@ -1,8 +1,8 @@
 use tiny_skia::Pixmap;
 
-use crate::Dots;
+use super::Dots;
 
-pub use crate::DOT;
+pub use super::DOT;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Turned {

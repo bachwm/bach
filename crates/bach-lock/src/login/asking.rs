@@ -2,7 +2,7 @@ use std::os::fd::{AsFd, BorrowedFd, OwnedFd};
 use std::rc::Rc;
 use std::time::{Duration, Instant};
 
-use bach_keys::{Goes, Pressed};
+use bach_kit::keys::{Goes, Pressed};
 use bach_locale::Texts;
 use bach_secret::Secret;
 
@@ -722,7 +722,7 @@ fn note(text: impl Into<String>, ink: Ink) -> Note {
 
 #[cfg(test)]
 mod tests {
-    use bach_keys::trying::{
+    use bach_kit::keys::trying::{
         self, KEY_A, KEY_BACKSPACE, KEY_DOWN, KEY_E, KEY_ENTER, KEY_ESCAPE, KEY_SHIFT, KEY_SPACE,
         KEY_TAB, KEY_UP,
     };

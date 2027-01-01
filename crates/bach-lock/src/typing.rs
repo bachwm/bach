@@ -11,7 +11,7 @@ use crate::front::Front;
 use crate::lines::{Heard, Line};
 use crate::look::{Field, Login};
 use crate::talk::Talk;
-use bach_keys::Pressed;
+use bach_kit::keys::Pressed;
 
 const FORGOTTEN_AFTER: Duration = Duration::from_secs(30);
 const TOLD_EVERY: Duration = Duration::from_millis(25);
@@ -191,8 +191,10 @@ mod tests {
 
     use super::*;
     use crate::board::Repeats;
-    use bach_keys::Keys;
-    use bach_keys::trying::{self, KEY_A, KEY_BACKSPACE, KEY_E, KEY_ENTER, KEY_QUOTE, KEY_SHIFT};
+    use bach_kit::keys::Keys;
+    use bach_kit::keys::trying::{
+        self, KEY_A, KEY_BACKSPACE, KEY_E, KEY_ENTER, KEY_QUOTE, KEY_SHIFT,
+    };
 
     const KEY_CAPS_LOCK: u32 = 58;
     const AFTER: Duration = Duration::from_millis(600);

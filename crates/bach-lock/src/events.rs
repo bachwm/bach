@@ -30,7 +30,7 @@ use wayland_protocols::wp::viewporter::client::wp_viewporter::WpViewporter;
 
 use crate::board::Repeats;
 use crate::program::{Pointer, Program};
-use bach_keys::Keys;
+use bach_kit::keys::Keys;
 
 const RELEASED_SINCE: u32 = 3;
 const FASTEST_REPEAT: u64 = 100;
@@ -133,7 +133,7 @@ impl Dispatch<WlKeyboard, ()> for Program {
                 fd,
                 size,
             } => {
-                let keymap = bach_keys::handed(&fd, size);
+                let keymap = bach_kit::keys::handed(&fd, size);
                 let keys = keymap.and_then(|keymap| Keys::read(keymap, &program.locale));
                 program.front.board().has_keys(keys);
             }

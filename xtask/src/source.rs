@@ -24,8 +24,8 @@ pub const PROGRAMS: [&str; 12] = [
     "bachctl",
 ];
 const FONTS: [(&str, &str); 2] = [
-    ("the font Manrope", "crates/bach-look/font/OFL.txt"),
-    ("the font Heebo", "crates/bach-look/font/OFL-Heebo.txt"),
+    ("the font Manrope", "crates/bach-kit/font/OFL.txt"),
+    ("the font Heebo", "crates/bach-kit/font/OFL-Heebo.txt"),
 ];
 const PROTOCOL: &str = "crates/bach-core/protocol/bach-wm-v1.xml";
 const COMMIT: &str = "commit";

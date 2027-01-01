@@ -1,6 +1,6 @@
 use std::time::{Duration, Instant};
 
-use bach_keys::{Goes, Keys, Pressed, Stands};
+use bach_kit::keys::{Goes, Keys, Pressed, Stands};
 
 #[derive(Clone, Copy)]
 pub struct Repeats {

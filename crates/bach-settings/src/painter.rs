@@ -1,8 +1,8 @@
 use std::rc::Rc;
 
-use bach_look::{Face, Faces, fading, fill, glows, rounded};
+use bach_kit::look::{Face, Faces, fading, fill, glows, rounded};
+use bach_kit::window::Dots;
 use bach_theme::{Colour, Colours, STEPS, between};
-use bach_window::Dots;
 use tiny_skia::{
     Color, GradientStop, LineCap, LinearGradient, Paint, Path, PathBuilder, Pixmap, PixmapPaint,
     Point, RadialGradient, Shader, SpreadMode, Stroke, StrokeDash, Transform,

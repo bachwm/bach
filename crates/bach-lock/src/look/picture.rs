@@ -1,6 +1,6 @@
 use std::rc::Rc;
 
-use bach_window::Dots;
+use bach_kit::window::Dots;
 use tiny_skia::Pixmap;
 
 use super::around::{Place, Spot};

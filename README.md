@@ -252,7 +252,7 @@ Copyright (c) 2026 Konstantin Rybakov. Bach is free software under the GNU Gener
 | `crates/bach-core/protocol/bach-wm-v1.xml`, `docs/interfaces.md`, `docs/rfc/0055-lock-screen-and-login-manager/contracts.md`, `examples/` | MIT ([LICENSE-MIT](LICENSE-MIT)); the protocol file comes from River's and keeps its notice |
 | `vendor/drm-ffi`, `vendor/libseat`, `vendor/wayland-backend` | MIT, see the `LICENSE` in each |
 | `vendor/xwayland-satellite` | Mozilla Public License 2.0, as `xwayland-satellite` itself |
-| `crates/bach-look/font` | SIL Open Font License 1.1, see `OFL.txt` there for Manrope and `OFL-Heebo.txt` for Heebo |
+| `crates/bach-kit/font` | SIL Open Font License 1.1, see `OFL.txt` there for Manrope and `OFL-Heebo.txt` for Heebo |
 | `share/bach/icons`, the SVG files | Logos of their owners, see the `README.md` there |
 
 </details>

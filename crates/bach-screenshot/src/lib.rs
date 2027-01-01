@@ -7,7 +7,6 @@ mod clip;
 pub mod draw;
 mod edit;
 mod events;
-mod hands;
 pub mod hold;
 mod pane;
 pub mod panel;
@@ -19,6 +18,6 @@ mod told;
 mod turn;
 pub mod veil;
 
-pub use bach_look::Faces;
-pub use bach_window::picture;
+pub use bach_kit::look::Faces;
+pub use bach_kit::window::picture;
 pub use program::{chooses, chooses_over, run, serves};

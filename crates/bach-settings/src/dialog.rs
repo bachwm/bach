@@ -93,7 +93,7 @@ impl Dialog {
             }
             Key::Erase => self.takes_out(self.caret),
             Key::Left | Key::Right => {
-                self.caret = if (key == Key::Left) == bach_look::runs_leftwards(&self.text) {
+                self.caret = if (key == Key::Left) == bach_kit::look::runs_leftwards(&self.text) {
                     (self.caret + 1).min(count)
                 } else {
                     self.caret.saturating_sub(1)

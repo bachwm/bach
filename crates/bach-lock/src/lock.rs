@@ -6,9 +6,9 @@ use std::os::fd::{AsFd, OwnedFd};
 use std::rc::Rc;
 use std::time::Instant;
 
+use bach_kit::window::waits;
 use bach_locale::Texts;
 use bach_theme::Followed;
-use bach_window::waits;
 use rustix::event::PollFlags;
 use rustix::fs::{MemfdFlags, SealFlags, fcntl_add_seals, memfd_create};
 

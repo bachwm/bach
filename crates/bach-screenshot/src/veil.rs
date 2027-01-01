@@ -1,8 +1,8 @@
 use std::collections::VecDeque;
 use std::ops::Range;
 
+use bach_kit::window::Dots;
 use bach_theme::Colours;
-use bach_window::Dots;
 
 use crate::draw::Stamp;
 use crate::picture::{DOT, Picture};

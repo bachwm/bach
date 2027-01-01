@@ -5,10 +5,10 @@ use std::os::unix::net::UnixStream;
 use std::rc::Rc;
 use std::time::{Duration, Instant, SystemTime};
 
-use bach_keys::locale;
+use bach_kit::keys::locale;
+use bach_kit::window::{flushed, listens, lost, waits};
 use bach_locale::{Dates, Texts};
 use bach_secret::Secret;
-use bach_window::{flushed, listens, lost, waits};
 use rustix::event::PollFlags;
 use wayland_client::globals::registry_queue_init;
 use wayland_client::protocol::wl_keyboard::WlKeyboard;

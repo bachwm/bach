@@ -1,6 +1,6 @@
 use std::os::fd::OwnedFd;
 
-use bach_keys::{Keys, Pressed};
+use bach_kit::keys::{Keys, Pressed};
 use bach_locale::Texts;
 use bach_wm_model::OutputId;
 use bach_wm_model::finding::{Finding, Typed};
@@ -158,8 +158,8 @@ impl Field {
     }
 
     fn reads(&mut self, keymap: &OwnedFd, size: u32) {
-        let keymap = bach_keys::handed(keymap, size);
-        let locale = bach_keys::locale(|name| std::env::var_os(name));
+        let keymap = bach_kit::keys::handed(keymap, size);
+        let locale = bach_kit::keys::locale(|name| std::env::var_os(name));
         self.keys = keymap.and_then(|keymap| Keys::read(keymap, &locale));
     }
 
@@ -265,7 +265,7 @@ impl Dispatch<WlKeyboard, ()> for Shell {
 
 #[cfg(test)]
 mod tests {
-    use bach_keys::trying::{self, KEY_A, KEY_BACKSPACE, KEY_E, KEY_ENTER, KEY_QUOTE};
+    use bach_kit::keys::trying::{self, KEY_A, KEY_BACKSPACE, KEY_E, KEY_ENTER, KEY_QUOTE};
 
     use super::*;
 
