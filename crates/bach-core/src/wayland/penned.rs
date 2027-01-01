@@ -711,6 +711,35 @@ fn bach_tells_the_tablets_that_are_plugged_in_with_their_sizes() {
 }
 
 #[test]
+fn a_tablet_that_is_known_to_tell_a_wrong_size_gets_its_true_one() {
+    let mut server = server();
+    server.screens(&screen());
+    let about = |product| TabletDescriptor {
+        name: "Upright".into(),
+        usb_id: Some((product, 0x28bd)),
+        syspath: None,
+    };
+    let upright = Some((99.9, 159.84));
+    server.tablet_added(DeviceId(6), &about(0x0929), upright);
+    server.tablet_added(TABLET, &about(0x0928), upright);
+    let told: Vec<_> = server
+        .tablets_told()
+        .iter()
+        .map(|told| told.sides_um)
+        .collect();
+    assert_eq!(told, [Some((99_900, 159_840)), Some((177_800, 111_100))]);
+
+    let from = (0.5, 0.5);
+    hovers(&mut server, from);
+    let (x, y) = stands(&server);
+    hovers(&mut server, (from.0 + 20.0 / 177.8, from.1));
+    let across = stands(&server).0 - x;
+    hovers(&mut server, (from.0, from.1 + 20.0 / 111.1));
+    let down = stands(&server).1 - y;
+    assert!((across - down).abs() < 0.1, "{across} across, {down} down");
+}
+
+#[test]
 fn a_tablet_of_another_shape_than_the_monitor_draws_in_true_proportions() {
     let mut server = server();
     server.screens(&screen());
