@@ -1,7 +1,7 @@
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::thread;
 
-use bach_model::{Point, Rect, Size};
+use bach_model::{Point, Rect, Size, Turn};
 use bach_screenshot::chooses_over;
 use smithay::input::tablet::TabletDescriptor;
 
@@ -14,6 +14,7 @@ use crate::control::tablets::{self, Area, Tablets};
 use crate::control::{ModeSeen, speaking, windows};
 
 const KEY_A: u32 = 30;
+const KEY_R: u32 = 19;
 const FIRST: u64 = 101;
 const DONE: &str = "{\"done\":{}}\n";
 const YELLOW: [u8; 3] = [0x66, 0xd1, 0xff];
@@ -72,7 +73,7 @@ fn with_a_tablet() -> Stage {
     stage
 }
 
-fn state(stage: &Stage, part: Option<Rect>) -> String {
+fn state(stage: &Stage, turned: Turn, part: Option<Rect>) -> String {
     let monitors = stage.lit.iter().map(|lit| Monitor {
         shows: Some(Shown {
             mode: ModeSeen {
@@ -98,6 +99,7 @@ fn state(stage: &Stage, part: Option<Rect>) -> String {
         monitors: monitors.collect(),
         tablets: Tablets {
             all: stage.server.tablets_told(),
+            turned,
             area,
             kept: true,
         },
@@ -116,7 +118,7 @@ fn starts(stage: &mut Stage, bach: &Arc<Mutex<Bach>>) -> Runs {
 impl Picking {
     fn begins(mut stage: Stage, part: Option<Rect>) -> Self {
         let bach = Arc::new(Mutex::new(Bach {
-            state: state(&stage, part),
+            state: state(&stage, Turn::Upright, part),
             windows: windows::line(&stage.server.windows_told()),
             heard: Vec::new(),
         }));
@@ -230,6 +232,38 @@ fn clicks_and_keys_choose_a_window_a_whole_monitor_and_the_active_one() {
 }
 
 #[test]
+fn a_key_turns_the_tablet_and_the_frame_stands_as_bach_turned_it() {
+    let around_the_middle = |width: u32, height: u32| Rect {
+        at: Point {
+            x: 640 - (width / 2).cast_signed(),
+            y: 360 - (height / 2).cast_signed(),
+        },
+        size: Size { width, height },
+    };
+    let stage = with_a_tablet();
+    let seen = |stage: &Stage| [(580, 370), (640, 420)].map(|at| dot(stage, 0, at));
+    let before = seen(&stage);
+    let framed = move |stage: &Stage| {
+        let [beside, below] = seen(stage);
+        [beside == before[0], below == before[1]]
+    };
+    let mut picking = Picking::begins(stage, Some(around_the_middle(150, 100)));
+    assert_eq!(framed(&picking.stage), [true, false]);
+    let on_its_side = Some(around_the_middle(100, 150));
+    let told = state(&picking.stage, Turn::Right, on_its_side);
+    picking.bach().state = told;
+    picking.stage.presses(KEY_R);
+    picking.hears("tablet turned right");
+    picking.until("the frame stands on its side", |stage| {
+        framed(stage) == [false, true]
+    });
+    picking.stage.presses(KEY_R);
+    picking.hears("tablet turned upside-down");
+    picking.stage.presses(ENTER);
+    picking.ends(&["tablet keep"]);
+}
+
+#[test]
 fn a_second_start_ends_by_itself_and_the_right_button_changes_nothing() {
     let mut picking = Picking::begins(with_a_tablet(), Some(PART));
     let second = starts(&mut picking.stage, &picking.bach);
@@ -291,7 +325,7 @@ fn it_waits_until_a_tablet_is_plugged_in() {
     let on_the_tablet = (550, 640);
     let before = dot(&picking.stage, 0, on_the_tablet);
     plugs_in(&mut picking.stage);
-    let told = state(&picking.stage, None);
+    let told = state(&picking.stage, Turn::Upright, None);
     picking.bach().state = told;
     picking.until("the tablet is shown", |stage| {
         dot(stage, 0, on_the_tablet) != before

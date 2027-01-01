@@ -3,7 +3,7 @@ use super::*;
 use bach_model::{DrawingArea, Point, Rect};
 
 use crate::control::tablets::{Area, Asked};
-use crate::kept::DrawsOn;
+use crate::kept::{DrawsOn, Tablet};
 
 fn part(x: i32, y: i32, width: u32, height: u32) -> Rect {
     Rect {
@@ -76,11 +76,15 @@ fn a_drawing_area_waits_for_its_monitor_and_keeps_its_part_of_it() {
         width: 1280,
         height: 720,
     };
+    let draws_on = Some(DrawsOn {
+        monitor: EIGHT.to_string(),
+        area: DrawingArea::new(small, of),
+    });
     let kept = Kept {
-        draws_on: Some(DrawsOn {
-            monitor: EIGHT.to_string(),
-            area: DrawingArea::new(small, of),
-        }),
+        tablet: Tablet {
+            draws_on,
+            ..Tablet::default()
+        },
         ..Kept::default()
     };
     let mut bench = using_kept(vec![], vec![], kept, &PANEL_ALONE);
@@ -101,6 +105,60 @@ fn a_drawing_area_waits_for_its_monitor_and_keeps_its_part_of_it() {
         (covers(&bench), bench.driver.area_told()),
         (None, (away, true))
     );
+}
+
+#[test]
+fn a_tablet_is_turned_with_its_drawing_area_and_both_are_kept_together() {
+    let mut bench = using(vec![], vec![], &BOTH);
+    let second = told_number(&bench, 2);
+    let lies = |bench: &Bench| (bench.driver.tablet_turned(), covers(bench));
+    let wide = Some((2, Some(part(320, 180, 640, 400))));
+    let high = Some((2, Some(part(440, 60, 400, 640))));
+    let area = Asked::Area(second, Some(part(320, 180, 640, 400)));
+    assert!(asks(&mut bench, area).is_ok());
+    for (turned, on) in [
+        (Turn::Right, high),
+        (Turn::Right, high),
+        (Turn::UpsideDown, wide),
+        (Turn::Upright, wide),
+        (Turn::Left, high),
+    ] {
+        let settled = Ok(Done::Settled);
+        assert_eq!(asks(&mut bench, Asked::Turned(turned)), settled);
+        assert_eq!(lies(&bench), (turned, on));
+    }
+    assert!(asks(&mut bench, Asked::Keep).is_ok());
+    assert!(asks(&mut bench, Asked::Active).is_ok());
+    assert!(asks(&mut bench, Asked::Turned(Turn::Upright)).is_ok());
+    assert_eq!(lies(&bench), (Turn::Upright, None));
+    assert!(!bench.driver.area_told().1);
+    assert!(asks(&mut bench, Asked::Revert).is_ok());
+    assert_eq!(lies(&bench), (Turn::Left, high));
+    assert!(bench.driver.area_told().1);
+    let [kept] = bench.fake.kept_all.as_slice() else {
+        panic!("written once");
+    };
+    let again = using_kept(vec![], vec![], kept.clone(), &BOTH);
+    assert_eq!(lies(&again), (Turn::Left, high));
+}
+
+#[test]
+fn a_drawing_area_is_turned_as_it_stands_on_its_monitor_now() {
+    let mut bench = using(vec![], vec![], &BOTH);
+    let second = told_number(&bench, 2);
+    let area = Asked::Area(second, Some(part(320, 180, 640, 360)));
+    assert!(asks(&mut bench, area).is_ok());
+    let monitor = [sets(second, Setting::Turn(Turn::Right))];
+    assert!(changes(&mut bench, None, &monitor).is_ok());
+    for (turned, on) in [
+        (Turn::Upright, part(180, 320, 360, 640)),
+        (Turn::Right, part(40, 460, 640, 360)),
+        (Turn::UpsideDown, part(180, 320, 360, 640)),
+    ] {
+        assert!(asks(&mut bench, Asked::Turned(turned)).is_ok());
+        let on = told(Some(second), EIGHT, Some(on));
+        assert_eq!(bench.driver.area_told().0, on);
+    }
 }
 
 #[test]

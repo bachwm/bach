@@ -110,8 +110,8 @@ B4. The lid (with a monitor plugged in) and the power button
             Close the lid with the charger in, then pull the charger out.
     Expect: with the charger the music plays on. Without it the laptop goes to
             sleep within half a minute.
-    Do:     press the power button briefly. Then `bachctl screens off`, and
-            press it again.
+    Do:     press the power button. Where a click does nothing, hold it for
+            about a second. Then `bachctl screens off`, and press it again.
     Expect: the menu to lock, log out, sleep, restart or shut down opens. The
             second press only lights the screens.
 
@@ -351,6 +351,11 @@ C18. A pen on a drawing tablet (only if you have one)
     Expect: a yellow dot shows where the pen points, on the screen and on the
             small tablet in the bar. After Escape the pen draws where it did
             before, after Enter only in the area, also after the next login.
+    Do:     start `bach-tablet` again, press R and lay the tablet on its side,
+            as the small one in the bar stands. Draw a line away from you,
+            press R twice more and lay the tablet the other way.
+    Expect: the area stands on its side too, and the line goes up on the
+            screen both times.
     Do:     if the tablet has buttons, write a `tablet` block into config.kdl
             with "Ctrl+z" for one and "Shift" for another. Draw a line and
             press the first. Hold the second while you draw.
@@ -358,7 +363,7 @@ C18. A pen on a drawing tablet (only if you have one)
             on the keyboard. When a button does something else, or something
             without the block, your tablet has a keyboard inside.
     Do:     open the page Pen tablet of `bach-settings` and click "Select
-            on screen". Then turn the tablet round and switch Left-handed on.
+            on screen". Then choose another Rotation and turn the tablet.
     Expect: the page names your tablet and shows its shape, and says where the
             pen draws after each choice. The line goes where your hand goes.
 

@@ -2,7 +2,7 @@ use std::collections::BTreeMap;
 use std::ops::RangeInclusive;
 
 use crate::syntax::{Node, Value};
-use crate::{Errors, block, wm, yes_no};
+use crate::{Errors, block, wm};
 
 pub const TABLET_BUTTONS: RangeInclusive<u32> = 1..=32;
 pub(crate) const BUTTON: &str = "button";
@@ -12,7 +12,6 @@ pub(crate) const BUTTON_TAKES: &str = "`button` takes the number of a button, 1 
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Tablet {
-    pub left_handed: Option<bool>,
     pub buttons: BTreeMap<u32, Keys>,
 }
 
@@ -42,7 +41,6 @@ pub(crate) fn tablet(node: &Node, errors: &mut Errors<'_>) -> Option<Tablet> {
     let mut tablet = Tablet::default();
     block(node, BLOCK, errors, |child, errors| {
         match child.name.as_str() {
-            "left-handed" => tablet.left_handed = yes_no(child, errors),
             BUTTON => tablet.buttons.extend(button(child, errors)),
             _ => return false,
         }

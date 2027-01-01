@@ -210,17 +210,13 @@ fn the_template_of_config_kdl_shows_every_setting() {
         ("left-handed", left_handed.is_some()),
         ("the mouse's natural-scroll", natural_scroll.is_some()),
     ]);
-    let Tablet {
-        left_handed,
-        buttons,
-    } = tablet.unwrap();
+    let Tablet { buttons } = tablet.unwrap();
     let alone = |with_a_key: bool| {
         buttons
             .values()
             .any(|keys| keys.keysym.is_some() == with_a_key)
     };
     shows(&[
-        ("the tablet's left-handed", left_handed == Some(false)),
         ("button", alone(true)),
         ("a button with modifiers alone", alone(false)),
     ]);

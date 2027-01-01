@@ -1,5 +1,4 @@
-use bach_config::Tablet;
-use bach_model::{DeviceId, DrawingArea, PlaceId, Point, Rect, Size};
+use bach_model::{DeviceId, DrawingArea, PlaceId, Point, Rect, Size, Turn};
 use smithay::backend::input::{
     Axis, AxisSource, InputTime, TabletToolCapabilities, TabletToolDescriptor, TabletToolType,
 };
@@ -19,6 +18,7 @@ use super::lifecycle::{server, stay};
 use super::locking::{Locker, locking};
 use super::managers::{MANAGE_FINISH, RENDER_FINISH};
 use super::menus::{drawn, grabbed, opened, surface_of};
+use super::pens::leans;
 use super::toplevels::{Win, told};
 use super::wire::{word, words};
 use super::*;
@@ -646,19 +646,20 @@ fn a_pen_draws_on_the_area_that_was_chosen_whichever_monitor_is_in_use() {
 }
 
 #[test]
-fn another_area_counts_only_after_the_stroke() {
+fn another_area_and_another_turn_count_only_after_the_stroke() {
     let mut server = server();
     server.screens(&beside());
     tablet_comes(&mut server);
     server.draws_on(half(2));
     touches(&mut server, (0.5, 0.5));
     server.draws_on(half(1));
+    server.tablet_turned(Turn::UpsideDown);
     draws(&mut server, (0.75, 0.25));
     assert_eq!(stands(&server), (2400.0, 270.0));
     lifts(&mut server, (0.0, 0.0));
     assert_eq!(stands(&server), (1920.0, 180.0));
-    hovers(&mut server, (0.5, 0.5));
-    assert_eq!(stands(&server), (960.0, 360.0));
+    hovers(&mut server, (0.75, 0.25));
+    assert_eq!(stands(&server), (800.0, 450.0));
 }
 
 #[test]
@@ -711,6 +712,38 @@ fn bach_tells_the_tablets_that_are_plugged_in_with_their_sizes() {
 }
 
 #[test]
+fn a_tablet_that_is_known_to_tell_a_wrong_size_gets_its_true_one() {
+    let mut server = server();
+    server.screens(&screen());
+    let about = |product| TabletDescriptor {
+        name: "Upright".into(),
+        usb_id: Some((product, 0x28bd)),
+        syspath: None,
+    };
+    let upright = Some((99.9, 159.84));
+    server.tablet_added(DeviceId(6), &about(0x0929), upright);
+    server.tablet_added(TABLET, &about(0x0928), upright);
+    let told: Vec<_> = server
+        .tablets_told()
+        .iter()
+        .map(|told| told.sides_um)
+        .collect();
+    assert_eq!(told, [Some((99_900, 159_840)), Some((177_800, 111_100))]);
+
+    let from = (0.5, 0.5);
+    hovers(&mut server, from);
+    let (x, y) = stands(&server);
+    hovers(&mut server, (from.0 + 20.0 / 177.8, from.1));
+    let across = stands(&server).0 - x;
+    hovers(&mut server, (from.0, from.1 + 20.0 / 111.1));
+    let down = stands(&server).1 - y;
+    assert!(
+        across > 0.0 && (across - down).abs() < 0.1,
+        "{across} {down}"
+    );
+}
+
+#[test]
 fn a_tablet_of_another_shape_than_the_monitor_draws_in_true_proportions() {
     let mut server = server();
     server.screens(&screen());
@@ -725,45 +758,42 @@ fn a_tablet_of_another_shape_than_the_monitor_draws_in_true_proportions() {
 }
 
 #[test]
-fn a_tablet_for_the_left_hand_draws_as_if_it_lay_the_other_way_round() {
-    let (mut server, mut artist, win) = started("pen-left");
-    let left_handed = |yes| Tablet {
-        left_handed: Some(yes),
-        ..Tablet::default()
-    };
-    server.tablet(Some(&left_handed(true)));
-    hovers(&mut server, (0.45, 0.48));
-    let turned = artist.told(&mut server);
-    server.tablet(Some(&left_handed(false)));
-    server.pen_left(TABLET);
-    artist.told(&mut server);
+fn a_turned_tablet_draws_as_if_it_lay_upright() {
+    let (mut server, mut artist, win) = started("pen-turned");
     hovers(&mut server, (0.55, 0.52));
-    let straight = artist.told(&mut server);
-    let tilted = |x, y| {
-        move |says: &Says| {
-            if matches!(says, Tilts(..)) {
-                Tilts(x, y)
-            } else {
-                *says
-            }
-        }
-    };
-    assert!(turned.contains(&Comes(win.surface)) && turned.contains(&Tilts(-10.0, 20.0)));
-    let turned: Vec<Says> = turned.iter().map(tilted(10.0, -20.0)).collect();
-    assert_eq!(turned, straight);
+    let upright = artist.told(&mut server);
+    assert!(upright.contains(&Comes(win.surface)) && upright.contains(&TILTS));
+    for (turned, at, tilts) in [
+        (Turn::Right, (0.52, 0.45), Tilts(20.0, 10.0)),
+        (Turn::UpsideDown, (0.45, 0.48), Tilts(-10.0, 20.0)),
+        (Turn::Left, (0.48, 0.55), Tilts(-20.0, -10.0)),
+        (Turn::Upright, (0.55, 0.52), TILTS),
+    ] {
+        server.pen_left(TABLET);
+        artist.told(&mut server);
+        server.tablet_turned(turned);
+        hovers(&mut server, at);
+        let wanted = upright.iter().map(|says| match says {
+            Tilts(..) => tilts,
+            _ => *says,
+        });
+        let wanted: Vec<Says> = wanted.collect();
+        assert_eq!(artist.told(&mut server), wanted, "{turned:?}");
+    }
 
-    for (turn, wanted) in [(0.0, 180.0), (90.0, 270.0), (180.0, 0.0), (270.0, 90.0)] {
-        let mut stroke = stroke((0.25, 1.0), 0.5);
-        stroke.axes.rotation = Some(turn);
-        let turned = stroke.turned_round();
-        assert_eq!(
-            (turned.at, turned.axes.rotation),
-            ((0.75, 0.0), Some(wanted))
-        );
-        assert_eq!(
-            (turned.axes.pressure, turned.axes.slider),
-            (Some(0.5), None)
-        );
+    let axes = AxisFrame {
+        rotation: Some(200.0),
+        ..stroke((0.5, 0.5), 0.5).axes
+    };
+    for (turned, rotation) in [
+        (Turn::Upright, 200.0),
+        (Turn::Right, 290.0),
+        (Turn::UpsideDown, 20.0),
+        (Turn::Left, 110.0),
+    ] {
+        let leans = leans(turned, axes.clone());
+        assert_eq!(leans.rotation, Some(rotation), "{turned:?}");
+        assert_eq!((leans.pressure, leans.slider), (Some(0.5), None));
     }
 }
 

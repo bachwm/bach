@@ -1,13 +1,17 @@
-use bach_model::{Point, Rect, Size};
+use bach_model::{Point, Rect, Size, Turn};
 
 use super::changing::whole;
 use super::json::Object;
+use super::state::UPRIGHT;
+use super::turn;
+use crate::adapter::driver::turn_as_written;
 use crate::wayland::TabletTold;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Asked {
     Active,
     Area(u64, Option<Rect>),
+    Turned(Turn),
     Keep,
     Revert,
 }
@@ -22,6 +26,7 @@ pub struct Area {
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Tablets {
     pub all: Vec<TabletTold>,
+    pub turned: Turn,
     pub area: Option<Area>,
     pub kept: bool,
 }
@@ -48,6 +53,7 @@ pub fn asked(line: &str) -> Option<Asked> {
             };
             Some(Asked::Area(whole(monitor)?, Some(part)))
         }
+        ["turned", word] => turn(word).map(Asked::Turned),
         ["keep"] => Some(Asked::Keep),
         ["revert"] => Some(Asked::Revert),
         _ => None,
@@ -65,6 +71,7 @@ impl Tablets {
                 });
             }
         });
+        object.text("turned", turn_as_written(self.turned).or(Some(UPRIGHT)));
         object.maybe("area", self.area.as_ref(), |object, area| {
             object.number("monitor", area.monitor);
             object.text("name", Some(&area.name));

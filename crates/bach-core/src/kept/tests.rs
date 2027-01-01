@@ -354,7 +354,7 @@ fn chosen_main_screens_come_back_in_their_order_under_a_heading_of_their_own() {
 }
 
 #[test]
-fn the_drawing_area_of_a_tablet_comes_back_as_it_was_written() {
+fn how_a_tablet_lies_and_its_drawing_area_come_back_as_they_were_written() {
     let rect = Rect {
         at: Point { x: 320, y: 0 },
         size: Size {
@@ -366,12 +366,19 @@ fn the_drawing_area_of_a_tablet_comes_back_as_it_was_written() {
         width: 1707,
         height: 1067,
     };
-    for area in [None, DrawingArea::new(rect, of)] {
+    let on = |area| {
+        let monitor = "Bäcker monitor".to_string();
+        Some(DrawsOn { monitor, area })
+    };
+    for (turned, draws_on) in [
+        (Turn::Upright, on(None)),
+        (Turn::Upright, on(DrawingArea::new(rect, of))),
+        (Turn::Right, on(DrawingArea::new(rect, of))),
+        (Turn::Left, None),
+        (Turn::UpsideDown, None),
+    ] {
         let kept = Kept {
-            draws_on: Some(DrawsOn {
-                monitor: "Bäcker monitor".to_string(),
-                area,
-            }),
+            tablet: Tablet { turned, draws_on },
             ..with_saved()
         };
         let record = encode(&kept);
@@ -388,6 +395,7 @@ fn a_line_of_a_tablet_that_is_not_as_written_is_refused() {
         decode(format!("{HEADING_WITH_TABLET}\n{length} {sum:016x}\n{body}").as_bytes())
     };
     assert!(written("tablet 6162 0 0 100 50 200 100\n").is_some());
+    assert!(written("tablet turned left\ntablet 6162\n").is_some());
     for broken in [
         "tablet\n",
         "tablet active\n",
@@ -398,6 +406,11 @@ fn a_line_of_a_tablet_that_is_not_as_written_is_refused() {
         "tablet 6162 101 0 100 50 200 100\n",
         "tablet 6162 0 0 0 0 200 100\n",
         "tablet 6162\ntablet 6162\n",
+        "tablet 6162\ntablet turned left\n",
+        "tablet turned\n",
+        "tablet turned upright\n",
+        "tablet turned sideways\n",
+        "tablet turned left left\n",
         "saved 6162\n",
     ] {
         assert_eq!(written(broken), None, "{broken}");

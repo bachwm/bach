@@ -273,7 +273,7 @@ fn the_tablets_are_read_and_an_older_bach_need_not_tell_them() {
     let mut bare = intuos();
     bare["height_um"] = Value::Null;
     let area = part_of(Some(5), "DEL-P2414H-42XY");
-    let whole = with_tablets(two, &[intuos(), bare], area);
+    let mut whole = with_tablets(two, &[intuos(), bare], area);
     let tablet = |size| Tablet {
         name: "Wacom Intuos S Pen".to_owned(),
         size,
@@ -285,9 +285,12 @@ fn the_tablets_are_read_and_an_older_bach_need_not_tell_them() {
     };
     let wanted = Tablets {
         all: vec![tablet(Some((152_000, 95_000))), tablet(None)],
+        turn: Turn::Upright,
         area: Some(area),
     };
     assert_eq!(read(&whole).tablets, Some(wanted));
+    whole["state"]["tablets"]["turned"] = json!("upside-down");
+    assert_eq!(read(&whole).tablets.unwrap().turn, Turn::UpsideDown);
     for (at, name) in [
         ("", "all"),
         ("", "area"),
