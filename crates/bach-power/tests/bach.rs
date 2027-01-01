@@ -25,6 +25,8 @@ mod bach {
     const SOON: Duration = Duration::from_secs(30);
     const MINUTE: Duration = Duration::from_millis(400);
     const A_WHILE: Duration = Duration::from_millis(1_200);
+    const OFTEN: Duration = Duration::from_millis(20);
+    const SELDOM: Duration = Duration::from_secs(3_600);
 
     const SWITCHER: &str = "org.freedesktop.UPower.PowerProfiles";
     const GONE: &str = "org.freedesktop.DBus.Error.ServiceUnknown";
@@ -67,6 +69,7 @@ mod bach {
         inhibitors: Vec<Inhibitor>,
         shows: bool,
         offers: bool,
+        silent: bool,
     }
 
     struct Folder(PathBuf);
@@ -189,6 +192,7 @@ mod bach {
                 let shown = if replaces == 0 { 7 } else { replaces };
                 connection.reply(&header, &shown).await.unwrap();
             }
+            "GetAll" if standing.lock().unwrap().silent => {}
             "Set" | "GetAll" if !standing.lock().unwrap().offers => {
                 connection.reply_error(&header, GONE, &"no").await.unwrap();
             }
@@ -269,10 +273,15 @@ mod bach {
 
     impl Laptop {
         fn with(settings: &str, percent: u8) -> Laptop {
-            Laptop::whole(settings, percent, true)
+            Laptop::whole(settings, percent, true, OFTEN)
         }
 
-        fn whole(settings: &str, percent: u8, on_real_screens: bool) -> Laptop {
+        fn whole(
+            settings: &str,
+            percent: u8,
+            on_real_screens: bool,
+            reads_power_every: Duration,
+        ) -> Laptop {
             let folder = Folder::new();
             let (bus, address) = Bus::start(&folder.0);
             let standing = Arc::new(Mutex::new(Standing {
@@ -281,6 +290,7 @@ mod bach {
                 inhibitors: Vec::new(),
                 shows: true,
                 offers: true,
+                silent: false,
             }));
             let (tell, asked) = mpsc::channel();
             let (connection, calls) = zbus::block_on(async {
@@ -326,7 +336,7 @@ mod bach {
                 pace: Pace {
                     minute: MINUTE,
                     looks_every: Duration::from_millis(10),
-                    reads_power_every: Duration::from_millis(20),
+                    reads_power_every,
                 },
                 slept: Box::new(move || Duration::from_secs(clock.load(Ordering::Acquire))),
                 say: Box::new(move |line| {
@@ -573,6 +583,15 @@ mod bach {
     }
 
     #[test]
+    fn a_new_profile_goes_by_the_charger_as_it_is_now() {
+        let laptop = Laptop::whole("profile-on-battery balanced", 80, true, SELDOM);
+        assert_eq!(laptop.asked(), Asked::Takes("balanced".to_string()));
+        laptop.charger(true);
+        laptop.saves("profile-on-battery performance\nprofile-on-charger power-saver");
+        assert_eq!(laptop.asked(), Asked::Takes("power-saver".to_string()));
+    }
+
+    #[test]
     fn what_works_on_this_computer_is_told_line_by_line() {
         let me = rustix::process::getuid().as_raw();
         let laptop = Laptop::with("sleep-on-battery-after-minutes 0", 80);
@@ -584,11 +603,15 @@ mod bach {
             };
             works::told(&folder.0, &folder.0.join("processes"), &buses, uid)
         };
+        let nothing = "sleep yes\nbattery none\ncharger yes\nwatts none\nprofile none\nprofiles none\nlid none\nbutton system\nruns no";
+        laptop.standing.lock().unwrap().silent = true;
+        let asked = Instant::now();
+        assert_eq!(told("bus", me), nothing);
+        let waited = asked.elapsed();
+        assert!(waited < Duration::from_secs(3), "the doctor waits 3 s");
+        laptop.standing.lock().unwrap().silent = false;
         laptop.standing.lock().unwrap().offers = false;
-        assert_eq!(
-            told("bus", me),
-            "sleep yes\nbattery none\ncharger yes\nwatts none\nprofile none\nprofiles none\nlid none\nbutton system\nruns no"
-        );
+        assert_eq!(told("bus", me), nothing);
         laptop.standing.lock().unwrap().offers = true;
         for (name, word) in [
             ("type", "Battery"),
@@ -628,7 +651,7 @@ mod bach {
 
     #[test]
     fn a_bach_in_a_window_puts_nothing_to_sleep() {
-        let mut laptop = Laptop::whole(ONE_MINUTE, 3, false);
+        let mut laptop = Laptop::whole(ONE_MINUTE, 3, false, OFTEN);
         let ended = laptop.program.take().unwrap().join().unwrap();
         let why = ended.unwrap_err();
         assert!(why.contains("not in a window"), "{why}");

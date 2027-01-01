@@ -19,7 +19,7 @@ The interface has one active profile and knows nothing of a profile for the batt
    | Line | Answers |
    |---|---|
    | `profile` | the one that is on, or `none` |
-   | `profiles` | those that this computer has, with a space between them, or `none` when no program offers any |
+   | `profiles` | those that this computer has, with a space between them, or `none` when no program offers any or answers within a second |
 
 6. **The page "Power" has one more row,** at its top, with a profile for battery and one for the charger. A computer without a battery has one profile. The row is grey and says so when no program offers profiles; `bachctl doctor` names the package that is missing. A profile that the computer does not have is grey in the list. The line at the top of the page names the profile that is on.
 7. **`bachctl doctor` names the profile that is on.** It warns when `power.kdl` sets a profile and no program can switch it, with the package for this distribution, and when the computer does not have that profile.

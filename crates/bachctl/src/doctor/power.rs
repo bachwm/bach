@@ -63,8 +63,9 @@ fn profile(machine: &Machine, files: &Files, told: &str) -> Option<Finding> {
     let finding = match offers {
         "" => return None,
         "none" if written.next().is_some() => {
+            let installs = machine.installs(&Package::PowerProfiles);
             Finding::warning("power.kdl sets a power profile, but no program here can switch it")
-                .fixed_by(machine.installs(&Package::PowerProfiles))
+                .fixed_by(format!("{installs}, or start it if it is installed"))
         }
         "none" => {
             Finding::fine("no program here offers power profiles; `power-profiles-daemon` is one")

@@ -3501,7 +3501,8 @@ fn a_power_profile_that_nobody_can_switch_is_a_warning() {
     fake.finds(POWER, Verdict::Warning, lacks, "power-saver balanced");
     fake.works("sleep yes\\nbattery 83\\nprofile none\\nprofiles none");
     let nobody = "power.kdl sets a power profile, but no program here can switch it";
-    fake.finds(POWER, Verdict::Warning, nobody, "power-profiles-daemon");
+    let installs = "power-profiles-daemon, or start it if it is installed";
+    fake.finds(POWER, Verdict::Warning, nobody, installs);
     fake.take("/h/.config/bach/power.kdl");
     let offers = "no program here offers power profiles";
     fake.finds(POWER, Verdict::Fine, offers, "");

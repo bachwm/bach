@@ -20,6 +20,7 @@ const SWITCHER_PATH: &str = "/org/freedesktop/UPower/PowerProfiles";
 const NOTICES: &str = "org.freedesktop.Notifications";
 const NOTICES_PATH: &str = "/org/freedesktop/Notifications";
 const ANSWER_WITHIN: Duration = Duration::from_secs(5);
+const TOLD_WITHIN: Duration = Duration::from_secs(1);
 const NORMAL: u8 = 1;
 const CRITICAL: u8 = 2;
 const AS_LONG_AS_USUAL: i32 = -1;
@@ -101,9 +102,17 @@ fn keeps_awake(inhibitors: &[Inhibitor]) -> Option<String> {
 }
 
 async fn connected(address: Option<&str>, own: Builder<'_>) -> zbus::Result<Connection> {
+    answering(ANSWER_WITHIN, address, own).await
+}
+
+async fn answering(
+    within: Duration,
+    address: Option<&str>,
+    own: Builder<'_>,
+) -> zbus::Result<Connection> {
     address
         .map_or(own, Builder::address)
-        .method_timeout(ANSWER_WITHIN)
+        .method_timeout(within)
         .build()
         .await
 }
@@ -145,7 +154,8 @@ impl Buses {
 
     pub fn profiles(&self) -> Profiles {
         let all = zbus::block_on(async {
-            let bus = connected(self.system.as_deref(), Builder::system()).await?;
+            let system = self.system.as_deref();
+            let bus = answering(TOLD_WITHIN, system, Builder::system()).await?;
             bus.call_method(
                 Some(SWITCHER),
                 SWITCHER_PATH,

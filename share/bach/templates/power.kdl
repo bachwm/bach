@@ -7,8 +7,9 @@
 //
 // A line with two slashes in front is only text. A setting with /- in front is
 // switched off: take the /- away to switch it on. It shows what bach-power
-// does anyway. A saved file counts at once, and `bach-power check` names each
-// mistake with its line.
+// does anyway. Only where the text above it says "Example" does it show
+// something that bach-power does not do by itself. A saved file counts at
+// once, and `bach-power check` names each mistake with its line.
 
 
 // The version of these settings. It has to be the first line, and it is 1.

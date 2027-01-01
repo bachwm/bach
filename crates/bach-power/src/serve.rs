@@ -165,10 +165,7 @@ impl Program {
     }
 
     fn due(&mut self, now: Instant) -> Option<Due> {
-        let due = self.rules.due(now)?;
-        if !matches!(due, Due::Sleep(_)) {
-            return Some(due);
-        }
+        self.rules.due(now)?;
         self.reads_power(now);
         self.watches();
         self.rules.due(now)
