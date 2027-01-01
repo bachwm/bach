@@ -103,8 +103,9 @@ impl Notice {
 pub struct Lid {
     said: Option<bool>,
     is_there: bool,
-    open_since: Option<Instant>,
+    was_open: bool,
     just_closed: bool,
+    closing_counts_from: Option<Instant>,
     dark: bool,
     does: Option<[LidClosed; 3]>,
     rests_until: Option<Instant>,
@@ -132,7 +133,7 @@ impl Lid {
 
     pub fn is_there(&mut self) {
         self.is_there = true;
-        self.open_since = None;
+        self.was_open = false;
         self.said.get_or_insert(false);
     }
 
@@ -146,8 +147,9 @@ impl Lid {
         if closed {
             self.waits_for_a_monitor(now);
         }
-        self.just_closed = closed && self.open_since.is_some_and(|since| since <= now);
-        self.open_since = (!closed).then_some(now);
+        let counts = self.closing_counts_from.is_none_or(|from| from <= now);
+        self.just_closed = closed && self.was_open && counts;
+        self.was_open = !closed;
         Some(closed)
     }
 
@@ -172,7 +174,7 @@ impl Lid {
 
     pub fn rests(&mut self, now: Instant) {
         self.just_closed = false;
-        self.open_since = self.open_since.map(|_| now + CLOSED_ASLEEP_IS_HEARD_WITHIN);
+        self.closing_counts_from = Some(now + CLOSED_ASLEEP_IS_HEARD_WITHIN);
         self.waits_until(now + RESTS);
     }
 
@@ -806,7 +808,9 @@ mod tests {
                 if second == 0 {
                     closes(&mut lid, now);
                 }
-                lid.wants_sleep(true, true, now) == Some(Supply::Any)
+                let wanted = lid.wants_sleep(true, true, now);
+                assert!(wanted.is_none_or(|supply| supply == Supply::Any));
+                wanted.is_some()
             });
             assert_eq!(asks, asked, "{battery:?} {monitors:?}");
         }
@@ -828,20 +832,24 @@ mod tests {
 
     #[test]
     fn a_lid_that_closed_while_the_computer_slept_is_no_reason_to_sleep_again_beside_a_monitor() {
-        for (closed_at, asked) in [(21, vec![]), (26, vec![50, 80])] {
+        for (opens, closes, asked) in [
+            (0, 21, vec![]),
+            (21, 22, vec![]),
+            (0, 26, vec![50, 80]),
+            (21, 26, vec![50, 80]),
+        ] {
             let mut lid = lid_with(None, None, SLEEP);
-            lid.is(false);
             let asks = asks_at(|second, now| {
                 if second == 20 {
                     lid.rests(now);
                 }
-                if second == closed_at {
-                    lid.is(true);
+                if second == opens || second == closes {
+                    lid.is(second == closes);
                 }
                 lid.said(now);
-                lid.wants_sleep(second >= closed_at, true, now).is_some()
+                lid.wants_sleep(second >= closes, true, now).is_some()
             });
-            assert_eq!(asks, asked);
+            assert_eq!(asks, asked, "{opens} {closes}");
         }
     }
 

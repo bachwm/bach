@@ -16,7 +16,7 @@ logind has a setting for it, `HandleLidSwitchDocked`. It needs an administrator,
    - It asks 5 seconds after that, and again every 30 seconds, because a program may block the sleep for a while. It stops when the computer wakes up, comes back from another console or gets new settings, when the lid opens and when the monitor goes.
    - A lid that Bach finds closed at its start was not closed just now. Neither was one of which it hears in the first 5 seconds after a wake-up or the way back from another console: the kernel reports only then that the lid was closed in the meantime.
    - A monitor that is plugged in while the lid is closed puts nothing to sleep.
-4. **The page "Power" shows it as a cell of its own,** "Closing the lid", with "When another screen is plugged in" below. The row for battery and charger says "When no other screen is plugged in". The page no longer looks for monitors to say that the laptop stays awake beside one.
+4. **The page "Power" shows it as a cell of its own,** "Closing the lid", with "When another screen is plugged in" below. The row for battery and charger says "When no other screen is plugged in"; the narrow window has no room for that line and leaves it out. The page no longer looks for monitors to say that the laptop stays awake beside one.
 
 ## Consequences
 
