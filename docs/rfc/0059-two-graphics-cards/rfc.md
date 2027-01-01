@@ -2,7 +2,7 @@
 
 ## Status
 
-Proposed. Nothing of it is built.
+Accepted. Nothing of it is built yet. The questions that were open are settled, see the end.
 
 On a laptop with two graphics chips, Bach lights only the monitors that hang on one of them. This RFC says how Bach will light all of them, which other ways there are and why they were not taken, and what comes after it.
 
@@ -13,10 +13,10 @@ What stands here was read, not tried. Read were Bach's code at 0.3.0 and the sou
 ## Summary
 
 1. **Bach drives every graphics card that a monitor hangs on,** not only one.
-2. **One card draws every screen.** That is the card of the built-in panel, or else the one the computer started with. A setting can name another.
+2. **One card draws every screen.** That is the card of the built-in panel, or else a card with a monitor. A setting can name another. Who draws is asked for each screen, so another way of choosing can be tried later without changing the rest.
 3. **A screen on another card gets a copy of the finished picture.** Only the part that changed is copied. First the processor does it, later the other card itself.
 4. **Each other card is served by a thread of its own.** When that card sleeps, hangs or takes seconds to answer, nothing else waits for it.
-5. **A locked session covers every screen,** also while the card that draws restarts or is gone. One case is left in which no program can help: a card's driver hangs inside the kernel. The monitors on that card then keep their last picture, and Bach says so.
+5. **A locked session covers every screen,** also while the card that draws restarts or is gone. One case is left in which no program can help: a card's driver hangs inside the kernel, or refuses everything. The monitors on that card then keep their last picture, and the lock screen says so.
 6. **A laptop without an outer monitor stays as it is.** Bach leaves the second chip alone, and it sleeps.
 7. **It is built in three steps.** After the second one every monitor lights. The third one is measured on a laptop with two chips and kept only if it is better.
 8. **The largest unknown is not Bach's alone.** On many laptops a monitor on the NVIDIA chip shows only about half of the pictures, in every desktop that works this way. Step 2 already measures whether Bach has that too, and there are two ways out.
@@ -135,18 +135,30 @@ One card draws every screen. Bach goes through this list from the top and takes 
 
 1. the card that the setting names,
 2. the card on which a built-in panel is connected (some laptops have a socket for the panel on both chips, and only one of them is in use),
-3. the card that the computer's firmware started with,
+3. the cards with a monitor, and among them first the one that the computer's firmware started with,
 4. the others, in a fixed order.
 
 When none can, or with `--draw cpu`, the processor draws every screen, as today.
 
 - **The choice is made when Bach starts, and again only when the drawing card is lost.** A card that appears later shows pictures. It takes the drawing over only when no card draws, because none could until then.
+- **A card with a monitor comes before one without.** Many desktop computers have a graphics chip in the processor on which no monitor hangs. It must not draw for the card in the slot.
+- **The panel counts also when the lid is closed.** When a laptop starts at a desk with its lid closed, the card of the monitors could draw, and every copy would be saved. But the choice holds until the next login. On the way home that chip would stay awake and empty the battery, and a hang of its driver would stop everything. Whoever always works at the desk sets the card.
 - The drivers of two cards load side by side. If there is no built-in panel yet and the card that the firmware used has no driver yet, Bach waits for it at most 2 seconds. Otherwise chance would decide which chip draws until the next login.
 - **The setting** is one line in `config.kdl`, `drawing-card "0000:01:00.0"`, with the address that `bachctl status` shows. Without it, or with `auto`, the list above counts. It counts from the next start of Bach, because apps hold pictures that only the card of today can read. A card that is not there or cannot draw is skipped, and `bachctl status` says so. Safe mode ignores the line.
 
 Who sets it? Somebody who plays games on a monitor of the NVIDIA chip, or whose monitor there is not smooth. Then that chip draws everything. The laptop uses more power, and when that chip's driver hangs, the whole desktop stands still and not only its monitors.
 
-In the code, drawing and showing are work that is done for a screen, and not two kinds of cards. For now the answer to "who draws this screen" is always the same. That costs nothing, and later a card can draw some screens and only show others.
+### The choice can be swapped
+
+Which way is the best is not known before it is measured. So it must be cheap to try another one.
+
+- **Who draws is asked for each screen, and nothing outside the drawing may count on one answer for all of them.** Drawing and showing are work that is done for a screen, and not two kinds of cards. This is a rule, and ADR 0752 adds it to the invariants. Bach is close to it: since ADR 0111 the card can draw one screen and the processor the next. Three places still count on one drawing card: the formats that apps are offered, the test whether an app's picture can be read, and the kept pictures of windows that close or change their size. They get the cards that draw as a list, which has one entry for now.
+- **One function answers.** It is a pure one in `bach-model`. It knows the cards, what they can do, what hangs on them and what the person has set. For each screen it says which card draws it, whether the showing card may copy the picture or the processor carries it, and whether Bach draws one picture ahead. For now every screen gets the same drawing card. To choose in another way is to write another such function.
+- **Each answer can be forced when Bach starts:** the first one with the setting, the others with options of `bach --tty` beside `--draw`. They come with the step that brings the choice, and they are for trials, so that the same laptop can be measured both ways. `bachctl status` says what is forced.
+- **The tests keep the rule true.** The simulation also runs with a function that lets each card draw its own screens, although nothing real can do that yet. What secretly counts on one drawing card fails there.
+- **It is no plug-in system.** Bach has one such function. A second one is there only while the two are compared.
+
+What the rule cannot do is make way B cheap, see "Alternatives considered". A second place to draw, with the pictures of the windows on both cards, stays the largest piece of that work. But nothing else has to change for it.
 
 ### One desktop from several cards
 
@@ -165,8 +177,8 @@ Everything that Bach asks the kernel about a showing card is done by one thread:
 - **The model already gives commands and takes what happened as events.** Today `Driver` calls the card and hands the model the answer in the same breath. For a showing card it hands the command to the thread, and the answer comes later. This is the largest change of step 2.
 - **One change at a time.** The model gives up on a command after one second today, and tries again. But a second reset must not start while the first one is still inside the driver. So a showing card gets no new command before the last one is answered.
 - **A thread that does not answer is left alone.** After 10 seconds Bach takes its card as gone: its monitors leave the desktop, and their windows go to other screens. Bach never waits for the end of such a thread, and it starts no second one for that card while the first still hangs. When the thread answers after all, the card is taken anew, as if it had been plugged in again. A chip that is still waking up has no monitor on the desktop yet, so it may take as long as it needs.
-- **When the card copies, its graphics library gets a thread of its own,** from step 3 on. This copying thread alone loads the library, makes the buffers with it and copies. So the card's thread calls nothing but the kernel. When the library hangs by itself (fact 10), the card's thread still answers: it goes on with the processor's copy, and it can show black when the session locks. A copying thread that hangs is left alone and not replaced. No monitor waits for the library either: the processor carries until the copying thread has its buffers and its test picture is right.
-- **A Bach whose thread hangs inside the kernel goes on, but it cannot end.** The kernel keeps a program until its last thread has come back. greetd, the service behind Bach's login screen, waits without a limit for the end of a session, and about ten seconds for the end of the login screen. So after a logout no login screen comes, and the computer has to be restarted. The card that hangs needs that anyway. After a login the desktop comes ten seconds late.
+- **When the card copies, its graphics library gets a thread of its own,** from step 3 on. This copying thread alone loads the library and copies. It also makes the buffers, keeps them and frees them, because all of that goes through the library. The card's thread knows them only by the kernel's number, so it calls nothing but the kernel, and the black picture waits for no cleaning up. When the library hangs by itself (fact 10), the card's thread still answers: it goes on with the processor's copy, and it can show black when the session locks. A copying thread that hangs is left alone and not replaced. No monitor waits for the library either: the processor carries until the copying thread has its buffers and its test picture is right.
+- **A Bach with a thread that hangs inside the kernel goes on, but it may not be able to end.** The kernel keeps a program until its last thread has come back, and some waits inside a driver cannot be broken off. That goes for both threads of a card. greetd, the service behind Bach's login screen, waits without a limit for the end of a session. So after a logout the login screen may not come back, and then only a restart of the computer helps. At the login it is milder: greetd waits some seconds for the login screen to end and then starts the desktop without it.
 - **The lock and the seat are no orders.** Whether the session is locked, and whether Bach holds the screens, are two facts that each thread can see at any time. It looks at them before it hands anything to the kernel, and again after each call that may have waited. So they reach a thread that is busy with something else. At the same moments it compares the clocks, as Bach does today before each frame, because a computer can sleep without a word to anybody (ADR 0394). After such a sleep it shows nothing before the main loop has spoken.
 - **Nothing can pile up.** There is room for one frame for each screen and for one change for each card, and several wishes to look again become one. Neither side waits for room on the other side.
 - **A change of consoles waits for no thread.** The sleep of the computer waits by the rules of ADR 0394, now for all cards together, and at most 4.5 seconds. The main loop goes on meanwhile.
@@ -188,7 +200,7 @@ For each buffer the thread remembers, as one rectangle, what changed since it wa
 
 **No card ever waits for another.** It would be a little faster to hand the showing card a sign of the drawing card to wait for, as GNOME does for a showing NVIDIA card. But then work that hangs on one card would also hang on the other. Bach's loop stands between them instead: it gives the order only when the drawing is done. That costs one more wake-up for each frame.
 
-**Both ends of a copy are left alone until it is done.** No picture is written while a card may still read it, and no buffer is used again while a card may still write into it. When a copy by the card is not done after one second, Bach lets go of both, gives the screen new ones and begins with a whole picture. From then on the processor carries. It makes no difference whether the card hangs or its library, because the processor's way needs neither. The card copies again only when it was taken anew and the copying thread has come back. Before that there is no second try.
+**Both ends of a copy are left alone until it is done.** No picture is written while a card may still read it, and no buffer is used again while a card may still write into it. When a copy by the card is not done after one second, Bach lets go of both, gives the screen new ones and begins with a whole picture. From then on the processor carries. It makes no difference whether the card hangs or its library, because the processor's way needs neither. The card copies again only when it was taken anew and the copying thread has come back. Before that there is no second try. Each copy has a number, and after that one second it counts for nothing: a late answer shows no picture and only frees what belonged to that copy.
 
 **Apps notice nothing.** A screen whose picture the processor carries is still drawn by a card. Today Bach stops offering the card's pictures to all apps as soon as any screen is filled by the processor (ADR 0245). That rule must look at who draws, not at how the picture gets across. Otherwise a second monitor would slow down every app.
 
@@ -198,11 +210,12 @@ For each buffer the thread remembers, as one rectangle, what changed since it wa
 
 A screen that keeps its last picture keeps showing your mail. So the lock must reach every card by itself.
 
-- **When the session locks, each thread shows black as soon as its card takes a request,** from a picture that it made when the screen was lit. For that it needs neither the drawing card nor a graphics library, only the kernel. When the kernel refuses the black picture, the screen is switched off and lit anew at once, as one whose frames keep failing is (ADR 0107), and then it starts with black. Only while a monitor switches does its card take nothing else, for at most 5 seconds (ADR 0115). The picture of the lock follows in the usual way.
+- **When the session locks, each thread shows black as soon as its card takes a request,** from a picture that it made when the screen was lit. For that it needs neither the drawing card nor a graphics library, only the kernel. At a lock one refusal is enough: when the kernel does not take the black picture, Bach switches the screen off at once, and ADR 0107 rules only the tries to light it again. Only while a monitor switches does its card take nothing else, for at most 5 seconds (ADR 0115). The picture of the lock follows in the usual way.
 - **Each picture carries the number of the lock under which it was drawn,** as today (ADR 0173). A thread throws away what was drawn before the lock. A screen that is lit while the session is locked starts with black.
 - **The lock program hears `locked` only when no screen of any card can still show the desktop.** Each card must pass the test that Bach's one card has to pass today (ADR 0173 rule 4): Bach holds it, no reset of it is waiting, and for each of its screens it has said that the black picture or the lock is shown, or that the screen is dark. That goes also for screens that are just being lit, switched or brought back, because a picture of the desktop may already be on its way to them.
-- **One case is left: a card's driver hangs inside the kernel,** or refuses everything. Then no program can take the picture off that card's monitors, whatever desktop runs and whichever card drew it. Bach does not say `locked` then. Keyboard and mouse go to the lock all the same, and `bachctl status` and the log name the monitor. For the lock such a monitor counts until its card answers, or until the kernel says that it is unplugged, also when it has left the desktop.
-- **That case is easier to miss than today.** With one card such a hang stops the whole desktop, and nobody overlooks that. With two, the rest goes on and locks. Somebody may walk away while the monitor beside the laptop still shows their mail. So the lock screen itself should say it, which is open question 5. What helps is to switch the monitor off.
+- **One case is left: the kernel does not answer the card's thread,** because the driver hangs there, or it refuses everything. Then no program can take the picture off that card's monitors, whatever desktop runs and whichever card drew it. Bach does not say `locked` then. Keyboard and mouse go to the lock all the same, and `bachctl status` and the log name the monitor. For the lock such a monitor counts until its card answers, or until the kernel says that it is unplugged, also when it has left the desktop.
+- **That case is easier to miss than today.** With one card such a hang stops the whole desktop, and nobody overlooks that. With two, the rest goes on and locks. Somebody may walk away while the monitor beside the laptop still shows their mail. So the lock screen itself says it when a monitor is not covered after 5 seconds: "One monitor may still show your windows. Switch it off." It hears that from Bach as a new word of its contract. A lock program that does not know the word passes over it, as that contract asks for.
+- **The right password opens the session also then,** because Bach's guard checks it and does not wait for `locked`. That holds for Bach's own lock and for every other program that leaves the password to the guard. One that checks it itself may wait: `swaylock`, started by hand, opens nothing before it heard `locked`. Then `bachctl lock take` on another console brings the lock of the settings, or Bach's own.
 - **When it is the drawing card that hangs,** the whole desktop stands still, as today. Nobody can use the session then, and it cannot be locked either.
 - **A sleep that nobody announced** stays as ADR 0394 left it. The old picture can show for a moment at the wake-up, now on the screens of every card.
 
@@ -245,7 +258,7 @@ Nothing new. Apps hear of the drawing card alone, as today (`zwp_linux_dmabuf_v1
 Virtual screens, and sessions that are used from another computer, are planned after this. They have no part in these steps. Still, they decide between some of the ways, so this is what they need:
 
 - **A virtual screen is not a card.** It has no socket, no reset and no refresh of its own, so it gets no hardware model. It joins the desktop beside the screens of the cards. That the desktop is put together from several sources is what step 1 brings for it.
-- **Who draws it is clear with one drawing card.** If each card drew its own screens, somebody would have to decide that for each virtual screen, and a window that moves between a real and a virtual one could change cards.
+- **Who draws it is clear with one drawing card.** If each card drew its own screens, somebody would have to decide that for each virtual screen, and a window that moves between a real and a virtual one could change cards. The function that chooses is asked for a virtual screen as for any other.
 - **Drawing and showing become two lives.** Today one object holds a card's sockets and its drawing, and both end together. A session without any monitor needs only the drawing, and it has to go on while another session has the monitors. So from step 2 on the two are kept apart. That the drawing may one day use the card without the seat, by its render node, is left for then.
 - **The finished picture is the thing to hand on.** A showing card takes it today. A video encoder for a remote session wants the same: the picture, and word of when it is done. The encoder of the drawing card can read it without crossing to another card.
 - **Each finished picture has one taker.** It is the card that shows the screen, or the encoder of a virtual one. A recorder gets a picture of its own, as today. So a slow network can never hold up a monitor, and Bach needs no rules for many readers of one picture.
@@ -259,11 +272,11 @@ Virtual screens, and sessions that are used from another computer, are planned a
 | Which cards there are and which are open | `bach-core`, one list of at most 4 | The kernel's notices, the seat |
 | What hangs on a card, its reset, its changes and retries | One `Model` in `bach-model` for each card, on the main loop | Answers of that card, with its generation number |
 | Which monitor is which, places, arrangement, profiles, main screen | One for the whole desktop, above the cards | As today |
-| Which card draws | `bach-core` | The start, and the loss of the drawing card |
+| Which card draws a screen, and how its picture may get to the monitor | One function in `bach-model` | It is asked at the start, when a screen lights, and when a card that draws is lost |
 | The finished picture of a screen, and the one in main memory | The drawing side, on the main loop | Written by the drawing card, and only while nobody reads it |
-| A showing card's screens, its buffers, its black picture | The thread of that card | Only that thread |
-| Its graphics library, from step 3 on | The copying thread of that card | Only that thread. It makes the buffers that it copies into and hands them over |
-| How pictures get to a card | The thread of that card | The test picture when it is taken, and the first failed copy |
+| A showing card's screens, its plain buffers, its black picture | The thread of that card | Only that thread |
+| Its graphics library and the buffers made with it, from step 3 on | The copying thread of that card | Only that thread. The card's thread knows the buffers by the kernel's number |
+| Whether a card really copies, or the processor carries | The thread of that card | The test picture when it is taken, and the first failed copy |
 | Whether the session is locked, and whether Bach holds the screens | The main loop. Each thread can see it at any time | The lock, the seat |
 | Whether `locked` was said | The main loop | Each card's word that it is covered |
 
@@ -286,8 +299,8 @@ Virtual screens, and sessions that are used from another computer, are planned a
 | A monitor is plugged into a sleeping chip, and the kernel tells | The thread wakes the chip, and Bach looks and lights it | The monitor lights a moment later. Nothing else stands still |
 | The same, and the kernel does not notice | Nothing, until somebody opens the page of the monitors in the settings window | The monitor stays dark until then, as in other desktops |
 | A monitor on the second card stops finishing its frames | That screen is switched off and lit again, less and less often (ADR 0101) | Only that monitor blinks |
-| The second card's driver hangs inside the kernel | After 10 seconds the card counts as gone | That monitor stands still, and its windows move to the others. After a logout the computer has to be restarted |
-| The second card's driver restarts, its graphics library hangs, or a copy by the card is never done | The processor carries from then on | A short stop on that monitor |
+| The second card's thread gets no answer, because the driver hangs inside the kernel | After 10 seconds the card counts as gone | That monitor stands still, and its windows move to the others. After a logout the login screen may not come back before a restart of the computer |
+| The second card's driver restarts, its copying thread hangs, or a copy by the card is never done | The processor carries from then on | A short stop on that monitor |
 | The drawing card's driver restarts | The drawing is set up anew (ADR 0111) | All screens stand still for a moment |
 | The drawing card's driver restarts twice in a minute | The processor draws every screen, as today | Everything is slower, and windows of some apps stay empty until they start again |
 | The drawing card's driver or its graphics library hangs inside a call | Nothing can be done from within Bach | The desktop stands still, as today, and cannot be locked |
@@ -295,8 +308,8 @@ Virtual screens, and sessions that are used from another computer, are planned a
 | The same, and the thread of the next card hangs | That card is skipped. The one after it draws, or the processor | The monitors of the card that hangs stand still |
 | The card named in the setting is missing | The list goes on | The line in `bachctl status` |
 | The session is locked while the drawing card is in trouble | Each showing card shows black by itself | Black, then the lock |
-| The session is locked while the second card's driver hangs inside the kernel | Bach does not say `locked` and names the monitor | That monitor may go on showing its last picture |
-| The session is locked while only the second card's graphics library hangs | The card's thread shows black | Black, then the lock |
+| The session is locked while the second card's thread gets no answer | Bach does not say `locked`, names the monitor, and the lock screen says it | That monitor may go on showing its last picture |
+| The session is locked while only its copying thread hangs | The card's thread shows black | Black, then the lock |
 | The computer goes to sleep while the second card does not answer | The sleep waits at most 4.5 seconds, as today (ADR 0394) | `bachctl status` says that a monitor may have shown the open session |
 | The session is away at another console | Every card is left alone, each comes back by itself | As today |
 | The computer sleeps and wakes | Each card is reset for itself, and every picture is made anew. No card waits for another | The built-in panel does not wait for the second chip |
@@ -311,6 +324,7 @@ Virtual screens, and sessions that are used from another computer, are planned a
 
 ## Affected invariants
 
+- **New:** who draws is asked for each screen, and nothing outside the drawing counts on one answer for all of them. See "The choice can be swapped".
 - **ADR 0011 rule 7:** "By default each screen is drawn by the GPU it is plugged into" becomes "One card draws every screen, and the others show a copy in memory of their own". The reason given there was that losing one card should not darken the screens of another. That still holds for every card but the drawing one. When that one goes, the others go dark for a moment and are then drawn by another card. The rest of the rule stays.
 - **ADR 0041:** Bach drives every card of its seat on which a monitor hangs. What it says about a card that comes or goes holds for each.
 - **ADR 0111:** its last open point, drawing across two cards, is settled here.
@@ -348,7 +362,7 @@ What speaks against it, for Bach and now:
 - **All looks have to work on every card:** rounded corners, blurs, kept pictures of windows that close, recordings. KWin's developer describes [how much had to change for that](https://zamundaaa.github.io/wayland/2026/12/18/fixing-multi-gpu-2.html) in KDE.
 - **The gain for games, the loudest reason, is not to be had yet.** The app's picture must arrive in a form that the strong chip reads at full speed, and Bach must still be able to draw it with the other card, for a recording or when the window moves. Telling apps about both cards at once takes the sixth version of `linux-dmabuf`. Mesa has it since November 2026 (26.3), NVIDIA's driver and Xwayland do not have it in a release yet. Bach speaks the fifth.
 
-So B is not refused. It can come later and screen by screen, chosen once when a screen lights. What this RFC builds would stay: the models, the threads, the lock, the chips that sleep, and a thread that does not ask where its finished picture comes from. What would be missing is a second place to draw, and the windows' pictures on the second card.
+So B is not refused. It can come later and screen by screen, chosen once when a screen lights. What this RFC builds would stay: the models, the threads, the lock, the chips that sleep, and a thread that does not ask where its finished picture comes from. What would be missing is a second place to draw, and the windows' pictures on the second card. One drawing card stays in any case, as the way to fall back on.
 
 **C. Chosen for each screen and frame,** as COSMIC does. In theory it is the best of both. But the choice changes whenever a menu opens or a window crosses the edge, and each change costs new copies. It needs the code of both A and B.
 
@@ -356,7 +370,7 @@ So B is not refused. It can come later and screen by screen, chosen once when a 
 
 **E. The strong chip takes over when a monitor is plugged in,** as macOS did. That is the smoothest for outer monitors. On Linux apps do not follow such a change: they hold pictures that the other chip cannot read, and most of them would show nothing until they draw again or start again. Choosing the strong chip at the start, with the setting, is the part of it that works.
 
-**When a driver hangs inside the kernel.** Only the card that a monitor is plugged into can change the picture there, whoever drew it. So with each of these ways such a monitor keeps its last picture, also at a lock. What differs is how much stops besides. When the card that draws everything hangs, everything stops. That speaks for the card of the built-in panel: a hang of the second chip then costs only the monitors on it.
+**When a driver hangs inside the kernel.** Only the card that a monitor is plugged into can change the picture there, whoever drew it. So with each of these ways such a monitor keeps its last picture, also at a lock. What differs is how much stops besides. When the card that draws everything hangs, everything stops. That is the weakest point of A. It speaks for the card of the built-in panel: a hang of the second chip then costs only the monitors on it.
 
 **Nothing in Bach.** Some laptops have a switch in the firmware for "discrete graphics only", and on some one of the USB-C sockets hangs on the processor's chip. Both are good advice for somebody in trouble, and no answer for everybody else.
 
@@ -393,20 +407,21 @@ Smithay has a module for several cards (`renderer::multigpu`), which niri and CO
 - T4. An answer from the old life of a card, after the card came back with the same numbers, changes nothing. An order that was not yet handed to the kernel when somebody changed the console shows nothing after the return, and a late answer to one that was confirms nothing. The same with a sleep, also with one that nobody announced.
 - T5. Two monitors of the same make, one on each card, then one card gone: the other keeps its place. The same monitors after a start with the drivers loaded in the other order.
 - T6. A mirror, a profile and the main screen over two cards, and the workspaces of a lost card go to the main screen.
-- T7. **Who draws:** the list, a setting for a card that is missing or cannot draw, no card that can draw, a card that appears in the first 2 seconds and one that appears later, the loss and the return of the drawing card, safe mode with the only monitor on the second card. **The drawing card is lost while the thread of the next one is inside a call:** no card ever has two owners, and a thread that hangs is skipped.
+- T7. **Who draws:** the list, a card with a monitor before one without, a panel under a closed lid, a setting for a card that is missing or cannot draw, no card that can draw, a card that appears in the first 2 seconds and one that appears later, the loss and the return of the drawing card, safe mode with the only monitor on the second card. **The drawing card is lost while the thread of the next one is inside a call:** no card ever has two owners, and a thread that hangs is skipped.
 - T8. **Which cards are open:** a card without a monitor is closed and gets no request for a minute, also after a plug and an unplug, with a socket that always says "unknown", and with a driver that sends word of a change whenever it is opened. A monitor that is plugged in during the first look is found. One that nobody told of lights after the settings window asked. `simpledrm` gives way to a card with a monitor and not to one without.
 - T9. **A thread that hangs** in each of its orders: the other card's screens miss no refresh, after 10 seconds the card counts as gone, except while it wakes up, and there is never a second thread for it, nor a second order while it hangs. A change of consoles does not wait for it, and a sleep at most 4.5 seconds.
 - T10. **The finished picture, dot by dot,** on Mesa's software renderer: a screen drawn directly and the same one through the processor's way and through the card's way, with three buffers that take turns, changes in a different corner each time, and a frame that is left out. Also with a turned and a scaled screen and a row length that is no multiple of 256.
 - T11. A copy that fails, one that never ends, a copying thread that hangs, also when the card is then taken anew, and a test picture that comes out black: the processor carries, Bach says so once, the other screens miss nothing.
-- T12. Neither end of a copy is used while the copy is not done, nor ever again after it timed out: not the finished picture, and not the buffer that it went to. An answer about a picture of the old drawing card frees none of the new one.
+- T12. Neither end of a copy is used while the copy is not done, nor ever again after it timed out: not the finished picture, and not the buffer that it went to. An answer that comes after the second, in the same life of the card, shows nothing. An answer about a picture of the old drawing card frees none of the new one.
 - T13. A screen that the processor carries takes nothing from the apps: their card pictures go on being offered.
 - T14. With one card: the same requests in the same order as before this RFC.
 - T15. **Lock while the drawing card is restarting or gone:** each showing card shows black, and only then `locked` is sent.
 - T16. **A copy from before the lock that is finished after it** is never shown.
 - T17. **Lock while a screen is just being lit, switched or brought back,** with a picture of the desktop already handed to the kernel. And a screen that is first lit after the lock. In neither case is the desktop seen after `locked`.
-- T18. **Lock while a showing card does not answer:** `locked` is not sent, keys go to the lock, the monitor is named. When the card answers, it shows black and `locked` is sent. When the kernel refuses the black picture, the screen goes dark and `locked` is sent. When only the copying thread hangs (step 3), the monitor shows black and `locked` is sent.
+- T18. **Lock while a showing card does not answer:** `locked` is not sent, keys go to the lock, the monitor is named, and the lock screen says it after 5 seconds. The right password opens the session. When the card answers, it shows black and `locked` is sent. When the kernel refuses the black picture, the screen is switched off, and `locked` is sent once the card says that it is dark. When that fails too, it is not sent and the monitor is named. When only the copying thread hangs (step 3), the monitor shows black and `locked` is sent.
 - T19. **In the VM,** two imaginary cards (VKMS can make several): both light, a window moves from one to the other, one card is switched off and on, and a recording and a lock work on both.
-- T20. Planted bugs: the socket number used without its card, a look at one card that drops the monitors of the other, a stalled card that holds the other, the copy without the changed rectangle of an older buffer, the black picture left out at a lock.
+- T20. Planted bugs: the socket number used without its card, a look at one card that drops the monitors of the other, a stalled card that holds the other, the copy without the changed rectangle of an older buffer, the black picture left out at a lock, the drawing card of one screen taken for all.
+- T21. **Who draws is asked for each screen:** T1 to T3 and T6 also run with a choice in which each card draws its own screens.
 
 What no test without hardware can show is checked by hand on a laptop with an Intel and an NVIDIA chip: see the next part.
 
@@ -416,6 +431,7 @@ On a laptop whose outer monitors hang on the second chip, with the driver's vers
 
 - **All monitors light** at the login, after plugging and unplugging, after sleep and after a change of consoles.
 - **Smooth enough:** while a picture moves steadily over a monitor of up to 60 Hz on the second chip for 60 seconds, at least 95 of 100 refreshes show a new picture, and no picture stands for longer than 100 ms. The trial writes down when each picture was shown, because Bach's own count leaves long gaps out. The same is measured for faster monitors and written down. Less there is a known limit that the documentation names, and no reason to hold the release.
+- **That is the bar for the release and not the goal.** The goal is that nobody can tell on which card a monitor hangs: no more missed refreshes than when that card draws the monitor itself. So the trial also writes down the most refreshes missed in a row, and the times between two new pictures that 50, 95 and 99 of 100 stay below. The same laptop is measured once more with the other card drawing.
 - **Compared:** the same laptop, monitor and driver with GNOME or niri, so that we know what is Bach's doing and what is the driver's.
 - **The built-in panel does not suffer:** it misses no more refreshes than with the outer monitors unplugged, also while the second chip wakes up.
 - **The lock covers all monitors** within a second, when none of them is just being switched.
@@ -428,22 +444,22 @@ Each step leaves Bach better than before. All of it together is perhaps 3,000 to
 
 1. **ADR 0751: one hardware model for each card.** `Driver` holds several models, a socket is named by its card and its number, and the desktop is made from what each card last saw. The fake backend gets a second card. Nothing that a person notices.
 2. **All monitors light.** This is the first release.
-   - **ADR 0752: which cards are open, and which one draws.** The list, `simpledrm`, safe mode, the chip that sleeps. The setting and the longer name of a socket come last in this step, because nothing waits for them.
-   - **ADR 0753: a thread for each showing card, and the processor carries.** The orders and answers, the lock, the thread that hangs, the times of each stage in `bachctl status`.
-3. **ADR 0754: the showing card copies.** The copying thread, the shared picture, the test picture, and the fall back to step 2. It is merged only if it takes clearly less of the processor or misses fewer refreshes than step 2 on a real laptop with a 4K monitor.
+   - **ADR 0752: which cards are open, and which one draws.** The list, the function that chooses and its rule, `simpledrm`, safe mode, the chip that sleeps. The setting and the longer name of a socket come last in this step, because nothing waits for them.
+   - **ADR 0753: a thread for each showing card, and the processor carries.** The orders and answers, the lock and its warning, the thread that hangs, the times of each stage in `bachctl status`.
+3. **ADR 0754: the showing card copies.** The copying thread, the shared picture, the test picture, the fall back to step 2, and an option that forces either way. It is merged only if it takes clearly less of the processor or misses fewer refreshes than step 2 on a real laptop with a 4K monitor.
 
-**Then the numbers decide.** If monitors up to 60 Hz stay below 95 of 100, Bach draws one picture ahead (ADR 0755). If the small chip is too slow for all the monitors, the screen's own card has to draw (way B).
+**Then the numbers decide.** If monitors up to 60 Hz stay below 95 of 100, or clearly behind what they reach when their own card draws, Bach draws one picture ahead (ADR 0755). If the small chip is too slow for all the monitors, the screen's own card has to draw (way B).
 
-**What is tried before any code:** GNOME and niri on the laptop on which Bach will be measured, with its monitors and its driver. That says whether fact 1 concerns this laptop at all.
+**What is tried beside step 1:** GNOME and niri on the laptop on which Bach will be measured, with its monitors and its driver. That says early whether fact 1 concerns this laptop at all.
 
 ## What comes after
 
-None of this is decided. Each point says what it would give, what it costs and what has to be known first.
+None of this is decided. Each point says what it would give, what it costs and what has to be known first. I would take the first two next: they save work on every computer, also on one with a single card, and they need no second place to draw.
 
-1. **Full-screen games and films straight to the monitor** (direct scanout). It saves the drawing of a whole picture for each frame, on one card already. It gives the most to games and needs care with the lock, with notifications and with the pointer, which the card would then have to show.
-2. **The pointer as a layer of its own.** Every card can lay a small picture over the screen by itself. Then moving the mouse needs no drawing and no copy at all. On a second card that is worth more than on the first. To be known first: how recordings and turned screens get their pointer.
-3. **Telling apps about both cards** (`linux-dmabuf`, [version 6](https://gitlab.freedesktop.org/wayland/wayland-protocols/-/merge_requests/268)). An app can then put its picture where the monitor can show it. With a graphics card in a box outside, a KWin developer saw a game go [from 27 to 50 pictures a second](https://zamundaaa.github.io/wayland/2026/07/31/fixing-multi-gpu.html), together with point 1. For laptops the developer guesses 5 to 10 %. To be known first: whether NVIDIA's driver and Xwayland take part.
-4. **Letting the screen's own card draw** (way B), chosen once when the screen lights. To be known first: what KDE's change brings. Its beta is out in January.
+1. **The pointer as a layer of its own.** Every card can lay a small picture over the screen by itself. Then moving the mouse needs no drawing and no copy at all. On a second card that is worth more than on the first. To be known first: how recordings and turned screens get their pointer.
+2. **Full-screen games and films straight to the monitor** (direct scanout). It saves the drawing of a whole picture for each frame, on one card already. It gives the most to games and needs care with the lock, with notifications and with the pointer, which the card has to show then.
+3. **Telling apps about both cards** (`linux-dmabuf`, [version 6](https://gitlab.freedesktop.org/wayland/wayland-protocols/-/merge_requests/268)). An app can then put its picture where the monitor can show it. With a graphics card in a box outside, a KWin developer saw a game go [from 27 to 50 pictures a second](https://zamundaaa.github.io/wayland/2026/07/31/fixing-multi-gpu.html), together with point 2. For laptops the developer guesses 5 to 10 %. To be known first: whether NVIDIA's driver and Xwayland take part.
+4. **Letting the screen's own card draw** (way B), chosen once when the screen lights. It could also take away the weakness that one drawing card leaves, that every monitor stands still when it hangs. For that the drawing has to leave the main loop as well. To be known first: what KDE's change brings. Its beta is out in January.
 5. **A faster way when the NVIDIA chip draws.** Either a copy with Vulkan, as KDE does, or a window surface of NVIDIA's library with a plain layout, [as GNOME does](https://gitlab.gnome.org/GNOME/mutter/-/merge_requests/4284). The first brings a second graphics interface into Bach. The second needs more `unsafe` code, and GNOME users have [reported a standstill](https://forums.developer.nvidia.com/t/eglswapbuffers-deadlock-in-libegl-nvidia-so-595-58-03-lost-wakeup-due-to-toctou-on-internal-flag/366254) inside that library's call. To be known first: how well the processor's way does on a built-in panel.
 6. **Choosing the drawing card without a new login.** Useful for somebody who works with the lid closed at a desk and without a monitor on the way. To be known first: how many apps survive it.
 7. **Choosing the card for an app,** in the launcher or with a window rule, instead of by hand with `prime-run`.
@@ -454,8 +470,12 @@ None of this is decided. Each point says what it would give, what it costs and w
 
 ## Open questions
 
-1. **Is one drawing card right, although KDE is leaving that way?** I lean to yes, as the first step. The reasons stand under question 1.
-2. **Should step 2 be released before step 3?** I lean to yes. A monitor that works and costs some processor time is better than a dark one, and it shows early what goes wrong on real hardware.
-3. **Should the setting take words such as `nvidia` too?** I lean to no, only the address. A word can mean two cards. One form is enough, and `bachctl status` shows it ready to copy.
-4. **Are 95 of 100 refreshes and 100 ms the right numbers?** They are a first guess. A person hardly sees 3 missed refreshes in a second while a window moves, and everybody sees it when half of them are missed.
-5. **When a monitor cannot be covered at a lock, should the lock screen say so in words?** I lean to yes: "One monitor may still show your windows. Switch it off." It costs a text in each language and a word in the contract with the lock program, and it is the only help there is.
+None is left that has to be settled before the work begins. These five were open while the plan was discussed:
+
+1. **Is one drawing card right, although KDE is leaving that way?** Yes, as the first step. The reasons stand under question 1, and the choice can be swapped later.
+2. **Is step 2 released before step 3?** Yes. A monitor that works and costs some processor time is better than a dark one, and it shows early what goes wrong on real hardware.
+3. **Does the setting take words such as `nvidia` too?** No, only the address. A word can mean two cards. One form is enough, and `bachctl status` shows it ready to copy.
+4. **Are 95 of 100 refreshes and 100 ms the right bar?** For the release, yes. Everybody sees it when half of the refreshes are missed. Three in a second can be seen too, when a window is dragged, so the goal after the release is higher. See "Acceptance criteria".
+5. **Does the lock screen say it in words when a monitor cannot be covered?** Yes. It costs a text in each language and a word in the contract with the lock program, and it is the only help there is.
+
+Two things are left to the steps, because they need code: whether the thread reads the drawing card's memory directly or gets a copy of the part (ADR 0753), and where the drawing card draws to when the other card copies (ADR 0754).
