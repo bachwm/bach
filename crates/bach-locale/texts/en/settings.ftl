@@ -145,6 +145,7 @@ sleep-after-minutes = Sleep
 battery-low = First warning
 battery-very-low = Last warning
 sleep-at-battery = Sleep when nearly empty
+dim-to = Dim the screen on battery
 screens-off-after-minutes = Screen off
 power-button = Power button
 lid-closed = Closing the lid
@@ -153,6 +154,7 @@ when-unused = When nobody uses the computer
 goes-away = Goes away by itself
 stays-there = Stays until you close it
 also-in-use = Also while you use it
+until-the-charger = Until the charger is back
 held-a-second = On some laptops, hold it for a second
 no-other-screen = When no other screen is plugged in
 beside-another-screen = When another screen is plugged in
@@ -163,6 +165,7 @@ after-minutes = { $count ->
    *[other] After { $count } minutes
 }
 at-percent = At { $percent }
+to-percent = To { $percent }
 system-decides = The system decides
 does-power-saver = Power saver
 does-balanced = Balanced

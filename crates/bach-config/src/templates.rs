@@ -386,6 +386,7 @@ fn the_template_of_power_kdl_shows_every_setting_as_it_is_without_the_file() {
         manage,
         profile_on_battery: None,
         profile_on_the_charger: None,
+        dims_to,
         on_battery_after_minutes,
         on_the_charger_after_minutes,
         low,
@@ -397,6 +398,7 @@ fn the_template_of_power_kdl_shows_every_setting_as_it_is_without_the_file() {
     };
     shows(&[("manage", manage && on.contains("\nmanage yes\n"))]);
     for (name, value) in [
+        ("dim-on-battery-to", dims_to),
         ("sleep-on-battery-after-minutes", on_battery_after_minutes),
         (
             "sleep-on-charger-after-minutes",

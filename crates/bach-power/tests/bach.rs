@@ -29,6 +29,7 @@ mod bach {
     const SELDOM: Duration = Duration::from_secs(3_600);
 
     const SWITCHER: &str = "org.freedesktop.UPower.PowerProfiles";
+    const LIGHT: &str = "backlight/intel_backlight/brightness";
     const GONE: &str = "org.freedesktop.DBus.Error.ServiceUnknown";
 
     static FOLDERS: AtomicU32 = AtomicU32::new(0);
@@ -49,6 +50,7 @@ mod bach {
     enum Asked {
         Sleep,
         Takes(String),
+        Lights(u32),
         Warns {
             title: String,
             replaces: u32,
@@ -70,6 +72,7 @@ mod bach {
         shows: bool,
         offers: bool,
         silent: bool,
+        backlight: PathBuf,
     }
 
     struct Folder(PathBuf);
@@ -219,6 +222,16 @@ mod bach {
                 ]);
                 connection.reply(&header, &all).await.unwrap();
             }
+            "SetBrightness" => {
+                assert_eq!(path, "/org/freedesktop/login1/session/auto");
+                let body = call.body();
+                let (class, name, to): (&str, &str, u32) = body.deserialize().unwrap();
+                assert_eq!((class, name), ("backlight", "intel_backlight"));
+                let file = standing.lock().unwrap().backlight.clone();
+                std::fs::write(file, to.to_string()).unwrap();
+                asked.send(Asked::Lights(to)).unwrap();
+                connection.reply(&header, &()).await.unwrap();
+            }
             "CloseNotification" => {
                 let shown = call.body().deserialize().unwrap();
                 asked.send(Asked::TakesBack(shown)).unwrap();
@@ -291,6 +304,7 @@ mod bach {
                 shows: true,
                 offers: true,
                 silent: false,
+                backlight: folder.0.join(LIGHT),
             }));
             let (tell, asked) = mpsc::channel();
             let (connection, calls) = zbus::block_on(async {
@@ -328,6 +342,7 @@ mod bach {
             let clock = slept.clone();
             let around = Surroundings {
                 supplies: folder.0.join("supplies"),
+                backlights: folder.0.join("backlight"),
                 settings: Some(folder.0.join("power.kdl")),
                 buses: Buses {
                     system: Some(address.clone()),
@@ -386,6 +401,12 @@ mod bach {
             self.folder.put("supplies/AC/type", "Mains\n");
             self.folder
                 .put("supplies/AC/online", if plugged { "1\n" } else { "0\n" });
+        }
+
+        fn lights(&self) {
+            self.folder.put(LIGHT, "400\n");
+            let full = LIGHT.replace("brightness", "max_brightness");
+            self.folder.put(&full, "400\n");
         }
 
         fn uses(&self) {
@@ -592,6 +613,17 @@ mod bach {
     }
 
     #[test]
+    fn the_screen_is_darker_on_battery_and_gets_its_brightness_back() {
+        let laptop = Laptop::with("dim-on-battery-to 0", 80);
+        laptop.lights();
+        laptop.saves("dim-on-battery-to 70");
+        assert_eq!(laptop.asked(), Asked::Lights(280));
+        laptop.charger(true);
+        assert_eq!(laptop.asked(), Asked::Lights(400));
+        assert!(laptop.is_quiet());
+    }
+
+    #[test]
     fn what_works_on_this_computer_is_told_line_by_line() {
         let me = rustix::process::getuid().as_raw();
         let laptop = Laptop::with("sleep-on-battery-after-minutes 0", 80);
@@ -603,7 +635,7 @@ mod bach {
             };
             works::told(&folder.0, &folder.0.join("processes"), &buses, uid)
         };
-        let nothing = "sleep yes\nbattery none\ncharger yes\nwatts none\nprofile none\nprofiles none\nlid none\nbutton system\nruns no";
+        let nothing = "sleep yes\nbattery none\ncharger yes\nwatts none\nprofile none\nprofiles none\nbacklight none\nlid none\nbutton system\nruns no";
         laptop.standing.lock().unwrap().silent = true;
         let asked = Instant::now();
         assert_eq!(told("bus", me), nothing);
@@ -613,6 +645,7 @@ mod bach {
         laptop.standing.lock().unwrap().offers = false;
         assert_eq!(told("bus", me), nothing);
         laptop.standing.lock().unwrap().offers = true;
+        laptop.lights();
         for (name, word) in [
             ("type", "Battery"),
             ("status", "Discharging"),
@@ -631,7 +664,7 @@ mod bach {
                 (what, who, why, mode, me, 42)
             })
             .to_vec();
-        let whole = "battery 83\ncharger no\nwatts 9\nprofile balanced\nprofiles power-saver balanced\nlid bach\nbutton bach\nruns";
+        let whole = "battery 83\ncharger no\nwatts 9\nprofile balanced\nprofiles power-saver balanced\nbacklight yes\nlid bach\nbutton bach\nruns";
         assert_eq!(told("bus", me), format!("sleep yes\n{whole} no"));
         folder.put("processes/42/cmdline", "/usr/bin/bach-power\0");
         assert_eq!(told("bus", me), format!("sleep yes\n{whole} yes"));

@@ -46,8 +46,8 @@ From the beta on, Bach will speak an old version of a stable interface for at le
 | `$XDG_RUNTIME_DIR/bach-theme`, where `bach-theme` puts `bar.css`, `mako.conf`, `fuzzel.ini` and `kitty.conf` in the colours of the theme (ADR 0648). Each but the last begins by naming the file of the same name in `/usr/share/bach/desktop` | `bach-desktop`, and people who want the colours in settings of their own | changing |
 | `NAME-dark.jpg` and `NAME-light.jpg` in `~/.config/bach/themes`, else in `/usr/share/bach/desktop/wallpapers`: the wallpaper that `bach-theme wallpaper` shows with swaybg for the theme `NAME`. Without one it is `/usr/share/bach/desktop/wallpaper.jpg` (ADR 0682) | `bach-desktop`, and people who make a theme | changing |
 | `lock.kdl` | `bach-lock` alone. No other lock program has to read it | set by `bach-lock`, not by Bach |
-| `power.kdl` | `bach-power` alone, which puts an unused computer to sleep, warns about the battery (ADR 0501) and sets the power profile (ADR 0716). It uses `ext_idle_notifier_v1` and nothing else of Bach's | set by `bach-power`, not by Bach |
-| `bach-power works`: what of sleep, battery, power profiles, lid and power button works on this computer, a name and its answer in each line (ADR 0714, 0715, 0716) | `bachctl doctor` and `bach-settings` | changing |
+| `power.kdl` | `bach-power` alone, which puts an unused computer to sleep, warns about the battery (ADR 0501), sets the power profile (ADR 0716) and dims the screen on battery (ADR 0717). It uses `ext_idle_notifier_v1` and nothing else of Bach's | set by `bach-power`, not by Bach |
+| `bach-power works`: what of sleep, battery, power profiles, brightness, lid and power button works on this computer, a name and its answer in each line (ADR 0714 to 0717) | `bachctl doctor` and `bach-settings` | changing |
 | How Bach starts `xwayland-satellite` | Bach's own build of it, or the installed one | private |
 | Bach's black box, kept changes and remembered layouts in `$XDG_STATE_HOME/bach` | Bach | private |
 
