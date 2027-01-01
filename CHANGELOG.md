@@ -2,12 +2,12 @@
 
 Newest version first. New settings are named, because an older Bach does not know them: whoever goes back one version takes those lines out of the settings files.
 
-## Not released yet
+## 0.3.0
 
 - You can say what closing the lid does, sleep or stay awake, for battery and charger each, and what the power button does: open the menu to log out or shut down, sleep, make the screens dark, shut down or nothing. The new settings in `config.kdl` are `lid-closed-on-battery`, `lid-closed-on-charger` and `power-button`.
-- A short press of the power button opens the menu to lock, log out, sleep, restart or shut down. Before, it shut the computer down at once. `power-button shut-down` in `config.kdl` gives that back, and what you told the system itself about the button, in `logind.conf`, still counts.
+- The power button opens the menu to lock, log out, sleep, restart or shut down. Before, a press shut the computer down at once. Some laptops want the button held for about a second. `power-button shut-down` in `config.kdl` gives the old way back, and what you told the system itself about the button, in `logind.conf`, still counts.
 - `bachctl doctor` has a new part, "Power": whether this computer can sleep, how full the battery is, and who decides about the lid and the power button. When something does not work, it says why and what to do. The new setting `manage no` in `power.kdl` leaves the battery and an unused computer to another program.
-- The settings window has a page "Power": when the computer sleeps on battery and on the charger, the warnings about the battery, when the screens go dark, and what the lid and the power button do. On a laptop it shows how many watts the computer uses. What cannot work on your computer is grey and says why. The names of the pages now stand in a list at the side.
+- The settings window has a page "Power": when the computer sleeps on battery and on the charger, the warnings about the battery, when the screens go dark, and what the lid and the power button do. On battery it shows how many watts the computer uses. What cannot work on your computer is grey and says why. In a wide window the names of the pages now stand in a list at the side.
 - The settings window has an icon of its own: Bach's logo with a gear.
 - Bach uses a fixed version of the library through which it talks to the power and login service. With the old one, another program could cut that link, or make Bach use much memory, by sending certain messages.
 - Coming back from another console no longer puts the computer to sleep at once when you were away longer than the time after which it sleeps. Tools such as `swayidle` now also hear on time that nobody uses your session while another console is shown.
@@ -18,9 +18,10 @@ Newest version first. New settings are named, because an older Bach does not kno
 - Windows still glide when the computer is very busy. Before, Bach left out animations together with blurs, shadows and glows. The new setting `under-load` in `config.kdl` chooses: `keep-animations`, `drop-effects` for what Bach did before, or `keep-all`.
 - `bachctl doctor report` also says how much of the processor, the graphics card and the memory Bach uses. It measures for five seconds and shows a bar meanwhile, so run it while Bach feels slow.
 - Pens on drawing tablets work. A drawing app hears how hard the pen presses, how it leans and which end of it you use; every other app takes the pen for a mouse. The tablet covers the monitor you are working on.
-- `bach-tablet` chooses where on your screens a drawing tablet draws. Drag a frame over the place, move it, or click a window or an empty monitor; the pen draws there at once. The button "Rotate" and the key R turn the tablet by a quarter, for one that stands on its side or lies the other way round, and the frame turns with it. Enter keeps all of it, also after a restart, and Escape goes back. The frame always has the proportions of your tablet. It has no key by itself: `bind "Mod+p" run "bach-tablet"` in the `keys` block of `wm.kdl` gives it one.
+- `bach-tablet` chooses where on your screens a drawing tablet draws. Drag a frame over the place, move it, or click a window or an empty monitor; the pen draws there at once. The button "Rotate" and the key R turn the tablet by a quarter, for one that stands on its side or lies the other way round, and the frame turns with it. Enter keeps all of it, also after a restart, and Escape goes back. The frame always has the proportions of your tablet. It has no key by itself: `bind "Mod+p" run "bach-tablet"` in the `keys` block of `wm.kdl` gives it one. Before you go back to an older Bach, press A there, rotate the tablet back to how it stood at first, and press Enter. Otherwise the older Bach starts without the monitor changes and profiles that you kept.
 - The buttons on a drawing tablet can press keys, such as Ctrl+z, or Shift for as long as you hold the button. The new block `tablet` in `config.kdl` says what each `button` presses.
 - The settings window has a page "Pen tablet". It shows which drawing tablet Bach sees, which way it lies and where its pen draws. You can turn the tablet there, and a button opens `bach-tablet` to choose another place.
+- Until the beta, the settings and what other programs build on can change with a release. This page says what changed and what to edit.
 
 ## 0.2.0
 
