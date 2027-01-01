@@ -318,6 +318,7 @@ pub struct Settings {
     pub lid_closed_panel: Option<LidClosedPanel>,
     pub lid_closed_on_battery: Option<LidClosed>,
     pub lid_closed_on_charger: Option<LidClosed>,
+    pub lid_closed_with_monitors: Option<LidClosed>,
     pub power_button: Option<PowerButton>,
     pub under_load: Option<UnderLoad>,
     pub window_manager: Manager,
@@ -1371,6 +1372,9 @@ fn settings(nodes: &[Node], errors: &mut Errors<'_>) -> Settings {
             }
             "lid-closed-on-charger" => {
                 settings.lid_closed_on_charger = one_word(node, &LIDS_CLOSED, errors);
+            }
+            "lid-closed-with-monitors" => {
+                settings.lid_closed_with_monitors = one_word(node, &LIDS_CLOSED, errors);
             }
             "power-button" => settings.power_button = one_word(node, &POWER_BUTTONS, errors),
             "under-load" => settings.under_load = one_word(node, &UNDER_LOADS, errors),

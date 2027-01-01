@@ -106,16 +106,18 @@ fn a_computer_shows_only_what_it_has_and_what_bach_does() {
         "lid-closed-on-battery",
         "lid-closed-on-charger",
         "screens-off-after-minutes",
+        "lid-closed-with-monitors",
         "power-button",
     ];
     assert_eq!(names(&laptop), by_bach_itself);
     let stopped = power(&LAPTOP.replace("runs yes", "runs no"));
     assert_eq!(names(&stopped), by_bach_itself);
+    let without_a_lid = ["screens-off-after-minutes", "power-button"];
     let desktop = ["profile-on-charger", "sleep-on-charger-after-minutes"]
         .iter()
-        .chain(&by_bach_itself[2..]);
+        .chain(&without_a_lid);
     assert!(names(&power(DESKTOP)).iter().eq(desktop));
-    assert_eq!(names(&Power::default()), by_bach_itself[2..]);
+    assert_eq!(names(&Power::default()), without_a_lid);
 }
 
 #[test]
@@ -151,16 +153,16 @@ fn what_cannot_work_says_why_and_is_not_offered() {
 #[test]
 fn a_lid_or_a_button_that_the_system_keeps_is_named_only_when_it_was_set() {
     let mut power = power(&LAPTOP.replace(" bach", " system"));
-    let (battery, charger) = (
-        named("lid-closed-on-battery"),
-        named("lid-closed-on-charger"),
-    );
+    let lids = ["on-battery", "on-charger", "with-monitors"];
+    let lids = lids.map(|when| named(&format!("lid-closed-{when}")));
+    let values = |power: &Power| lids.map(|lid| power.value(lid).to_owned());
     assert_eq!(power.value(&BUTTON), "");
-    assert_eq!(power.value(battery), "");
+    assert_eq!(values(&power), [""; 3]);
     assert!(!power.lacks());
-    power.set.insert(charger.name, "stay-awake".to_owned());
-    assert_eq!(power.value(battery), "sleep", "one line stands for both");
-    assert!(power.is_not_left(battery) && power.is_not_left(charger));
+    power.set.insert(lids[1].name, "stay-awake".to_owned());
+    let one_line_stands_for_all = ["sleep", "stay-awake", "stay-awake"];
+    assert_eq!(values(&power), one_line_stands_for_all);
+    assert!(lids.iter().all(|lid| power.is_not_left(lid)));
     assert!(!power.is_not_left(&BUTTON) && power.lacks());
     power.works.insert("lid".to_owned(), "bach".to_owned());
     assert!(!power.lacks());

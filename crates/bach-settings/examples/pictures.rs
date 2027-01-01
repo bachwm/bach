@@ -265,6 +265,7 @@ fn main() -> Result<(), Box<dyn error::Error>> {
         ("profile-on-battery", "power-saver"),
         ("lid-closed-on-battery", "sleep"),
         ("lid-closed-on-charger", "stay-awake"),
+        ("lid-closed-with-monitors", "sleep"),
         ("power-button", "ask"),
     ];
     let mut laptop = power(LAPTOP, &chosen);

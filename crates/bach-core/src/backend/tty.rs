@@ -2935,9 +2935,9 @@ impl State {
         if self.lid.goes_dark(self.driver.dark_under_the_lid()) {
             self.life_with(Life::goes_dark);
         }
-        let closed_alone = self.driver.lid_is_closed() && !docked;
         let here = self.card.seat_active && !self.sleeping;
-        if let Some(on) = self.lid.wants_sleep(closed_alone && here, now) {
+        let closed = self.driver.lid_is_closed() && here;
+        if let Some(on) = self.lid.wants_sleep(closed, docked, now) {
             self.passes_on(Power::Sleep, on, self.lid.still_wants_it());
         }
     }

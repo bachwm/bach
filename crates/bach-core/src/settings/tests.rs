@@ -1356,6 +1356,7 @@ fn the_black_box_is_told_which_settings_were_used_where_they_came_from_and_why()
         lid_closed_panel: None,
         lid_closed_on_battery: None,
         lid_closed_on_charger: Some(bach_config::LidClosed::StayAwake),
+        lid_closed_with_monitors: None,
         power_button: Some(bach_config::PowerButton::Ask),
         under_load: Some(bach_config::UnderLoad::KeepAll),
         screens_off_after_minutes: None,
@@ -1730,6 +1731,9 @@ fn the_template_says_example_wherever_no_test_holds_it_to_what_bach_does() {
             "lid-closed-panel",
             "screens-off-after-minutes",
             "under-load",
+            "lid-closed-on-battery",
+            "lid-closed-on-charger",
+            "lid-closed-with-monitors",
             "power-button",
             "lock",
         ]

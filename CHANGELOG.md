@@ -2,6 +2,10 @@
 
 Newest version first. New settings are named, because an older Bach does not know them: whoever goes back one version takes those lines out of the settings files.
 
+## Not released yet
+
+- Closing the lid can also put a laptop to sleep while another monitor is plugged in. The new setting `lid-closed-with-monitors` in `config.kdl` says so, and the page "Power" of the settings window has it too. By itself the laptop stays awake there, as before.
+
 ## 0.3.0
 
 - You can say what closing the lid does, sleep or stay awake, for battery and charger each, and what the power button does: open the menu to log out or shut down, sleep, make the screens dark, shut down or nothing. The new settings in `config.kdl` are `lid-closed-on-battery`, `lid-closed-on-charger` and `power-button`.

@@ -101,7 +101,7 @@ fn made(name: &str) -> Option<String> {
     }
 }
 
-pub fn is_built_in(monitor: &Monitor) -> bool {
+fn is_built_in(monitor: &Monitor) -> bool {
     monitor.port.as_ref().is_some_and(|port| {
         BUILT_IN.iter().any(|kind| {
             port.strip_prefix(kind)

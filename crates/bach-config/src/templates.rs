@@ -78,6 +78,7 @@ fn the_template_of_config_kdl_shows_every_setting() {
         lid_closed_panel,
         lid_closed_on_battery,
         lid_closed_on_charger,
+        lid_closed_with_monitors,
         power_button,
         under_load,
         window_manager,
@@ -98,6 +99,10 @@ fn the_template_of_config_kdl_shows_every_setting() {
         ("lid-closed-panel", lid_closed_panel.is_some()),
         ("lid-closed-on-battery", lid_closed_on_battery.is_some()),
         ("lid-closed-on-charger", lid_closed_on_charger.is_some()),
+        (
+            "lid-closed-with-monitors",
+            lid_closed_with_monitors.is_some(),
+        ),
         ("power-button", power_button.is_some()),
         ("under-load", under_load.is_some()),
         ("window-manager", window_manager != Manager::Usual),

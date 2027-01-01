@@ -41,8 +41,9 @@ pub struct Setting {
 
 impl Setting {
     pub fn called(&self) -> String {
-        let either = self.name.replace("-on-battery", "");
-        either.replace(ON_CHARGER, "")
+        let cases = ["-on-battery", ON_CHARGER, "-with-monitors"];
+        let name = self.name.to_owned();
+        cases.iter().fold(name, |name, case| name.replace(case, ""))
     }
 
     pub fn does(&self) -> &'static str {
@@ -51,6 +52,7 @@ impl Setting {
             "battery-very-low" => "stays-there",
             "sleep-at-battery" => "also-in-use",
             "power-button" => "held-a-second",
+            "lid-closed-with-monitors" => "beside-another-screen",
             _ if self.offers == PROFILES => "how-fast",
             _ if self.offers == LID => "no-other-screen",
             _ => "when-unused",
@@ -98,15 +100,23 @@ pub static BUTTON: Setting = one(
     "ask",
     &["ask", "sleep", "screens-off", "shut-down", "nothing"],
 );
-static LID_ON_BATTERY: Setting = one("lid-closed-on-battery", BACH, "", LID);
-static LID_ON_THE_CHARGER: Setting = one("lid-closed-on-charger", BACH, "", LID);
+static LID_ON_BATTERY: Setting = one("lid-closed-on-battery", BACH, "sleep", LID);
+static LID_ON_THE_CHARGER: Setting = one("lid-closed-on-charger", BACH, "sleep", LID);
+static LID_WITH_MONITORS: Setting = one("lid-closed-with-monitors", BACH, "stay-awake", LID);
 
 pub static PAIRS: [[&Setting; 2]; 3] = [
     [&PROFILE_ON_BATTERY, &PROFILE_ON_THE_CHARGER],
     [&ON_BATTERY, &ON_THE_CHARGER],
     [&LID_ON_BATTERY, &LID_ON_THE_CHARGER],
 ];
-pub static ONES: [&Setting; 5] = [&LOW, &VERY_LOW, &NEARLY_EMPTY, &SCREENS_OFF, &BUTTON];
+pub static ONES: [&Setting; 6] = [
+    &LOW,
+    &VERY_LOW,
+    &NEARLY_EMPTY,
+    &SCREENS_OFF,
+    &LID_WITH_MONITORS,
+    &BUTTON,
+];
 
 pub fn all() -> impl Iterator<Item = &'static Setting> {
     PAIRS.iter().flatten().chain(&ONES).copied()
@@ -147,10 +157,10 @@ impl Power {
     }
 
     pub fn value(&self, setting: &Setting) -> &str {
-        let mut pair = all().filter(|one| one.offers == setting.offers);
-        let is_set = pair.any(|one| self.set.contains_key(one.name));
+        let mut alike = all().filter(|one| one.offers == setting.offers);
+        let is_set = alike.any(|one| self.set.contains_key(one.name));
         let usual = match setting.offers {
-            LID if is_set => "sleep",
+            LID if !is_set => "",
             PROFILES if is_set => "balanced",
             _ if *setting == BUTTON && self.told("button") == "system" => "",
             _ => setting.usual,
@@ -217,10 +227,6 @@ impl Power {
             _ => return false,
         };
         !self.value(setting).is_empty() && self.told(holds) == "system"
-    }
-
-    pub fn has_the_lid(&self) -> bool {
-        self.told("lid") == "bach"
     }
 
     pub fn is_on_the_charger(&self) -> bool {

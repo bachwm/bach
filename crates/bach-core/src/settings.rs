@@ -208,6 +208,10 @@ fn without_names(settings: &Settings) -> String {
         given("lid_closed_panel", settings.lid_closed_panel),
         given("lid_closed_on_battery", settings.lid_closed_on_battery),
         given("lid_closed_on_charger", settings.lid_closed_on_charger),
+        given(
+            "lid_closed_with_monitors",
+            settings.lid_closed_with_monitors,
+        ),
         given("power_button", settings.power_button),
         given("under_load", settings.under_load),
     ]

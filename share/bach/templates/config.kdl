@@ -324,19 +324,25 @@ version 1
 //  LID AND POWER BUTTON
 // ===========================================================================
 
-// What closing the lid does, on battery and with the charger in. This counts
-// while no other monitor is plugged in. With another one the computer always
-// stays awake, and only the laptop's own screen goes dark, as
-// `lid-closed-panel` above says.
+// What closing the lid does: on battery, with the charger in, and while another
+// monitor is plugged in. The first two lines do not count beside another
+// monitor.
 //
 //   sleep        the computer goes to sleep a few seconds later
-//   stay-awake   it goes on, for music or a download
+//   stay-awake   it goes on, for music, a download or the other monitors. Only
+//                the laptop's own screen goes dark, as `lid-closed-panel` above
+//                says
 //
-// With one of the two lines, the other one is `sleep` until you write it too.
-// Without both the system decides, and most laptops sleep then. Example:
+// Beside another monitor you can wake the computer and go on with the lid
+// closed: it goes to sleep again only when you close the lid once more.
+//
+// Once you write one of the three lines, the other two count as they stand
+// here. Without all three the system decides. Most laptops then sleep, but not
+// while another monitor is plugged in.
 
 /-lid-closed-on-battery sleep
-/-lid-closed-on-charger stay-awake
+/-lid-closed-on-charger sleep
+/-lid-closed-with-monitors stay-awake
 
 // What a press of the power button does. Some laptops pass on only a press of
 // about a second, and Bach never hears of a shorter one. Holding the button for

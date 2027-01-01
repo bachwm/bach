@@ -22,6 +22,7 @@ const KEPT: &str =
     "logind leaves a closed lid alone while a monitor beside the laptop's own is plugged in";
 const RESTS: Duration = Duration::from_secs(30);
 const A_MONITOR_IS_FOUND_WITHIN: Duration = Duration::from_secs(5);
+const CLOSED_ASLEEP_IS_HEARD_WITHIN: Duration = Duration::from_secs(5);
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Wish {
@@ -102,8 +103,11 @@ impl Notice {
 pub struct Lid {
     said: Option<bool>,
     is_there: bool,
+    was_open: bool,
+    just_closed: bool,
+    closing_counts_from: Option<Instant>,
     dark: bool,
-    does: Option<(LidClosed, LidClosed)>,
+    does: Option<[LidClosed; 3]>,
     rests_until: Option<Instant>,
     asked: Arc<AtomicBool>,
     asks: Asks,
@@ -111,18 +115,25 @@ pub struct Lid {
 
 impl Lid {
     pub fn takes(&mut self, settings: &Settings) {
-        let (battery, charger) = (
+        let (battery, charger, monitors) = (
             settings.lid_closed_on_battery,
             settings.lid_closed_on_charger,
+            settings.lid_closed_with_monitors,
         );
         self.calls_off();
-        let sleeps = LidClosed::Sleep;
-        self.does = (battery.is_some() || charger.is_some())
-            .then(|| (battery.unwrap_or(sleeps), charger.unwrap_or(sleeps)));
+        self.just_closed = false;
+        self.does = battery.or(charger).or(monitors).map(|_| {
+            [
+                battery.unwrap_or(LidClosed::Sleep),
+                charger.unwrap_or(LidClosed::Sleep),
+                monitors.unwrap_or(LidClosed::StayAwake),
+            ]
+        });
     }
 
     pub fn is_there(&mut self) {
         self.is_there = true;
+        self.was_open = false;
         self.said.get_or_insert(false);
     }
 
@@ -132,10 +143,14 @@ impl Lid {
     }
 
     pub fn said(&mut self, now: Instant) -> Option<bool> {
-        if self.said == Some(true) {
+        let closed = self.said.take()?;
+        if closed {
             self.waits_for_a_monitor(now);
         }
-        self.said.take()
+        let counts = self.closing_counts_from.is_none_or(|from| from <= now);
+        self.just_closed = closed && self.was_open && counts;
+        self.was_open = !closed;
+        Some(closed)
     }
 
     pub fn waits_for_a_monitor(&mut self, now: Instant) {
@@ -158,6 +173,8 @@ impl Lid {
     }
 
     pub fn rests(&mut self, now: Instant) {
+        self.just_closed = false;
+        self.closing_counts_from = Some(now + CLOSED_ASLEEP_IS_HEARD_WITHIN);
         self.waits_until(now + RESTS);
     }
 
@@ -174,20 +191,24 @@ impl Lid {
         move || asked.load(Ordering::Relaxed)
     }
 
-    pub fn wants_sleep(&mut self, closed_alone: bool, now: Instant) -> Option<Supply> {
-        if !closed_alone {
-            self.calls_off();
-        }
-        let supply = match self.does? {
-            (LidClosed::Sleep, LidClosed::Sleep) => Supply::Any,
-            (LidClosed::Sleep, LidClosed::StayAwake) => Supply::Battery,
-            (LidClosed::StayAwake, LidClosed::Sleep) => Supply::Charger,
-            (LidClosed::StayAwake, LidClosed::StayAwake) => return None,
+    pub fn wants_sleep(&mut self, closed: bool, docked: bool, now: Instant) -> Option<Supply> {
+        self.just_closed &= docked;
+        let [battery, charger, monitors] = self.does?.map(|does| does == LidClosed::Sleep);
+        let supply = match (battery, charger) {
+            _ if docked => (monitors && self.just_closed).then_some(Supply::Any),
+            (true, true) => Some(Supply::Any),
+            (true, false) => Some(Supply::Battery),
+            (false, true) => Some(Supply::Charger),
+            (false, false) => None,
         };
-        if !closed_alone || self.rests_until.is_some_and(|until| now < until) {
+        let Some(supply) = supply.filter(|_| closed) else {
+            self.calls_off();
+            return None;
+        };
+        if self.rests_until.is_some_and(|until| now < until) {
             return None;
         }
-        self.rests(now);
+        self.waits_until(now + RESTS);
         self.calls_off();
         self.asked = Arc::new(AtomicBool::new(true));
         Some(supply)
@@ -418,6 +439,8 @@ mod tests {
 
     const SOON: Duration = Duration::from_secs(10);
     const A_MOMENT: Duration = Duration::from_millis(300);
+    const SLEEP: Option<LidClosed> = Some(LidClosed::Sleep);
+    const STAY: Option<LidClosed> = Some(LidClosed::StayAwake);
 
     struct Asked {
         what: String,
@@ -695,26 +718,42 @@ mod tests {
     }
 
     fn lid(battery: Option<LidClosed>, charger: Option<LidClosed>) -> Lid {
+        lid_with(battery, charger, None)
+    }
+
+    fn lid_with(
+        battery: Option<LidClosed>,
+        charger: Option<LidClosed>,
+        monitors: Option<LidClosed>,
+    ) -> Lid {
         let mut lid = Lid::default();
         lid.takes(&bach_config::Settings {
             lid_closed_on_battery: battery,
             lid_closed_on_charger: charger,
+            lid_closed_with_monitors: monitors,
             ..bach_config::Settings::default()
         });
         lid
     }
 
+    fn asks_at(mut asks: impl FnMut(u64, Instant) -> bool) -> Vec<u64> {
+        let begun = Instant::now();
+        let seconds = 0..100;
+        seconds
+            .filter(|second| asks(*second, begun + Duration::from_secs(*second)))
+            .collect()
+    }
+
     #[test]
     fn a_lid_the_settings_name_is_bachs_with_and_without_a_monitor() {
-        let sleeps = Some(LidClosed::Sleep);
-        for (battery, charger, is_there, docked, wish) in [
+        for (battery, monitors, is_there, docked, wish) in [
             (None, None, true, false, None),
             (None, None, true, true, Some(Docked)),
-            (sleeps, None, true, false, Some(ByTheSettings)),
-            (None, sleeps, true, true, Some(ByTheSettings)),
-            (sleeps, sleeps, false, false, None),
+            (SLEEP, None, true, false, Some(ByTheSettings)),
+            (None, STAY, true, true, Some(ByTheSettings)),
+            (SLEEP, SLEEP, false, false, None),
         ] {
-            let mut lid = lid(battery, charger);
+            let mut lid = lid_with(battery, None, monitors);
             if is_there {
                 lid.is_there();
             }
@@ -724,38 +763,147 @@ mod tests {
     }
 
     #[test]
-    fn a_closed_lid_asks_for_the_sleep_that_the_settings_name() {
-        let (sleep, stay) = (Some(LidClosed::Sleep), Some(LidClosed::StayAwake));
-        for (battery, charger, wanted) in [
-            (None, None, None),
-            (sleep, None, Some(Supply::Any)),
-            (None, sleep, Some(Supply::Any)),
-            (sleep, stay, Some(Supply::Battery)),
-            (None, stay, Some(Supply::Battery)),
-            (stay, None, Some(Supply::Charger)),
-            (stay, stay, None),
-        ] {
-            let mut lid = lid(battery, charger);
-            assert_eq!(lid.wants_sleep(false, Instant::now()), None);
-            assert_eq!(lid.wants_sleep(true, Instant::now()), wanted);
+    fn the_template_of_the_settings_file_says_what_a_line_about_the_lid_is_when_it_is_missing() {
+        let mut shown = Lid::default();
+        shown.takes(&crate::settings::template());
+        for one_line in [lid(SLEEP, None), lid_with(None, None, STAY)] {
+            assert!(one_line.does.is_some() && one_line.does == shown.does);
         }
     }
 
     #[test]
+    fn a_closed_lid_asks_for_the_sleep_that_the_settings_name() {
+        for (battery, charger, monitors, wanted) in [
+            (None, None, None, None),
+            (SLEEP, None, None, Some(Supply::Any)),
+            (None, SLEEP, None, Some(Supply::Any)),
+            (None, None, STAY, Some(Supply::Any)),
+            (SLEEP, STAY, None, Some(Supply::Battery)),
+            (None, STAY, None, Some(Supply::Battery)),
+            (STAY, None, None, Some(Supply::Charger)),
+            (STAY, STAY, SLEEP, None),
+        ] {
+            let mut lid = lid_with(battery, charger, monitors);
+            assert_eq!(lid.wants_sleep(false, false, Instant::now()), None);
+            assert_eq!(lid.wants_sleep(true, false, Instant::now()), wanted);
+        }
+    }
+
+    fn closes(lid: &mut Lid, now: Instant) {
+        for closed in [false, true] {
+            lid.is(closed);
+            assert_eq!(lid.said(now), Some(closed));
+        }
+    }
+
+    #[test]
+    fn beside_a_monitor_only_the_setting_for_it_makes_a_closing_lid_ask_for_a_sleep() {
+        for (battery, monitors, asked) in [
+            (STAY, SLEEP, vec![5, 35, 65, 95]),
+            (SLEEP, STAY, vec![]),
+            (SLEEP, None, vec![]),
+        ] {
+            let mut lid = lid_with(battery, None, monitors);
+            let asks = asks_at(|second, now| {
+                if second == 0 {
+                    closes(&mut lid, now);
+                }
+                let wanted = lid.wants_sleep(true, true, now);
+                assert!(wanted.is_none_or(|supply| supply == Supply::Any));
+                wanted.is_some()
+            });
+            assert_eq!(asks, asked, "{battery:?} {monitors:?}");
+        }
+    }
+
+    #[test]
+    fn who_wakes_the_computer_beside_a_monitor_works_on_until_the_lid_closes_once_more() {
+        let mut lid = lid_with(None, None, SLEEP);
+        let asks = asks_at(|second, now| {
+            match second {
+                0 | 60 => closes(&mut lid, now),
+                20 => lid.rests(now),
+                _ => {}
+            }
+            lid.wants_sleep(true, true, now).is_some()
+        });
+        assert_eq!(asks, [5, 65, 95]);
+    }
+
+    #[test]
+    fn a_lid_that_closed_while_the_computer_slept_is_no_reason_to_sleep_again_beside_a_monitor() {
+        for (opens, closes, asked) in [
+            (0, 21, vec![]),
+            (21, 22, vec![]),
+            (0, 26, vec![50, 80]),
+            (21, 26, vec![50, 80]),
+        ] {
+            let mut lid = lid_with(None, None, SLEEP);
+            let asks = asks_at(|second, now| {
+                if second == 20 {
+                    lid.rests(now);
+                }
+                if second == opens || second == closes {
+                    lid.is(second == closes);
+                }
+                lid.said(now);
+                lid.wants_sleep(second >= closes, true, now).is_some()
+            });
+            assert_eq!(asks, asked, "{opens} {closes}");
+        }
+    }
+
+    #[test]
+    fn a_lid_that_bach_finds_closed_sleeps_only_without_a_monitor() {
+        for (docked, asked) in [(true, vec![]), (false, vec![5, 35, 65, 95])] {
+            let mut lid = lid_with(None, None, SLEEP);
+            lid.is(false);
+            assert_eq!(lid.said(Instant::now()), Some(false));
+            lid.is_there();
+            lid.is(true);
+            let asks = asks_at(|_, now| {
+                lid.said(now);
+                lid.wants_sleep(true, docked, now).is_some()
+            });
+            assert_eq!(asks, asked);
+        }
+    }
+
+    #[test]
+    fn a_monitor_that_comes_to_a_closed_lid_puts_nothing_to_sleep() {
+        let mut lid = lid_with(STAY, STAY, SLEEP);
+        closes(&mut lid, Instant::now());
+        let asks = asks_at(|second, now| lid.wants_sleep(true, second > 10, now).is_some());
+        assert!(asks.is_empty());
+    }
+
+    #[test]
+    fn sleep_that_is_chosen_while_the_lid_is_closed_counts_from_its_next_closing() {
+        let mut lid = lid_with(None, None, STAY);
+        closes(&mut lid, Instant::now());
+        let chosen = bach_config::Settings {
+            lid_closed_with_monitors: SLEEP,
+            ..bach_config::Settings::default()
+        };
+        lid.takes(&chosen);
+        assert!(asks_at(|_, now| lid.wants_sleep(true, true, now).is_some()).is_empty());
+    }
+
+    #[test]
     fn a_lid_that_opens_calls_off_the_sleep_that_was_not_asked_for_yet() {
-        let mut lid = lid(Some(LidClosed::Sleep), None);
-        assert!(lid.wants_sleep(true, Instant::now()).is_some());
+        let mut lid = lid(SLEEP, None);
+        assert!(lid.wants_sleep(true, false, Instant::now()).is_some());
         let still = lid.still_wants_it();
         assert!(still());
-        assert_eq!(lid.wants_sleep(false, Instant::now()), None);
-        assert_eq!(lid.wants_sleep(true, Instant::now()), None);
+        assert_eq!(lid.wants_sleep(false, false, Instant::now()), None);
+        assert_eq!(lid.wants_sleep(true, false, Instant::now()), None);
         assert!(!still());
     }
 
     #[test]
     fn a_monitor_that_may_be_on_its_way_calls_off_the_sleep_too() {
-        let mut lid = lid(Some(LidClosed::Sleep), None);
-        assert!(lid.wants_sleep(true, Instant::now()).is_some());
+        let mut lid = lid(SLEEP, None);
+        assert!(lid.wants_sleep(true, false, Instant::now()).is_some());
         let still = lid.still_wants_it();
         lid.waits_for_a_monitor(Instant::now());
         assert!(!still());
@@ -763,18 +911,18 @@ mod tests {
 
     #[test]
     fn a_setting_that_changes_calls_off_the_sleep_that_the_one_before_wanted() {
-        let mut lid = lid(Some(LidClosed::Sleep), None);
-        assert!(lid.wants_sleep(true, Instant::now()).is_some());
+        let mut lid = lid(SLEEP, None);
+        assert!(lid.wants_sleep(true, false, Instant::now()).is_some());
         let still = lid.still_wants_it();
         lid.takes(&bach_config::Settings::default());
-        assert_eq!(lid.wants_sleep(true, Instant::now()), None);
+        assert_eq!(lid.wants_sleep(true, false, Instant::now()), None);
         assert!(!still());
     }
 
     #[test]
     fn a_closed_lid_waits_for_a_monitor_that_is_plugged_in_right_before_or_after() {
         for (plugged_at, asks_at) in [(None, 5), (Some(4), 9)] {
-            let mut lid = lid(Some(LidClosed::Sleep), None);
+            let mut lid = lid(SLEEP, None);
             let begun = Instant::now();
             lid.is(true);
             assert_eq!(lid.said(begun), Some(true));
@@ -783,7 +931,7 @@ mod tests {
                 if plugged_at == Some(*second) {
                     lid.waits_for_a_monitor(now);
                 }
-                lid.wants_sleep(true, now).is_some()
+                lid.wants_sleep(true, false, now).is_some()
             };
             let asked: Vec<u64> = (0..20).filter(asks).collect();
             assert_eq!(asked, [asks_at]);
@@ -801,7 +949,7 @@ mod tests {
 
     #[test]
     fn a_lid_that_stays_closed_asks_twice_a_minute_and_not_right_after_a_wake_up() {
-        let mut lid = lid(Some(LidClosed::Sleep), None);
+        let mut lid = lid(SLEEP, None);
         let begun = Instant::now();
         let mut asked_at = Vec::new();
         for second in 0..100 {
@@ -809,7 +957,7 @@ mod tests {
             if second == 40 {
                 lid.rests(now);
             }
-            if lid.wants_sleep(true, now).is_some() {
+            if lid.wants_sleep(true, false, now).is_some() {
                 asked_at.push(second);
             }
         }

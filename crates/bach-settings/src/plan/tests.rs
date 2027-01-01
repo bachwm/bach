@@ -529,12 +529,12 @@ fn in_every_language_the_page_of_the_power_fits_and_offers_what_can_work() {
     let on_the_charger = LAPTOP.replace("charger no", "charger yes");
     let no_profiles = LAPTOP.replace("power-saver balanced", "none");
     let computers = [
-        (LAPTOP, 11),
-        (&on_the_charger, 11),
-        (&kept, 11),
-        (&cannot_sleep, 8),
-        (&no_profiles, 9),
-        (&stopped, 4),
+        (LAPTOP, 12),
+        (&on_the_charger, 12),
+        (&kept, 12),
+        (&cannot_sleep, 9),
+        (&no_profiles, 10),
+        (&stopped, 5),
         (DESKTOP, 3),
         ("", 2),
     ];
@@ -604,14 +604,9 @@ fn the_power_page_names_what_does_not_work_and_who_helps() {
     let fine = shown(&page);
     assert!(says(&fine, "On battery now") && says(&fine, "The system decides"));
     assert!(says(&fine, "Ask what to do") && !says(&fine, "bachctl doctor"));
-    for (monitors, who, below) in [
-        (vec![lap()], "bach", "When no other screen is on"),
-        (vec![lap(), side()], "bach", "Another screen is plugged in"),
-        (vec![lap(), side()], "system", "When no other screen is on"),
-    ] {
-        page.power = power(&LAPTOP.replace("lid bach", &format!("lid {who}")));
-        page.hears(read(&told(monitors)), now);
-        assert!(says(&shown(&page), below), "{who}: {below}");
+    for plugged in ["no other", "another"] {
+        let when = format!("When {plugged} screen is plugged in");
+        assert!(says(&fine, &when), "{when}");
     }
     page.power = power(&LAPTOP.replace("sleep yes", "sleep no forbidden"));
     let lacks = shown(&page);

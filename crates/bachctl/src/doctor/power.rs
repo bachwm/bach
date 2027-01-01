@@ -137,6 +137,7 @@ fn handled(machine: &Machine, settings: &Settings, told: &str) -> Vec<Finding> {
         let on = [
             settings.lid_closed_on_battery,
             settings.lid_closed_on_charger,
+            settings.lid_closed_with_monitors,
         ];
         findings.push(LID.finding(on.iter().any(Option::is_some), lid));
     }
