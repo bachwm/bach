@@ -207,7 +207,7 @@ Bach is in public alpha. This is what we work on, in this order. The order can c
 
 **Now: a clean base**
 
-- **A screenshot tool that stands on its own,** built on the library that Bach's other programs share.
+- **The screenshot tool in its own repository,** built on the library that Bach's other programs share.
 - **Your theme's colours for more programs,** beyond the ones that Bach sets up for you.
 - **A message on the screen** when one of your settings files has a mistake.
 - **A history for the clipboard.**
@@ -221,7 +221,7 @@ Bach is in public alpha. This is what we work on, in this order. The order can c
 **Then: your desktop from another computer**
 
 - **Virtual screens,** which need no monitor.
-- **Remote sessions.** Leave your desktop running on one computer, and pick up from another where you left off.
+- **Remote sessions.** Leave your desktop running on one computer. On another, pick up where you left off.
 
 **Then: a beta**
 
@@ -229,7 +229,7 @@ Bach is in public alpha. This is what we work on, in this order. The order can c
 - **A step-by-step guide** through the installation and your first day with Bach.
 - **A USB stick** to try Bach without installing it.
 
-At any time we welcome reports from **more real computers**: AMD or NVIDIA graphics, other docks, other monitors.
+We always welcome reports from people who use AMD or NVIDIA graphics, other docks or other monitors.
 
 **Later**
 
