@@ -87,6 +87,34 @@ impl Desk {
         }
     }
 
+    fn slow() -> Desk {
+        let mut desk = Desk::with(&[ONE]);
+        desk.fake.late = vec![TWO];
+        let patient = Config {
+            command_timeout: 12_000,
+            scan_timeout: 12_000,
+            ..Config::default()
+        };
+        desk.driver.opens(TWO, patient);
+        desk.plug(ONE, 7, 70);
+        desk.plug(TWO, 7, 71);
+        desk.rest();
+        desk
+    }
+
+    fn orders(&mut self) -> Vec<Order<(u32, u32)>> {
+        let orders = std::mem::take(&mut self.fake.orders);
+        assert!(orders.iter().all(|(card, _)| *card == TWO));
+        orders.into_iter().map(|(_, order)| order).collect()
+    }
+
+    fn answers(&mut self, done: Result<(), Unlit>) {
+        let now = self.now();
+        self.fake.clock = Some(now);
+        self.driver.answered(&mut self.fake, TWO, done);
+        self.rest();
+    }
+
     fn rest(&mut self) {
         for _ in 0..200 {
             let looks = self.fake.looks();
@@ -580,4 +608,115 @@ fn whatever_happens_to_two_cards_every_monitor_lights_in_the_end() {
         let plugged: Vec<(CardId, u32)> = desk.plugged.keys().copied().collect();
         assert_eq!(desk.lit(), plugged, "seed {seed}");
     }
+}
+
+fn lights_seven() -> Order<(u32, u32)> {
+    Order::Light {
+        connector: ConnectorId(7),
+        crtc: CrtcId(40),
+        mode: FULL_HD,
+    }
+}
+
+#[test]
+fn a_card_that_answers_later_holds_up_nothing_and_gets_one_order_at_a_time() {
+    let mut desk = Desk::slow();
+    assert_eq!(desk.orders(), vec![Order::Reset]);
+    assert_eq!(desk.lit(), vec![(ONE, 7)]);
+    for _ in 0..8 {
+        desk.later(1_000);
+        desk.rest();
+    }
+    assert_eq!(desk.orders(), vec![]);
+    desk.plug(ONE, 8, 72);
+    desk.rest();
+    assert_eq!(desk.lit(), vec![(ONE, 7), (ONE, 8)]);
+
+    desk.answers(Ok(()));
+    assert_eq!(desk.orders(), vec![lights_seven()]);
+    desk.later(3_000);
+    desk.rest();
+    assert_eq!(desk.orders(), vec![]);
+    desk.answers(Ok(()));
+    assert_eq!(desk.orders(), vec![]);
+    assert_eq!(desk.lit(), vec![(ONE, 7), (ONE, 8), (TWO, 7)]);
+    assert_eq!(desk.changes_of(TWO), vec![]);
+}
+
+#[test]
+fn a_late_refusal_leads_to_a_lower_mode() {
+    let mut desk = Desk::slow();
+    desk.answers(Ok(()));
+    desk.orders();
+    desk.answers(Err(Unlit::Refused("it does not fit".to_string())));
+    let lower = Order::Light {
+        connector: ConnectorId(7),
+        crtc: CrtcId(40),
+        mode: HD,
+    };
+    assert_eq!(desk.orders(), vec![lower]);
+    desk.answers(Ok(()));
+    assert_eq!(desk.mode(TWO, 7), Some(HD));
+}
+
+#[test]
+fn an_answer_from_before_a_change_of_consoles_counts_for_nothing_after_it() {
+    let mut desk = Desk::slow();
+    desk.answers(Ok(()));
+    assert_eq!(desk.orders(), vec![Order::Reset, lights_seven()]);
+    let now = desk.now();
+    desk.driver.paused(&mut desk.fake, now);
+    desk.rest();
+    desk.driver.resumed(&mut desk.fake, now);
+    desk.rest();
+    assert_eq!(desk.orders(), vec![]);
+    assert!(!desk.driver.draws(TWO));
+
+    desk.answers(Ok(()));
+    assert!(!desk.driver.draws(TWO));
+    assert_eq!(desk.orders(), vec![Order::Reset]);
+    assert_eq!(desk.lit(), vec![(ONE, 7)]);
+    desk.answers(Ok(()));
+    assert!(desk.driver.draws(TWO));
+    desk.answers(Ok(()));
+    assert_eq!(desk.lit(), vec![(ONE, 7), (TWO, 7)]);
+}
+
+#[test]
+fn a_sleep_waits_for_the_word_of_a_card_that_answers_later() {
+    let mut desk = Desk::slow();
+    desk.answers(Ok(()));
+    desk.orders();
+    let now = desk.now();
+    desk.driver.falls_asleep(&mut desk.fake, now);
+    assert_eq!(desk.orders(), vec![]);
+    desk.driver.answered(&mut desk.fake, TWO, Ok(()));
+    assert_eq!(desk.orders(), vec![Order::Reset]);
+    assert!(!desk.driver.sleeps_dark());
+
+    desk.driver
+        .answered(&mut desk.fake, TWO, Err("busy".into()));
+    assert!(!desk.driver.sleeps_dark());
+    assert_eq!(desk.orders(), vec![]);
+    desk.driver.darkens_again(&mut desk.fake);
+    assert_eq!(desk.orders(), vec![Order::Reset]);
+    desk.driver.answered(&mut desk.fake, TWO, Ok(()));
+    assert!(desk.driver.sleeps_dark());
+}
+
+#[test]
+fn a_card_that_is_taken_anew_forgets_what_it_was_asked() {
+    let mut desk = Desk::slow();
+    desk.orders();
+    let now = desk.now();
+    desk.driver.card_replaced(&mut desk.fake, TWO, now);
+    desk.rest();
+    assert_eq!(desk.orders(), vec![Order::Reset]);
+    desk.answers(Ok(()));
+    desk.answers(Ok(()));
+    assert_eq!(desk.lit(), vec![(ONE, 7), (TWO, 7)]);
+    let now = desk.now();
+    desk.driver
+        .answered(&mut desk.fake, TWO, Err("late".into()));
+    assert!(!desk.driver.due(now));
 }

@@ -3,10 +3,9 @@ use std::time::{Duration, Instant};
 
 use bach_model::{
     Arrangement, Asked, COMMANDED, Change, Chosen, Command, Commanded, Config, Connected,
-    ConnectorId, CrtcId, Drive, Event, Fit, Grace, Hold, InstanceId, Key, Kind, Layouts, Mode,
-    Model, OnTrial, Outcome, PlaceId, Places, Scale, Screen, Seen, Setting, Shows, Size, Snapshot,
-    Spot, Standing, Time, Turn, Unsound, Wanted, built_in, closest, on_the_desktop, shows,
-    stays_lit,
+    ConnectorId, CrtcId, Event, Fit, Grace, Hold, InstanceId, Key, Kind, Layouts, Mode, Model,
+    OnTrial, Outcome, PlaceId, Places, Scale, Screen, Seen, Setting, Shows, Size, Snapshot, Spot,
+    Standing, Time, Turn, Unsound, Wanted, built_in, closest, on_the_desktop, shows, stays_lit,
 };
 
 use crate::blackbox::Journal;
@@ -20,8 +19,8 @@ use crate::kept::{Kept, Tablet};
 use super::repeats::Looks;
 use super::{
     Answer, Called, CardId, Clocks, Copied, GIVEN_BACK_ASKED_EVERY, GIVEN_BACK_HELD, Look, Naps,
-    PLACES_TOLD, Picture, Profile, Request, Rereads, Socket, Unlit, WAKE_UP_OVERDUE, Wish, clock,
-    flip_wished, given_names, hertz, mirror_wished, mode_wished, name_of, off_wished,
+    Order, PLACES_TOLD, Picture, Profile, Request, Rereads, Socket, Unlit, WAKE_UP_OVERDUE, Wish,
+    clock, flip_wished, given_names, hertz, mirror_wished, mode_wished, name_of, off_wished,
     position_wished, preferred_first, shape, since_start, stands_for, turn_wished, wish_settings,
 };
 
@@ -31,7 +30,7 @@ mod profiles;
 mod saving;
 mod tablets;
 
-use card::{Card, Offer, Plugged};
+use card::{Card, Offer, Plugged, Under};
 
 const STALLED: &str = "a frame did not complete within a second";
 pub const FAILING: &str = "its frames keep failing";
@@ -47,6 +46,8 @@ pub trait Display {
 
     fn describe(mode: &Self::Mode) -> Mode;
     fn look(&mut self, request: Request) -> bool;
+    fn answers_later(&self, card: CardId) -> bool;
+    fn order(&mut self, card: CardId, order: Order<Self::Mode>);
     fn owned(&mut self, card: CardId) -> bool;
     fn reset(&mut self, card: CardId) -> Result<(), String>;
     fn light(
@@ -236,6 +237,13 @@ impl<D: Display> Driver<D> {
             mends: !cfg!(debug_assertions),
             fault: None,
             mended: None,
+        }
+    }
+
+    pub fn opens(&mut self, id: CardId, config: Config) {
+        if self.card(id).is_none() {
+            self.cards.push(Card::new(id, config));
+            self.requested = true;
         }
     }
 
@@ -1325,6 +1333,7 @@ impl<D: Display> Driver<D> {
             if let Some(card) = self.card_mut(id) {
                 card.current = false;
                 card.away = true;
+                card.lets_go();
             }
         }
         self.watch_trial(self.time(now));
@@ -1415,6 +1424,8 @@ impl<D: Display> Driver<D> {
             }
             card.current = false;
             card.dark_asleep = false;
+            card.under = None;
+            card.held = None;
             card.rereads = Rereads::default();
             card.reread_raised = false;
             card.directory.forget();
@@ -1440,6 +1451,7 @@ impl<D: Display> Driver<D> {
         for card in &mut self.cards {
             card.current = false;
             card.dark_asleep = false;
+            card.lets_go();
         }
         self.asleep = true;
         self.watch_trial(self.time(now));
@@ -1467,6 +1479,13 @@ impl<D: Display> Driver<D> {
     }
 
     fn darkens(&mut self, display: &mut D, id: CardId) -> Result<(), String> {
+        if display.answers_later(id) {
+            if let Some(card) = self.card_mut(id).filter(|card| card.under.is_none()) {
+                card.under = Some(Under::Darkening);
+                display.order(id, Order::Reset);
+            }
+            return Ok(());
+        }
         let dark = display.reset(id).and_then(|()| self.settle(display, id));
         if let Some(card) = self.card_mut(id) {
             card.dark_asleep = dark.is_ok();
@@ -2267,8 +2286,16 @@ impl<D: Display> Driver<D> {
             .flat_map(|card| card.statuses(self.asleep))
     }
 
-    pub fn monitors(&self) -> Vec<control::MonitorStatus> {
-        self.statuses().map(|(_, status)| status).collect()
+    pub fn monitors(
+        &self,
+        named: impl Fn(CardId) -> Option<String>,
+    ) -> Vec<control::MonitorStatus> {
+        self.statuses()
+            .map(|(socket, status)| control::MonitorStatus {
+                other_card: named(socket.card),
+                ..status
+            })
+            .collect()
     }
 
     pub fn session(&self) -> &'static str {
@@ -2412,14 +2439,93 @@ impl<D: Display> Driver<D> {
                 }
                 false
             }
+            change if display.answers_later(id) => {
+                self.hand_over(display, id, change);
+                false
+            }
+            change => {
+                let done = self.changes_now(display, id, &change);
+                self.changed(display, id, change, done);
+                true
+            }
+        }
+    }
+
+    fn hand_over(&mut self, display: &mut D, id: CardId, change: Command) {
+        let Some(card) = self.card_mut(id) else {
+            return;
+        };
+        if card.under.is_some() {
+            card.held = Some(change);
+            return;
+        }
+        match card.order(&change, D::describe) {
+            Ok(order) => {
+                card.under = Some(Under::Command(change));
+                display.order(id, order);
+            }
+            Err(why) => self.changed(display, id, change, Err(why.into())),
+        }
+    }
+
+    pub fn answered(&mut self, display: &mut D, id: CardId, done: Result<(), Unlit>) {
+        let asleep = self.asleep;
+        let Some(card) = self.card_mut(id) else {
+            return;
+        };
+        match card.under.take() {
+            Some(Under::Command(change)) => self.changed(display, id, change, done),
+            Some(Under::Darkening) => card.dark_asleep = asleep && done.is_ok(),
+            Some(Under::Left) => self.darkens_again(display),
+            None => return,
+        }
+        self.requested = true;
+        if let Some(held) = self.card_mut(id).and_then(|card| card.held.take()) {
+            self.hand_over(display, id, held);
+        }
+    }
+
+    fn changes_now(&mut self, display: &mut D, id: CardId, change: &Command) -> Result<(), Unlit> {
+        if matches!(change, Command::Enable { .. })
+            && self.card(id).is_some_and(|card| card.undrained)
+        {
+            self.settle(display, id)?;
+        }
+        let order = self
+            .card(id)
+            .ok_or_else(|| "the card is gone".to_string())
+            .and_then(|card| card.order(change, D::describe))?;
+        match order {
+            Order::Reset => {
+                display.reset(id)?;
+                Ok(self.settle(display, id)?)
+            }
+            Order::Off { crtc } => {
+                display.switch_off(id, crtc)?;
+                Ok(self.settle(display, id)?)
+            }
+            Order::Light {
+                connector,
+                crtc,
+                mode,
+            } => display.light(id, connector, crtc, &mode),
+            Order::Test { new, lowered } => display.fits_beside(
+                id,
+                (new.0, new.1, &new.2),
+                (lowered.0, lowered.1, &lowered.2),
+            ),
+        }
+    }
+
+    fn changed(&mut self, display: &mut D, id: CardId, change: Command, done: Result<(), Unlit>) {
+        match change {
+            Command::Scan { .. } => {}
             Command::Reset { command } => {
-                let done = display.reset(id).and_then(|()| self.settle(display, id));
                 if let Some(card) = self.card_mut(id) {
                     card.current = done.is_ok();
                 }
-                let (outcome, time) = self.outcome(display, id, done);
+                let (outcome, time) = self.outcome(display, id, done.map_err(Unlit::why));
                 self.handle(id, Event::Reset { command, outcome }, time);
-                true
             }
             Command::Enable {
                 command,
@@ -2428,13 +2534,12 @@ impl<D: Display> Driver<D> {
                 crtc,
                 mode,
             } => {
-                let lit = self.light(display, id, (connector, crtc, mode));
                 let Some(card) = self.card_mut(id) else {
-                    return false;
+                    return;
                 };
-                card.troubled(instance, mode, &lit);
+                card.troubled(instance, mode, &done);
                 let gives = card.gives.take();
-                if let (Ok(()), Some((giver, lower, wanting, new))) = (&lit, gives)
+                if let (Ok(()), Some((giver, lower, wanting, new))) = (&done, gives)
                     && giver == connector
                     && lower == mode
                 {
@@ -2444,7 +2549,7 @@ impl<D: Display> Driver<D> {
                     ));
                     card.gave_way.insert(instance, wanting);
                 }
-                let (outcome, time) = match lit {
+                let (outcome, time) = match done {
                     Ok(()) => self.outcome(display, id, Ok(())),
                     Err(Unlit::Failed(why)) => self.outcome(display, id, Err(why)),
                     Err(Unlit::Refused(why)) => {
@@ -2467,17 +2572,11 @@ impl<D: Display> Driver<D> {
                 };
                 self.handle(id, event, time);
                 self.shown(display);
-                true
             }
             Command::Disable {
-                command,
-                instance,
-                crtc,
-                ..
+                command, instance, ..
             } => {
-                let done = display
-                    .switch_off(id, crtc)
-                    .and_then(|()| self.settle(display, id));
+                let done = done.map_err(Unlit::why);
                 if let (Err(why), Some(card)) = (&done, self.card_mut(id)) {
                     let why: String = why.chars().take(control::WHY_CAP + 1).collect();
                     card.troubles.insert(instance, why);
@@ -2489,7 +2588,6 @@ impl<D: Display> Driver<D> {
                     outcome,
                 };
                 self.handle(id, event, time);
-                true
             }
             Command::Test {
                 command,
@@ -2497,11 +2595,10 @@ impl<D: Display> Driver<D> {
                 new,
                 lowered,
             } => {
-                let fits = self.fits_beside(display, id, new, lowered);
                 let Some(card) = self.card_mut(id) else {
-                    return false;
+                    return;
                 };
-                let outcome = match fits {
+                let outcome = match done {
                     Ok(()) => {
                         card.gives =
                             Some((lowered.connector, lowered.mode, instance, new.connector));
@@ -2529,49 +2626,8 @@ impl<D: Display> Driver<D> {
                     outcome,
                 };
                 self.handle(id, event, self.time(display.now()));
-                true
             }
         }
-    }
-
-    fn light(
-        &mut self,
-        display: &mut D,
-        id: CardId,
-        (connector, crtc, mode): (ConnectorId, CrtcId, Mode),
-    ) -> Result<(), Unlit> {
-        if self.card(id).is_some_and(|card| card.undrained) {
-            self.settle(display, id)?;
-        }
-        let native = self
-            .card(id)
-            .and_then(|card| card.directory.mode(connector, mode, D::describe))
-            .ok_or_else(|| format!("{connector:?} no longer offers {mode:?}"))?;
-        display.light(id, connector, crtc, &native)
-    }
-
-    fn fits_beside(
-        &self,
-        display: &mut D,
-        id: CardId,
-        new: Drive,
-        lowered: Drive,
-    ) -> Result<(), Unlit> {
-        let native = |drive: Drive| {
-            self.card(id)
-                .and_then(|card| {
-                    card.directory
-                        .mode(drive.connector, drive.mode, D::describe)
-                })
-                .ok_or_else(|| format!("{:?} no longer offers {:?}", drive.connector, drive.mode))
-        };
-        let wanted = native(new)?;
-        let lower = native(lowered)?;
-        display.fits_beside(
-            id,
-            (new.connector, new.crtc, &wanted),
-            (lowered.connector, lowered.crtc, &lower),
-        )
     }
 
     fn settle(&mut self, display: &mut D, id: CardId) -> Result<(), String> {

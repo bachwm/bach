@@ -2,19 +2,28 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::time::Instant;
 
 use bach_model::{
-    Config, Connected, ConnectorId, CrtcId, Hold, InstanceId, Link, Mode, Model, Phase, Time,
+    Command, Config, Connected, ConnectorId, CrtcId, Drive, Hold, InstanceId, Link, Mode, Model,
+    Phase, Time,
 };
 
 use crate::control;
 
 use super::super::repeats::Repeats;
-use super::super::{Called, CardId, Directory, Doubts, Picture, Probing, Rereads, Socket, Unlit};
+use super::super::{
+    Called, CardId, Directory, Doubts, Order, Picture, Probing, Rereads, Socket, Unlit,
+};
 use super::super::{called, monitors};
 use super::{LINK_BROKEN, STALLED, hopeless, mode_seen};
 
 pub(super) struct Offer {
     pub(super) since: Instant,
     pub(super) asked: Instant,
+}
+
+pub(super) enum Under {
+    Command(Command),
+    Darkening,
+    Left,
 }
 
 pub(super) struct Plugged {
@@ -35,6 +44,8 @@ pub(super) struct Card<M> {
     pub(super) reread_raised: bool,
     pub(super) doubts: Doubts,
     pub(super) offer: Option<Offer>,
+    pub(super) under: Option<Under>,
+    pub(super) held: Option<Command>,
     pub(super) undrained: bool,
     pub(super) away: bool,
     pub(super) dark_asleep: bool,
@@ -62,6 +73,8 @@ impl<M> Card<M> {
             reread_raised: false,
             doubts: Doubts::default(),
             offer: None,
+            under: None,
+            held: None,
             undrained: false,
             away: false,
             dark_asleep: false,
@@ -73,6 +86,50 @@ impl<M> Card<M> {
             untested: None,
             aside: BTreeSet::new(),
             untold_fault: false,
+        }
+    }
+
+    pub(super) fn lets_go(&mut self) {
+        self.held = None;
+        if self.under.is_some() {
+            self.under = Some(Under::Left);
+        }
+    }
+
+    pub(super) fn order(
+        &self,
+        change: &Command,
+        describe: impl Fn(&M) -> Mode,
+    ) -> Result<Order<M>, String>
+    where
+        M: Clone + PartialEq,
+    {
+        let native = |connector: ConnectorId, mode: Mode| {
+            self.directory
+                .mode(connector, mode, &describe)
+                .ok_or_else(|| format!("{connector:?} no longer offers {mode:?}"))
+        };
+        let driven = |drive: &Drive| {
+            native(drive.connector, drive.mode).map(|mode| (drive.connector, drive.crtc, mode))
+        };
+        match change {
+            Command::Scan { .. } => Err("a look is no change".to_string()),
+            Command::Reset { .. } => Ok(Order::Reset),
+            Command::Enable {
+                connector,
+                crtc,
+                mode,
+                ..
+            } => Ok(Order::Light {
+                connector: *connector,
+                crtc: *crtc,
+                mode: native(*connector, *mode)?,
+            }),
+            Command::Disable { crtc, .. } => Ok(Order::Off { crtc: *crtc }),
+            Command::Test { new, lowered, .. } => Ok(Order::Test {
+                new: driven(new)?,
+                lowered: driven(lowered)?,
+            }),
         }
     }
 
@@ -217,6 +274,7 @@ impl<M> Card<M> {
                 }
                 let status = control::MonitorStatus {
                     connector: output.connector.0,
+                    other_card: None,
                     showing,
                     best: output
                         .rungs
