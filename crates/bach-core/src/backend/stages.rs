@@ -20,6 +20,7 @@ pub struct Stages {
     ahead: bool,
     prepared: Duration,
     sent: Option<Sent>,
+    given: Duration,
     drawn: Duration,
     read: Duration,
     waited: Duration,
@@ -36,6 +37,12 @@ impl Stages {
     pub fn begins(&mut self, now: Instant, ahead: bool) {
         self.begun = Some(now);
         self.ahead = ahead;
+    }
+
+    pub fn is_given(&mut self, now: Instant) {
+        if let Some(begun) = self.begun {
+            leans(&mut self.given, now.saturating_duration_since(begun));
+        }
     }
 
     pub fn is_drawn(&mut self, now: Instant) {
@@ -59,7 +66,8 @@ impl Stages {
     }
 
     pub fn goes_ahead(&self, refresh: Duration) -> bool {
-        draws_ahead(self.drawn + self.read, self.carried, refresh)
+        let own = self.given + self.read;
+        draws_ahead(own, self.drawn + self.read + self.carried, refresh)
     }
 
     pub fn is_carried(&mut self, handed: Handed, refresh: Duration) {
@@ -149,6 +157,21 @@ mod tests {
             ahead: false,
         };
         assert_eq!(stages.told(), Some(told));
+    }
+
+    #[test]
+    fn a_card_that_draws_for_long_does_not_keep_bach_from_drawing_ahead() {
+        let start = Instant::now();
+        let after = |millis| start + Duration::from_millis(millis);
+        for (given, drawn, ahead) in [(2, 18, true), (2, 30, true), (18, 18, false)] {
+            let mut stages = Stages::default();
+            stages.begins(start, false);
+            stages.is_given(after(given));
+            stages.is_drawn(after(drawn));
+            stages.is_read(after(drawn), after(drawn + 3));
+            let refresh = Duration::from_millis(16);
+            assert_eq!(stages.goes_ahead(refresh), ahead, "{given} {drawn}");
+        }
     }
 
     #[test]

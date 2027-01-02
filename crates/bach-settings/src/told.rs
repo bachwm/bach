@@ -255,6 +255,15 @@ impl State {
             .map(|(_, monitor)| monitor)
     }
 
+    pub fn monitor_mut(&mut self, id: u64) -> Option<&mut Monitor> {
+        let mut monitors = self.monitors.iter_mut();
+        monitors.find(|monitor| monitor.plugged && monitor.id == Some(id))
+    }
+
+    pub fn shows_mut(&mut self, id: u64) -> Option<&mut Shows> {
+        self.monitor_mut(id)?.shows.as_mut()
+    }
+
     pub fn is_copied(&self, id: u64) -> bool {
         self.plugged()
             .filter_map(|(_, monitor)| monitor.shows)

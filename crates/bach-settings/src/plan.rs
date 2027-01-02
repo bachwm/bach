@@ -62,6 +62,7 @@ const NOTE: f32 = 46.0;
 const PROFILE_WIDE: f32 = 300.0;
 const PROFILE_NARROW: f32 = 200.0;
 const PROFILE_FIELD: f32 = 48.0;
+const DRAFT_GAP: f32 = 8.0;
 const CLOSE: f32 = PROFILE_FIELD;
 const CLOSE_GAP: f32 = 10.0;
 const PROFILES_TOP: f32 = 66.0;
@@ -433,13 +434,18 @@ impl Planner<'_> {
             return;
         }
         self.trouble(state);
-        self.profile(state);
+        if self.page.draft.is_none() {
+            self.profile(state);
+        }
         self.head();
         self.as_it_is(|planner| planner.picture(state));
         self.asides(state);
         if let Some(monitor) = self.page.monitor() {
             self.name(state, monitor);
             self.settings(state, monitor);
+        }
+        if self.page.draft.is_some() {
+            self.drafted();
         }
         if self.page.trial().is_some() {
             self.asks(state);
@@ -453,6 +459,7 @@ impl Planner<'_> {
     fn trouble(&mut self, state: &State) {
         let (text, ink) = match &self.page.trouble {
             Some(trouble) => (trouble.clone(), Ink::Troubled),
+            None if self.page.draft.is_some() => (self.speech.text("not-yet"), Ink::Mint),
             None => match words::trouble(self.speech, state) {
                 Some(trouble) => (trouble, Ink::Quiet),
                 None => return,
@@ -467,21 +474,55 @@ impl Planner<'_> {
         self.text(&text, at, 15.0, ink, Side::Left);
     }
 
-    fn profile(&mut self, state: &State) {
-        let Some(profiles) = &state.profiles else {
-            return;
-        };
+    fn beside_the_cross(&self) -> Area {
         let width = if self.wide {
             PROFILE_WIDE
         } else {
             PROFILE_NARROW
         };
-        let area = Area::new(
+        Area::new(
             self.board.0 - EDGE - CLOSE - CLOSE_GAP - width,
             TITLE_MIDDLE - PROFILE_FIELD / 2.0,
             width,
             PROFILE_FIELD,
-        );
+        )
+    }
+
+    fn drafted(&mut self) {
+        let both = self.beside_the_cross();
+        let width = (both.width - DRAFT_GAP) / 2.0;
+        let discard = Area { width, ..both };
+        let apply = Area {
+            x: both.right() - width,
+            ..discard
+        };
+        let light = if self.page.under == Some(Spot::Discard) {
+            0.12
+        } else {
+            0.08
+        };
+        for (area, name, spot, fill, ink) in [
+            (
+                discard,
+                "cancel",
+                Spot::Discard,
+                Fill::White(light),
+                Ink::White,
+            ),
+            (apply, "apply", Spot::Apply, Fill::Glow, Ink::Dark),
+        ] {
+            self.plate(area, 14.0, fill, Edge::Nothing);
+            let label = self.cut(&self.speech.text(name), 16.0, width - 8.0);
+            self.text(&label, area.middle(), 16.0, ink, Side::Middle);
+            self.spot(spot, area);
+        }
+    }
+
+    fn profile(&mut self, state: &State) {
+        let Some(profiles) = &state.profiles else {
+            return;
+        };
+        let area = self.beside_the_cross();
         if self.wide {
             let at = (area.x - 14.0, TITLE_MIDDLE);
             let label = self.speech.text("profile");
@@ -932,7 +973,7 @@ impl Planner<'_> {
     fn picture(&mut self, state: &State) {
         let page = self.page;
         let dragged = page.drag.as_ref().filter(|drag| drag.moving);
-        let now = dragged.map_or_else(|| page.shown(self.now), |drag| drag.desk.clone());
+        let now = dragged.map_or_else(|| page.desk(), |drag| drag.desk.clone());
         let wide = now.iter().map(|one| one.x + one.width).max().unwrap_or(1);
         let tall = now.iter().map(|one| one.y + one.height).max().unwrap_or(1);
         let unit = (self.inside() / wide.max(1) as f32)

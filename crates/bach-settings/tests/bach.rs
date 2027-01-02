@@ -14,6 +14,7 @@ mod bach {
     use bach_core::{Canvas, Server};
     use bach_kit::look::Faces;
     use bach_model::{DeviceId, PlaceId, Point, Size, Spot};
+    use bach_settings::desk::Way;
     use bach_settings::page::{Key, List, Page, Spot as On, Tab, Worn};
     use bach_settings::painter::Painter;
     use bach_settings::plan::{Fitted, Plan, plan};
@@ -353,6 +354,12 @@ mod bach {
             assert_eq!(asked, [wanted]);
         }
 
+        fn applies(&mut self, drafted: On, wanted: &str) {
+            self.page.press(drafted, Instant::now());
+            self.clicks(On::Apply);
+            self.asks(wanted);
+        }
+
         fn is_seen_over_back(&mut self, what: &str) {
             self.points_at(On::Back, (0.0, 0.0));
             self.page.under = Some(On::Back);
@@ -387,7 +394,17 @@ mod bach {
     fn a_click_asks_for_a_change_and_the_question_can_be_answered_both_ways() {
         let mut stage = Stage::new();
         stage.clicks(On::Turn(Turn::UpsideDown));
-        stage.asks("change none\nmonitor 3 turned upside-down\napply");
+        stage.points(AWAY);
+        stage.page.press(On::Turn(Turn::UpsideDown), Instant::now());
+        stage.reads("the draft with its two buttons");
+        assert_eq!(stage.control.asked(), Vec::<String>::new());
+        stage.clicks(On::Discard);
+        stage.points(AWAY);
+        stage.page.press(On::Discard, Instant::now());
+        stage.reads("the screens as they are");
+        let turned = On::Turn(Turn::UpsideDown);
+        stage.clicks(turned);
+        stage.applies(turned, "change none\nmonitor 3 turned upside-down\napply");
         stage.points(AWAY);
         stage.tries(7);
         stage.presses(ENTER);
@@ -429,6 +446,12 @@ mod bach {
         stage.presses(UP);
         stage.page.focus = Some(On::Main);
         stage.reads("the focus on the last button");
+        stage.presses(ENTER);
+        stage.page.press(On::Main, Instant::now());
+        stage.presses(ESCAPE);
+        stage.presses(UP);
+        stage.page.focus = Some(On::Apply);
+        stage.reads("the focus on Apply");
         stage.presses(ENTER);
         stage.asks("change none\nmonitor 3 main yes\napply");
         stage.hears(|state| {
@@ -555,7 +578,8 @@ mod bach {
         stage.page.under = Some(On::Row(0));
         stage.reads("the open list");
         stage.clicks(On::Row(1));
-        stage.asks("change none\nmonitor 3 mode 1280x720@60\napply");
+        let wanted = "change none\nmonitor 3 mode 1280x720@60\napply";
+        stage.applies(On::Row(1), wanted);
     }
 
     #[test]
@@ -568,7 +592,10 @@ mod bach {
             stage.goes_on();
         }
         stage.server.button(MOUSE, LEFT, false);
-        stage.asks("change none\nmonitor 3 position x=1920 y=0\nmonitor 5 position x=0 y=0\napply");
+        stage.page.press(On::Screen(5), Instant::now());
+        let wanted =
+            "change none\nmonitor 3 position x=1920 y=0\nmonitor 5 position x=0 y=0\napply";
+        stage.applies(On::Move(Way::Left), wanted);
     }
 
     #[test]
