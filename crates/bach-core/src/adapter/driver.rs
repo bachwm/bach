@@ -2474,6 +2474,7 @@ impl<D: Display> Driver<D> {
                 let later = matches!(done, Ok(Dark::Later));
                 if let Some(card) = self.card_mut(id) {
                     card.under = later.then(|| Under::Command(change.clone()));
+                    card.current |= later;
                 }
                 if !later {
                     self.changed(display, id, change, done.map(|_| ()));

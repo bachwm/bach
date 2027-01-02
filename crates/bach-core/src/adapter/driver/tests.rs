@@ -2435,6 +2435,7 @@ fn a_reset_that_is_still_under_way_lights_nothing_and_counts_as_no_darkness() {
     bench.settle();
     assert_eq!(bench.fake.changes(), [Call::Reset]);
     assert!(!bench.driver.certain());
+    assert!(bench.driver.draws(ONE));
     bench.driver.answered(&mut bench.fake, ONE, Ok(()));
     bench.settle();
     assert_eq!(
