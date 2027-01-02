@@ -491,6 +491,7 @@ impl Asking {
             notes,
             more,
             turn: self.turn(now),
+            everywhere: false,
         }
     }
 

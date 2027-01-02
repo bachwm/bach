@@ -68,7 +68,7 @@ python3 -B -m unittest discover -s .claude/hooks -p 'test_*.py'
 cargo deny check
 ```
 
-- `cargo xtask vm-test`: Bach on imaginary screens in ten VMs, always all of them. It needs `/dev/kvm` to be fast. `cargo xtask wlcs`: the conformance suite. CI runs the quick gate and WLCS on each pull request with code. One that changes only `.md` files runs neither, unless the file is under `.claude/` or in `.github/documents-read-by-tests` (ADR 0184). The job `CI result` is the one to read.
+- `cargo xtask vm-test`: Bach on imaginary screens in eleven VMs, always all of them. It needs `/dev/kvm` to be fast. `cargo xtask wlcs`: the conformance suite. CI runs the quick gate and WLCS on each pull request with code. One that changes only `.md` files runs neither, unless the file is under `.claude/` or in `.github/documents-read-by-tests` (ADR 0184). The job `CI result` is the one to read.
 - `scripts/full-checks.sh`: everything, for a strong computer of your own: the quick gate's tests, WLCS, the VM test, the long random test of the lock and both lists of planted bugs (ADR 0587). With `quick` it stops after the VM test. Run that before merging a change of the display, the input, the lock or the VM test itself.
 - `cargo xtask plant-bugs` and `plant-vm-bugs`: break Bach on purpose and want a test to notice. CI does not run them; `scripts/full-checks.sh` does (ADR 0587). After a change of a file that a planted bug names, run `cargo test -p xtask --test plant` and `cargo test -p xtask --lib plant_vm`.
 - `cargo xtask long-run MINUTES`: Bach drawing in a VM for 15 to 1440 minutes, started by hand.

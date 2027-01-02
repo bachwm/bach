@@ -1,6 +1,6 @@
 # The VM test
 
-`cargo xtask vm-test` runs `bach --tty` on imaginary VKMS screens inside a virtme-ng VM with a pinned kernel (ADR 0010). Its parts run in ten VMs that start side by side, `--plugging`, `--settings`, `--commanded`, `--sleep`, `--announced`, `--managed`, `--restarts`, `--locked`, `--unused` (ADR 0393) and `--login` (ADR 0598), and no more than five VMs run at once among the runs that share a cache folder (`BACH_VM_CACHE`). While a bug is planted, the ten run one after another until one fails (ADR 0182, 0201, 0204), the one that the bug's entry names as `first` before the others (ADR 0383).
+`cargo xtask vm-test` runs `bach --tty` on imaginary VKMS screens inside a virtme-ng VM with a pinned kernel (ADR 0010). Its parts run in eleven VMs that start side by side, `--plugging`, `--settings`, `--commanded`, `--sleep`, `--announced`, `--managed`, `--restarts`, `--locked`, `--unused` (ADR 0393), `--login` (ADR 0598) and `--cards` (ADR 0753), and no more than five VMs run at once among the runs that share a cache folder (`BACH_VM_CACHE`). While a bug is planted, the eleven run one after another until one fails (ADR 0182, 0201, 0204), the one that the bug's entry names as `first` before the others (ADR 0383).
 
 It needs `qemu-system-x86`, `virtme-ng`, `seatd`, `udev`, `dbus-daemon` and the kernel build tools (`flex bison bc libelf-dev libssl-dev`), and `/dev/kvm` to be fast. Inside the VM Bach also draws with Mesa's software renderer, whose packages stand in [`BUILDING.md`](../../BUILDING.md). The first run builds the kernel.
 
@@ -185,3 +185,12 @@ The VM test uses small programs of `xtask` as the apps, the lock, the bar and so
 | `wayland-scene` | a wallpaper and a window in which every effect of `bach-wm` can be found (ADR 0298) |
 | `wayland-mover` | a window that stands still or moves, and says how evenly it was asked to draw (ADR 0410) |
 | `wayland-delay` | a window that says how long an answer to a key took to reach the screen, in any compositor (ADR 0413) |
+
+## Monitors on two graphics cards: `--cards`
+
+- The VM has two imaginary cards with one screen each. Bach runs twice, once drawing with the GPU and once with the CPU (ADR 0753).
+- Both screens must be lit, and what the kernel sends to them must differ, because each shows the number of its place.
+- After each of these steps both must show their screen again: the monitor of the showing card is unplugged and plugged in, the console is switched away and back, the showing card goes and comes back, and the drawing card goes and comes back. In the last case the other card must draw from then on.
+- While the monitor is unplugged, Bach must have closed that card.
+- The console is left with Ctrl+Alt and an F key. The screen of the showing card must then be black.
+- At a lock the status must say that both screens show only the lock, also when the monitor of the showing card was plugged in during the lock. What the kernel sends to the screen of the showing card must then be the black picture of the lock program and nothing else. The status is asked again after the lock program was killed.

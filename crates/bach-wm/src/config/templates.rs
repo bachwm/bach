@@ -44,17 +44,12 @@ fn off_and_no_example() -> Vec<(usize, &'static str)> {
 }
 
 #[test]
-fn the_template_copied_as_it_is_leaves_everything_as_it_is() {
-    assert_eq!(read(TEMPLATE), Settings::i3(terminal()));
-}
-
-#[test]
 fn what_the_template_does_not_call_an_example_is_what_bach_wm_does_by_itself() {
     let shown = off_and_no_example();
-    assert!(shown.len() > 15, "{shown:?}");
+    assert!(shown.len() > 14, "{shown:?}");
     for (line, text) in shown {
         assert!(
-            alike(on(|at, _| at == line)) == alike(Settings::i3(terminal())),
+            alike(on(|at, _| at == line)) == alike(read(TEMPLATE)),
             "line {} changes something: {text}",
             line + 1
         );
@@ -62,15 +57,39 @@ fn what_the_template_does_not_call_an_example_is_what_bach_wm_does_by_itself() {
 }
 
 #[test]
+fn without_what_the_desktop_sets_the_template_is_what_bach_wm_does_by_itself() {
+    let (before, rest) = TEMPLATE.split_once("    // From here on,").unwrap();
+    let (_, after) = rest.split_once("\n}\n").unwrap();
+    let set = [
+        "terminal ",
+        "focus ",
+        "gaps ",
+        "corners ",
+        "shadow ",
+        "autostart ",
+    ];
+    let kept = before
+        .lines()
+        .filter(|line| !set.iter().any(|name| line.starts_with(name)));
+    let kept: String = kept.map(|line| format!("{line}\n")).collect();
+    assert_eq!(
+        read(&format!("{kept}}}\n{after}")),
+        Settings::i3(terminal())
+    );
+    let said = "version 1\nfocus follows-mouse\ngaps inner=5 outer=10\ncorners radius=8\n";
+    assert_eq!(alike(read(said)), alike(Settings::i3(terminal())));
+}
+
+#[test]
 fn everything_in_the_template_can_be_on_at_once() {
     let all = TEMPLATE.replace("/-no-default-keys", "").replace("/-", "");
-    assert_ne!(read(&all), Settings::i3(terminal()));
+    assert_ne!(read(&all), read(TEMPLATE));
 }
 
 #[test]
 fn the_template_lists_every_key_that_bach_wm_has_by_itself() {
     let listed = on(|_, node| {
-        ["no-default-keys", "keys", "mode"]
+        ["no-default-keys", "mode"]
             .iter()
             .any(|name| node.starts_with(name))
     });

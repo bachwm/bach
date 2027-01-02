@@ -1,7 +1,7 @@
 use crate::Manager;
 use crate::referee::{Dice, damaged, random_document, rounds, seed, soup};
 use crate::{
-    Command, Error, LOCK_KEY, LidClosed, LidClosedPanel, MAX_BYTES, MAX_COMMAND_BYTES,
+    Command, DrawingCard, Error, LOCK_KEY, LidClosed, LidClosedPanel, MAX_BYTES, MAX_COMMAND_BYTES,
     MAX_COMMAND_WORD_BYTES, MAX_COMMAND_WORDS, MAX_ERRORS, MAX_MAIN_SCREENS, MAX_OUTPUT_NAME_BYTES,
     MAX_OUTPUTS, MAX_PROFILE_NAME_CHARACTERS, MAX_PROFILE_OUTPUTS, MAX_PROFILES, Mode, Output,
     Position, PowerButton, Profile, SCALE_ONE, SCALES, SHOWN_MOST, Settings, Switch, TURNS, Turned,
@@ -2104,6 +2104,37 @@ fn the_time_before_idle_screens_go_off_is_whole_minutes_and_zero_is_never() {
         refused("version 1\nscreens-off-after-minutes 5\nscreens-off-after-minutes 6\n"),
         ["3:1: `screens-off-after-minutes` is set twice; the first time is on line 2"]
     );
+}
+
+#[test]
+fn the_drawing_card_is_an_address_or_left_to_bach() {
+    let look = |text: &str| {
+        let text = format!("version 1\n{text}\n");
+        read(text.as_bytes()).unwrap().drawing_card
+    };
+    assert_eq!(look(""), None);
+    assert_eq!(look("drawing-card auto"), Some(DrawingCard::Auto));
+    assert_eq!(
+        look("drawing-card \"0000:01:00.0\""),
+        Some(DrawingCard::At("0000:01:00.0".to_string()))
+    );
+    let long = format!("drawing-card \"{}\"", "0".repeat(65));
+    for (text, column) in [
+        ("drawing-card", 1),
+        ("drawing-card \"\"", 14),
+        ("drawing-card nvidia", 14),
+        ("drawing-card \"/dev/dri/card1\"", 14),
+        (&long, 14),
+        ("drawing-card auto auto", 19),
+    ] {
+        assert_eq!(
+            refused(&format!("version 1\n{text}\n")),
+            [format!(
+                "2:{column}: `drawing-card` takes the word `auto` without quotes, or the address of a graphics card in quotes, as `bachctl status` shows it, such as \"0000:01:00.0\""
+            )],
+            "{text}"
+        );
+    }
 }
 
 #[test]

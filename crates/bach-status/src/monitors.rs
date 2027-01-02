@@ -14,9 +14,43 @@ pub enum Mark {
 
 pub const WHY_CAP: usize = 200;
 
+#[derive(Serialize, Deserialize, Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Stages {
+    pub drawn: u32,
+    pub read: u32,
+    pub waited: u32,
+    pub carried: u32,
+    pub heard: u32,
+    pub stretches: u32,
+    pub slow: u32,
+    pub ahead: bool,
+}
+
+impl Stages {
+    fn told(&self) -> String {
+        let ms = |micros: u32| format!("{}.{} ms", micros / 1000, micros % 1000 / 100);
+        format!(
+            ", a picture takes {} to draw and read out, {} to take in and {} to carry over after a wait of {}, Bach hears {} late that it is shown, {} of {} stretches of 120 pictures were slow{}",
+            ms(self.drawn),
+            ms(self.read),
+            ms(self.carried),
+            ms(self.waited),
+            ms(self.heard),
+            self.slow,
+            self.stretches,
+            if self.ahead {
+                ", drawn one picture ahead"
+            } else {
+                ""
+            }
+        )
+    }
+}
+
 #[derive(Serialize, Deserialize, Debug, Clone, PartialEq, Eq)]
 pub struct ScreenStatus {
     pub connector: u32,
+    pub other_card: Option<String>,
     pub crtc: u32,
     pub width: i32,
     pub height: i32,
@@ -27,6 +61,7 @@ pub struct ScreenStatus {
     pub shows_locked: bool,
     pub bared_frames: u64,
     pub mark: Mark,
+    pub stages: Option<Stages>,
     pub captured: bool,
 }
 
@@ -54,6 +89,7 @@ pub enum Showing {
 #[derive(Serialize, Deserialize, Debug, Clone, PartialEq, Eq)]
 pub struct MonitorStatus {
     pub connector: u32,
+    pub other_card: Option<String>,
     pub showing: Showing,
     pub best: Option<ModeSeen>,
     pub failures: u32,
@@ -79,9 +115,17 @@ pub(crate) fn mode(mode: ModeSeen) -> String {
     )
 }
 
+fn connector(number: u32, other_card: Option<&String>) -> String {
+    match other_card {
+        Some(card) => format!("connector {number} of {card}"),
+        None => format!("connector {number}"),
+    }
+}
+
 impl MonitorStatus {
     pub fn line(&self) -> Line {
-        let connector = format!("connector {}: ", self.connector);
+        let connector = connector(self.connector, self.other_card.as_ref());
+        let connector = format!("{connector}: ");
         state(self).after(&connector).line(About::Rest, "  ")
     }
 }
@@ -155,14 +199,20 @@ impl ScreenStatus {
             bared => format!(", {bared} locked with app pictures"),
         };
         let pictures = if self.shows_locked { "lock" } else { "app" };
+        let stages = self.stages.map(|stages| stages.told()).unwrap_or_default();
         let mark = match self.mark {
             Mark::None => "",
             Mark::Padlock => ", padlock shown",
             Mark::WithHelp => ", padlock shown with help",
         };
         format!(
-            "connector {} on CRTC {}: {}x{}, place {place}, {} frames{locked}{bared}, {} {pictures} pictures{mark}",
-            self.connector, self.crtc, self.width, self.height, self.frames, self.pictures
+            "{} on CRTC {}: {}x{}, place {place}, {} frames{locked}{bared}, {} {pictures} pictures{mark}{stages}",
+            connector(self.connector, self.other_card.as_ref()),
+            self.crtc,
+            self.width,
+            self.height,
+            self.frames,
+            self.pictures
         )
     }
 }

@@ -164,6 +164,22 @@ B8. Smooth pictures
     Expect: nothing jerks. Under `smoothness:` each place has few
             `refreshes without a new picture`, far less than one in a hundred.
 
+B9. Two graphics cards (a laptop whose sockets belong to a second chip)
+    Do:     plug a monitor into each card, start Bach and look at
+            `bachctl status`.
+    Expect: every monitor lights. The line `other graphics card` says that it
+            shows what the first one draws.
+    Do:     play a video on a monitor of the other card, as in B8. Then name
+            that card in `drawing-card`, start Bach again and play it there
+            once more.
+    Expect: it is smooth both times. When it is not, note the numbers of both
+            runs and the version of the driver.
+    Do:     `bachctl lock`, and pull and plug a monitor of the other card.
+    Expect: every monitor shows only the lock, from the first moment on.
+    Do:     unplug everything from the other card and wait a minute.
+    Expect: `cat /sys/class/drm/card*/device/power/runtime_status` says
+            `suspended` for that card.
+
 
 PART C: THE DESKTOP
 -------------------
@@ -236,7 +252,9 @@ C5. How it looks
 C6. The bar and a launcher
     Do:     `waybar &`, then `fuzzel`.
     Expect: no window lies under the bar, its buttons change the workspace,
-            and the launcher opens where you are.
+            and the launcher opens where you are. With `focus click` in wm.kdl
+            and two monitors it opens on the one where the mouse is, also when
+            you clicked nothing there, and so does the app you start with it.
     Do:     the same with Bach's own modules for waybar. For the settings
             share/bach/desktop/bar.jsonc is an example, and `echo $BACH_MAP`
             says where the module is.
@@ -329,7 +347,7 @@ C14. The doctor
 
 C15. The keys for volume at the lock
     Needs `wpctl`, which comes with WirePlumber.
-    Do:     copy the lines for volume of share/bach/desktop/wm.kdl into a
+    Do:     copy the lines for volume of share/bach/templates/wm.kdl into a
             block `keys { }` of yours and save. Play music, lock, and press
             the keys, also once the screens are dark.
     Expect: the sound changes, and the password field stays empty.

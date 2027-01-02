@@ -1,4 +1,4 @@
-use std::os::fd::{AsFd, BorrowedFd};
+use std::os::fd::{AsFd, BorrowedFd, OwnedFd};
 use std::rc::Rc;
 use std::time::{Duration, Instant};
 
@@ -8,7 +8,7 @@ use bach_secret::Secret;
 use crate::entry::Entry;
 use crate::front::Front;
 use crate::lines::{Heard, Line};
-use crate::look::{Field, Login};
+use crate::look::{Backdrop, Field, Login};
 use crate::talk::Talk;
 use bach_kit::keyboard::Keyboard;
 use bach_kit::keys::Pressed;
@@ -92,6 +92,13 @@ impl Front for Typing {
                 Heard::Said(said, _) => self.talk.hears(&said, now),
             }
         }
+    }
+
+    fn hears_bach(&mut self, said: &str, _: Vec<OwnedFd>) -> Option<Backdrop> {
+        if let Some(uncovered) = said.strip_prefix("uncovered ") {
+            self.talk.is_uncovered(uncovered == "1");
+        }
+        None
     }
 
     fn board(&mut self) -> &mut Keyboard {

@@ -49,6 +49,7 @@ mod sleeping;
 mod stand_in;
 mod starting;
 mod tried;
+mod two_cards;
 mod unasked;
 mod unused;
 mod without;
@@ -91,10 +92,11 @@ pub enum Part {
     Locked,
     Unused,
     Login,
+    Cards,
 }
 
 impl Part {
-    pub const ALL: [Part; 10] = [
+    pub const ALL: [Part; 11] = [
         Part::Plugging,
         Part::Settings,
         Part::Commanded,
@@ -105,6 +107,7 @@ impl Part {
         Part::Locked,
         Part::Unused,
         Part::Login,
+        Part::Cards,
     ];
 
     pub fn word(self) -> &'static str {
@@ -119,6 +122,7 @@ impl Part {
             Part::Locked => "--locked",
             Part::Unused => "--unused",
             Part::Login => "--login",
+            Part::Cards => "--cards",
         }
     }
 
@@ -136,6 +140,7 @@ impl Part {
             Part::Locked => "the lock program that Bach starts and keeps",
             Part::Unused => "a session that locks by itself when nobody uses it",
             Part::Login => "the login with the real greetd",
+            Part::Cards => "monitors on two graphics cards",
         }
     }
 
@@ -161,6 +166,7 @@ impl Part {
 const CONFIGFS: &str = "/sys/kernel/config";
 const DEBUGFS: &str = "/sys/kernel/debug";
 const DEVICE: &str = "/sys/kernel/config/vkms/bach";
+const DEVICE_NAME: &str = "bach";
 const CRTCS: usize = 2;
 const CRTCS_MANAGED: usize = 3;
 const PLUGGED: [bool; 3] = [false, true, true];
@@ -772,11 +778,11 @@ fn guarded(bach: &Path, part: Part, first_problem: bool, restarts: usize) -> Res
     mount("debugfs", DEBUGFS)?;
     runtime()?;
     without_the_lock_of_this_machine()?;
-    screens(if part == Part::Managed {
-        CRTCS_MANAGED
-    } else {
-        CRTCS
-    })?;
+    match part {
+        Part::Managed => screens(CRTCS_MANAGED)?,
+        Part::Cards => two_cards::cards_with_one_screen()?,
+        _ => screens(CRTCS)?,
+    }
     let udevd = udev()?;
     let awake = match part {
         Part::Login => check(bach, part, first_problem, restarts),
@@ -794,7 +800,8 @@ fn guarded(bach: &Path, part: Part, first_problem: bool, restarts: usize) -> Res
         | Part::Managed
         | Part::Restarts
         | Part::Locked
-        | Part::Unused => Ok(()),
+        | Part::Unused
+        | Part::Cards => Ok(()),
     });
     stop(udevd);
     result
@@ -898,6 +905,7 @@ fn check(bach: &Path, part: Part, first_problem: bool, restarts: usize) -> Resul
         Part::Locked => locked::locked(bach, first_problem)?,
         Part::Unused => by_itself(bach, first_problem)?,
         Part::Login => login::login(bach)?,
+        Part::Cards => two_cards::two_cards(bach, first_problem)?,
     };
     if problems.is_empty() {
         Ok(())

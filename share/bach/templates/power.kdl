@@ -1,7 +1,8 @@
 // Sleep and battery: the settings of bach-power.
 //
-// Copy this file to ~/.config/bach/power.kdl and change what you like. It only
-// counts when bach-power runs, so wm.kdl needs the line
+// `bachctl config init` puts a copy of this file into ~/.config/bach. Change
+// what you like in yours. It only counts when bach-power runs, so wm.kdl needs
+// the line
 //
 //     autostart "bach-power"
 //

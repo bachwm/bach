@@ -4,8 +4,9 @@ mod reporting;
 use crate::look::Look;
 use bach_status::{
     Awake, Chosen, Drawing, Holder, Holding, LastUse, LockProgram, LockState, LockStatus, LockedBy,
-    Login, ModeSeen, MonitorStatus, NoLock, OnLogin, Overdue, Prepared, Showing, Source, Standing,
-    Status, Touch, Unheard, WayBack, What, Why, WmState, WmStatus, X11State, X11Status,
+    Login, Mark, ModeSeen, MonitorStatus, NoLock, OnLogin, Overdue, Prepared, ScreenStatus,
+    Showing, Source, Stages, Standing, Status, Touch, Unheard, WayBack, What, Why, WmState,
+    WmStatus, X11State, X11Status,
 };
 use std::fs;
 use std::os::unix::fs::symlink;
@@ -127,6 +128,8 @@ fn usual() -> Status {
     Status {
         version: bach_version::line(),
         card: Some("/dev/dri/card1".to_string()),
+        card_passed_over: None,
+        other_cards: Vec::new(),
         drawing: Some(Drawing {
             chosen: Chosen::Gpu("Mesa Intel".to_string()),
             by_the_cpu: 0,
@@ -138,6 +141,7 @@ fn usual() -> Status {
         },
         monitors: vec![MonitorStatus {
             connector: 1,
+            other_card: None,
             showing: Showing::Lit(mode),
             best: None,
             failures: 0,
@@ -2447,6 +2451,55 @@ fn a_bach_whose_variables_are_hidden_is_not_judged_by_those_of_the_shell() {
     fake.says_nothing_of("has no mistakes");
     fake.says_nothing_of("systemd does not know");
     fake.says_nothing_of("gave up on");
+}
+
+#[test]
+fn a_monitor_whose_pictures_come_over_too_slowly_is_named_with_the_line_that_helps() {
+    let mut fake = Fake::healthy();
+    let mut status = usual();
+    status.screens = vec![ScreenStatus {
+        connector: 93,
+        other_card: Some("0000:01:00.0".to_string()),
+        crtc: 41,
+        width: 3840,
+        height: 2160,
+        place: None,
+        frames: 900,
+        pictures: 1,
+        locked_frames: 0,
+        shows_locked: false,
+        bared_frames: 0,
+        mark: Mark::None,
+        stages: Some(Stages {
+            drawn: 6_000,
+            read: 900,
+            waited: 0,
+            carried: 11_500,
+            heard: 0,
+            stretches: 20,
+            slow: 5,
+            ahead: false,
+        }),
+        captured: false,
+    }];
+    fake.status = Some(Ok(status.clone()));
+    fake.finds(
+        "Graphics",
+        Verdict::Warning,
+        "connector 93 of 0000:01:00.0 can run at half speed",
+        "drawing-card \"0000:01:00.0\"",
+    );
+    for (slow, said) in [
+        (4, "too slow in 4 of 20 stretches"),
+        (0, "was not too slow"),
+    ] {
+        for screen in &mut status.screens {
+            screen.stages = screen.stages.map(|stages| Stages { slow, ..stages });
+        }
+        fake.status = Some(Ok(status.clone()));
+        fake.finds("Graphics", Verdict::Fine, said, "");
+        fake.says_nothing_of("half speed");
+    }
 }
 
 #[test]

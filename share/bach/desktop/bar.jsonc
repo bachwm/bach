@@ -2,7 +2,7 @@
 //
 // An update brings this file anew, so do not change it here. For a bar of your
 // own, copy both files to ~/.config/waybar as config.jsonc and style.css, run
-// `bach-wm own-settings`, and make the line with "waybar" in your wm.kdl
+// `bachctl config init`, and make the line with "waybar" in your wm.kdl
 //
 //     autostart "waybar"
 //

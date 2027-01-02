@@ -31,6 +31,8 @@ use crate::wayland::{LockedBy, Server};
 pub(super) const ENDED_WITHIN: Duration = Duration::from_secs(3);
 const LOCK_AFTER_MINUTES: u64 = 5;
 const LINE_MOST: usize = 4096;
+const UNCOVERED: &str = "uncovered 1";
+const COVERED: &str = "uncovered 0";
 const SAME_SLEEP: Duration = Duration::from_secs(10);
 
 pub(super) struct Lock {
@@ -62,6 +64,7 @@ pub(super) struct Lock {
     noted: Vec<String>,
     bared: Option<Instant>,
     unheld: bool,
+    uncovered: bool,
     again: &'static str,
     pub(super) elsewhere: Elsewhere,
 }
@@ -141,6 +144,7 @@ impl Lock {
             noted: Vec::new(),
             bared: None,
             unheld: false,
+            uncovered: false,
             again: "`bachctl lock take`",
             elsewhere: Elsewhere::default(),
         }
@@ -527,6 +531,17 @@ impl<P: Programs> Life<P> {
         self.lock_counts_a_sleep(acts, server, now);
         if self.locks_for(why, server, now).is_err() && self.lock.is_unasked() {
             self.lock.unasked.sleeps_unlocked();
+        }
+    }
+
+    pub fn a_monitor_is_uncovered(&mut self, uncovered: bool) {
+        self.lock.uncovered = uncovered;
+        let word = if uncovered { UNCOVERED } else { COVERED };
+        let handed = |program: &&Program| program.client.is_some();
+        for program in self.lock.runs.values().filter(handed) {
+            if let Some(talk) = &program.talk {
+                talk.says(word);
+            }
         }
     }
 
@@ -1380,6 +1395,9 @@ impl<P: Programs> Life<P> {
         let word = format!("lock {}", program.number);
         if !talk.starts(&word, &theirs, &for_program) {
             return Err("its line is full".to_string());
+        }
+        if self.lock.uncovered {
+            talk.says(UNCOVERED);
         }
         let guard = self.lock.guard.as_mut().ok_or("the guard is gone")?;
         if !guard.gets(program.number, for_guard) {

@@ -2,12 +2,13 @@ use std::collections::{BTreeMap, VecDeque};
 
 use bach_model::TRIAL_MS;
 
+mod cards;
 mod main_screen;
 mod profiles;
 mod saving;
 mod tablets;
 
-use super::super::{Facts, Port};
+use super::super::{Directory, Facts, Port};
 use super::*;
 use bach_model::GRACE;
 
@@ -27,6 +28,11 @@ type Room = (u32, (u32, u32), (u32, u32));
 #[derive(Default)]
 struct Fake {
     calls: Vec<Call>,
+    of: Vec<(CardId, Call)>,
+    lent: Vec<CardId>,
+    stubborn: Vec<CardId>,
+    sockets: Vec<(Socket, u64)>,
+    sockets_that_copy: Vec<(Socket, u64)>,
     notes: Vec<String>,
     remarks: Vec<String>,
     told: Vec<String>,
@@ -37,6 +43,8 @@ struct Fake {
     copies_told: usize,
     copies_when_lit: Vec<Vec<(u32, u64, u32, u32)>>,
     turns_when_lit: Vec<Vec<(u32, Turn)>>,
+    resets_until: Vec<Until>,
+    slowly_dark: bool,
     placed: Vec<(u32, u64)>,
     desktops: Vec<Vec<(u64, i32, i32, u32)>>,
     remembered: Vec<Vec<Arrangement>>,
@@ -61,6 +69,9 @@ struct Fake {
     blocked: Vec<u32>,
     busy: usize,
     turned_away: Vec<Request>,
+    late: Vec<CardId>,
+    mute: Vec<CardId>,
+    orders: Vec<(CardId, Order<(u32, u32)>)>,
 }
 
 impl Fake {
@@ -68,13 +79,15 @@ impl Fake {
         self.refusals.push_back(call);
     }
 
-    fn done(&mut self, call: Call) -> Result<(), String> {
+    fn done(&mut self, card: CardId, call: Call) -> Result<(), String> {
         self.clock = self.clock.map(|clock| clock + self.takes);
         let refused = self.refusals.front() == Some(&call);
         if refused {
             self.refusals.pop_front();
         }
+        self.of.push((card, call.clone()));
         self.calls.push(call.clone());
+        let refused = refused || (call == Call::Reset && self.stubborn.contains(&card));
         if refused {
             Err(format!("{call:?} was refused"))
         } else {
@@ -118,21 +131,41 @@ impl Display for Fake {
             self.turned_away.push(request);
             return false;
         }
+        self.of.push((request.card, Call::Look(request.clone())));
         self.calls.push(Call::Look(request));
         true
     }
 
-    fn owned(&mut self) -> bool {
-        self.asked += 1;
-        !self.disowned
+    fn answers_later(&self, card: CardId) -> bool {
+        self.late.contains(&card)
     }
 
-    fn reset(&mut self) -> Result<(), String> {
-        self.done(Call::Reset)
+    fn can_darken(&self, card: CardId) -> bool {
+        !self.mute.contains(&card)
+    }
+
+    fn order(&mut self, card: CardId, order: Order<Self::Mode>) {
+        self.orders.push((card, order));
+    }
+
+    fn owned(&mut self, card: CardId) -> bool {
+        self.asked += 1;
+        !self.disowned && !self.lent.contains(&card)
+    }
+
+    fn reset(&mut self, card: CardId, until: Until) -> Result<Dark, String> {
+        self.resets_until.push(until);
+        self.done(card, Call::Reset)?;
+        Ok(if self.slowly_dark && until == Until::Asked {
+            Dark::Later
+        } else {
+            Dark::Now
+        })
     }
 
     fn light(
         &mut self,
+        card: CardId,
         connector: ConnectorId,
         crtc: CrtcId,
         mode: &Self::Mode,
@@ -146,7 +179,7 @@ impl Display for Fake {
         self.turns_when_lit.push(self.turns.clone());
         self.flips_when_lit.push(self.flips.clone());
         self.copies_when_lit.push(self.copies.clone());
-        self.done(Call::Light(connector.0, crtc.0, *mode))?;
+        self.done(card, Call::Light(connector.0, crtc.0, *mode))?;
         if self.too_much.contains(mode) {
             return Err(Unlit::Refused("it does not fit".to_string()));
         }
@@ -160,6 +193,7 @@ impl Display for Fake {
 
     fn fits_beside(
         &mut self,
+        _: CardId,
         new: (ConnectorId, CrtcId, &Self::Mode),
         lowered: (ConnectorId, CrtcId, &Self::Mode),
     ) -> Result<(), Unlit> {
@@ -180,16 +214,16 @@ impl Display for Fake {
         }
     }
 
-    fn switch_off(&mut self, crtc: CrtcId) -> Result<(), String> {
-        self.done(Call::Off(crtc.0))
+    fn switch_off(&mut self, card: CardId, crtc: CrtcId) -> Result<(), String> {
+        self.done(card, Call::Off(crtc.0))
     }
 
-    fn drain(&mut self) -> bool {
+    fn drain(&mut self, _: CardId) -> bool {
         self.calls.push(Call::Drain);
         self.drains.pop_front().unwrap_or(true)
     }
 
-    fn blocked(&self) -> Vec<u32> {
+    fn blocked(&self, _: CardId) -> Vec<u32> {
         self.blocked.clone()
     }
 
@@ -201,31 +235,36 @@ impl Display for Fake {
         self.asleep_total
     }
 
-    fn placed(&mut self, places: &[(ConnectorId, PlaceId)]) {
+    fn placed(&mut self, places: &[(Socket, PlaceId)]) {
+        self.sockets = places.iter().map(|(at, place)| (*at, place.0)).collect();
         self.placed = places
             .iter()
-            .map(|(connector, place)| (connector.0, place.0))
+            .map(|(socket, place)| (socket.connector.0, place.0))
             .collect();
     }
 
-    fn turned(&mut self, turns: &[(ConnectorId, Turn)]) {
+    fn turned(&mut self, turns: &[(Socket, Turn)]) {
         self.turns = turns
             .iter()
-            .map(|(connector, turn)| (connector.0, *turn))
+            .map(|(socket, turn)| (socket.connector.0, *turn))
             .collect();
     }
 
-    fn flipped(&mut self, flips: &[ConnectorId]) {
-        self.flips = flips.iter().map(|connector| connector.0).collect();
+    fn flipped(&mut self, flips: &[Socket]) {
+        self.flips = flips.iter().map(|socket| socket.connector.0).collect();
     }
 
-    fn mirrored(&mut self, copies: &[(ConnectorId, Copied)]) {
+    fn mirrored(&mut self, copies: &[(Socket, Copied)]) {
         self.copies_told += 1;
+        self.sockets_that_copy = copies
+            .iter()
+            .map(|(at, copied)| (*at, copied.place.0))
+            .collect();
         self.copies = copies
             .iter()
-            .map(|(connector, copied)| {
+            .map(|(socket, copied)| {
                 let Size { width, height } = copied.picture;
-                (connector.0, copied.place.0, width, height)
+                (socket.connector.0, copied.place.0, width, height)
             })
             .collect();
     }
@@ -272,6 +311,7 @@ impl Display for Fake {
     }
 }
 
+const ONE: CardId = CardId(1);
 const FULL_HD: (u32, u32) = (1920, 1080);
 const HD: (u32, u32) = (1280, 720);
 
@@ -313,7 +353,7 @@ impl Bench {
     fn under(grace: Grace, layouts: Vec<Arrangement>) -> Bench {
         let start = Instant::now();
         Bench {
-            driver: Driver::new(Config::default(), grace, layouts, start),
+            driver: Driver::new(Config::default(), &[ONE], grace, layouts, start),
             fake: Fake {
                 clock: Some(start),
                 ..Fake::default()
@@ -395,6 +435,7 @@ impl Bench {
                 .collect(),
         };
         let answer = Answer {
+            card: ONE,
             scan: request.scan,
             asked: request.asked,
             probed_all: request.probe_all,
@@ -410,7 +451,7 @@ impl Bench {
 
     fn looked(&mut self) {
         for _ in 0..5 {
-            if !self.driver.model.scanning() {
+            if !self.driver.cards[0].model.scanning() {
                 return;
             }
             let Some((crtcs, ports)) = self.seen.clone() else {
@@ -455,7 +496,7 @@ fn the_black_box_hears_every_event_command_and_a_checkpoint() {
     let now = bench.now();
     bench.driver.tick(&mut bench.fake, now);
     bench.later(10);
-    bench.driver.hotplug(bench.now());
+    bench.driver.hotplug(ONE, bench.now());
     let reading = memory.settle(9);
     let kinds = |kind: &str| -> Vec<String> {
         reading
@@ -502,7 +543,7 @@ fn quiet_looks(bench: &mut Bench, count: usize) {
     for _ in 0..count {
         bench.later(5_001);
         bench.settle();
-        assert!(bench.driver.model.scanning());
+        assert!(bench.driver.cards[0].model.scanning());
         bench.looked();
     }
 }
@@ -521,12 +562,12 @@ fn hours_with_nothing_new_leave_the_black_box_small() {
         let now = bench.now();
         bench.driver.tick(&mut bench.fake, now);
         bench.settle();
-        if bench.driver.model.scanning() {
+        if bench.driver.cards[0].model.scanning() {
             looks += 1;
             bench.looked();
         }
     }
-    bench.driver.hotplug(bench.now());
+    bench.driver.hotplug(ONE, bench.now());
     journal.record("end", "");
     let reading = memory.until("end");
     let kinds = |kind: &str| {
@@ -589,9 +630,9 @@ fn a_burst_of_notices_makes_one_reconcile_on_the_next_turn() {
     let mut bench = Bench::lit(&[(7, Some(FULL_HD))]);
     let before = bench.fake.calls.len();
     bench.later(10);
-    bench.driver.hotplug(bench.now());
-    bench.driver.hotplug(bench.now());
-    bench.driver.hotplug(bench.now());
+    bench.driver.hotplug(ONE, bench.now());
+    bench.driver.hotplug(ONE, bench.now());
+    bench.driver.hotplug(ONE, bench.now());
     assert_eq!(bench.fake.calls.len(), before);
     assert!(bench.driver.due(bench.now()));
     bench.turn();
@@ -637,7 +678,7 @@ fn nothing_is_due_until_the_models_next_deadline() {
 #[test]
 fn an_answer_to_a_scan_that_timed_out_changes_nothing() {
     let mut bench = Bench::lit(&[(7, Some(FULL_HD))]);
-    bench.driver.hotplug(bench.now());
+    bench.driver.hotplug(ONE, bench.now());
     bench.settle();
     let late = bench.last_look();
     bench.later(Config::default().scan_timeout + 1);
@@ -646,12 +687,12 @@ fn an_answer_to_a_scan_that_timed_out_changes_nothing() {
     assert_ne!(late.scan, current.scan);
     assert!(current.probe_all);
 
-    let directory = bench.driver.directory.clone();
-    let probing = bench.driver.probing;
+    let directory = bench.driver.cards[0].directory.clone();
+    let probing = bench.driver.cards[0].probing;
     bench.answer(&late, &[(7, Some(HD))]);
-    assert!(bench.driver.directory == directory);
-    assert_eq!(bench.driver.probing, probing);
-    assert!(bench.driver.probing.owed());
+    assert!(bench.driver.cards[0].directory == directory);
+    assert_eq!(bench.driver.cards[0].probing, probing);
+    assert!(bench.driver.cards[0].probing.owed());
     bench.settle();
     assert_eq!(
         bench.fake.changes(),
@@ -659,30 +700,30 @@ fn an_answer_to_a_scan_that_timed_out_changes_nothing() {
     );
 
     bench.answer(&current, &[(7, Some(FULL_HD))]);
-    assert!(!bench.driver.probing.owed());
+    assert!(!bench.driver.cards[0].probing.owed());
 }
 
 #[test]
 fn an_answer_from_before_a_vt_switch_changes_nothing() {
     let mut bench = Bench::lit(&[(7, Some(FULL_HD))]);
-    bench.driver.hotplug(bench.now());
+    bench.driver.hotplug(ONE, bench.now());
     bench.settle();
     let before = bench.last_look();
     let now = bench.now();
     bench.driver.paused(&mut bench.fake, now);
     bench.settle();
 
-    let directory = bench.driver.directory.clone();
-    let probing = bench.driver.probing;
+    let directory = bench.driver.cards[0].directory.clone();
+    let probing = bench.driver.cards[0].probing;
     bench.answer(&before, &[(7, Some(HD)), (8, Some(HD))]);
-    assert!(bench.driver.directory == directory);
-    assert_eq!(bench.driver.probing, probing);
+    assert!(bench.driver.cards[0].directory == directory);
+    assert_eq!(bench.driver.cards[0].probing, probing);
 
     bench.later(50);
     let now = bench.now();
     bench.driver.resumed(&mut bench.fake, now);
     bench.answer(&before, &[(7, Some(HD)), (8, Some(HD))]);
-    assert!(bench.driver.directory == directory);
+    assert!(bench.driver.cards[0].directory == directory);
     bench.settle();
     let after = bench.last_look();
     assert_ne!(after.scan, before.scan);
@@ -692,11 +733,12 @@ fn an_answer_from_before_a_vt_switch_changes_nothing() {
 #[test]
 fn a_look_that_failed_stays_owed_and_the_next_one_asks_everywhere_again() {
     let mut bench = Bench::lit(&[(7, Some(FULL_HD))]);
-    bench.driver.hotplug(bench.now());
+    bench.driver.hotplug(ONE, bench.now());
     bench.settle();
     let failed = bench.last_look();
     assert!(failed.probe_all);
     let answer = Answer {
+        card: ONE,
         scan: failed.scan,
         asked: failed.asked,
         probed_all: true,
@@ -705,7 +747,7 @@ fn a_look_that_failed_stays_owed_and_the_next_one_asks_everywhere_again() {
     let now = bench.now();
     bench.driver.scanned(&mut bench.fake, answer, now);
     assert_eq!(bench.fake.notes, vec!["connector 7 cannot be read"]);
-    assert!(bench.driver.probing.owed());
+    assert!(bench.driver.cards[0].probing.owed());
     bench.settle();
     assert_eq!(
         bench.fake.changes(),
@@ -742,14 +784,14 @@ fn a_crtc_is_not_reused_while_its_old_frames_may_still_arrive() {
     bench.fake.calls.clear();
 
     bench.later(10);
-    bench.driver.hotplug(bench.now());
+    bench.driver.hotplug(ONE, bench.now());
     bench.settle();
     let request = bench.last_look();
     bench.fake.drains.push_back(false);
     bench.answer_with(&request, &[40], &[(7, None), (8, Some(HD))]);
     bench.settle();
     assert_eq!(bench.fake.changes(), vec![Call::Off(40)]);
-    assert!(bench.driver.undrained);
+    assert!(bench.driver.cards[0].undrained);
     let failed_drain = bench.fake.calls.len();
 
     bench.later(Config::default().first_backoff);
@@ -758,7 +800,7 @@ fn a_crtc_is_not_reused_while_its_old_frames_may_still_arrive() {
         bench.fake.changes(),
         vec![Call::Off(40), Call::Off(40), Call::Light(8, 40, HD)]
     );
-    assert!(!bench.driver.undrained);
+    assert!(!bench.driver.cards[0].undrained);
     let light = first_light_after(&bench.fake.calls, failed_drain).unwrap();
     assert!(bench.fake.calls[failed_drain..light].contains(&Call::Drain));
 }
@@ -768,28 +810,28 @@ fn no_screen_is_lit_anywhere_while_old_frames_cannot_be_told_apart() {
     let mut bench = Bench::lit(&[(7, Some(FULL_HD))]);
     bench.fake.calls.clear();
     bench.later(10);
-    bench.driver.hotplug(bench.now());
+    bench.driver.hotplug(ONE, bench.now());
     bench.settle();
     let request = bench.last_look();
     bench.fake.drains.push_back(false);
     bench.answer(&request, &[(7, None)]);
     bench.settle();
     assert_eq!(bench.fake.changes(), vec![Call::Off(40)]);
-    assert!(bench.driver.undrained);
+    assert!(bench.driver.cards[0].undrained);
 
-    bench.driver.hotplug(bench.now());
+    bench.driver.hotplug(ONE, bench.now());
     bench.settle();
     let request = bench.last_look();
     bench.fake.drains.push_back(false);
     bench.answer(&request, &[(7, None), (8, Some(HD))]);
     bench.settle();
     assert_eq!(bench.fake.changes(), vec![Call::Off(40)]);
-    assert!(bench.driver.undrained);
+    assert!(bench.driver.cards[0].undrained);
     let still_unknown = bench.fake.calls.len();
 
     bench.later(Config::default().first_backoff);
     bench.settle();
-    assert!(!bench.driver.undrained);
+    assert!(!bench.driver.cards[0].undrained);
     let light = first_light_after(&bench.fake.calls, still_unknown).unwrap();
     assert!(bench.fake.calls[still_unknown..light].contains(&Call::Drain));
 }
@@ -861,7 +903,7 @@ fn nothing_is_sent_while_the_session_is_switched_away() {
     let now = bench.now();
     bench.driver.paused(&mut bench.fake, now);
     let before = bench.fake.calls.len();
-    bench.driver.hotplug(bench.now());
+    bench.driver.hotplug(ONE, bench.now());
     bench.settle();
     bench.later(60_000);
     bench.settle();
@@ -882,12 +924,12 @@ fn a_display_given_back_is_not_believed_while_the_kernel_says_it_is_not_ours() {
     let before = bench.fake.calls.len();
     bench.fake.disowned = true;
     assert!(!bench.driver.resumed(&mut bench.fake, now));
-    bench.driver.hotplug(bench.now());
+    bench.driver.hotplug(ONE, bench.now());
     bench.settle();
     bench.later(60_000);
     bench.settle();
     assert_eq!(bench.fake.calls.len(), before);
-    assert!(!bench.driver.draws());
+    assert!(!bench.driver.draws(ONE));
     assert!(bench.fake.notes.is_empty());
     assert_eq!(bench.fake.remarks.len(), 1);
 
@@ -1052,12 +1094,20 @@ fn a_give_back_the_kernel_denies_changes_nothing_while_the_display_is_in_use() {
     assert!(!bench.driver.resumed(&mut bench.fake, now));
     bench.settle();
     assert_eq!(bench.fake.calls.len(), before);
-    assert!(bench.driver.draws());
+    assert!(bench.driver.draws(ONE));
+
+    rescan(&mut bench, 1_900, &[(7, Some(FULL_HD))]);
+    let before = bench.fake.calls.len();
+    bench.later(100);
+    let now = bench.now();
+    assert!(!bench.driver.confirmed(&mut bench.fake, now));
+    bench.settle();
+    assert_eq!(bench.fake.calls.len(), before);
 
     bench.driver.paused(&mut bench.fake, now);
     bench.settle();
     assert_eq!(bench.fake.calls.len(), before);
-    assert!(!bench.driver.draws());
+    assert!(!bench.driver.draws(ONE));
     assert!(bench.fake.notes.is_empty());
 }
 
@@ -1084,7 +1134,7 @@ fn a_mode_the_monitor_no_longer_offers_is_not_lit() {
     bench.settle();
     let request = bench.last_look();
     bench.answer(&request, &[(7, Some(FULL_HD))]);
-    bench.driver.directory = Directory::default();
+    bench.driver.cards[0].directory = Directory::default();
     bench.settle();
     assert_eq!(bench.fake.changes(), vec![Call::Reset]);
     bench.later(1_000);
@@ -1137,6 +1187,7 @@ fn offering(modes: &[(u32, u32)]) -> Bench {
         }],
     };
     let answer = Answer {
+        card: ONE,
         scan: request.scan,
         asked: request.asked,
         probed_all: request.probe_all,
@@ -1174,6 +1225,7 @@ fn broken(bench: &mut Bench) {
         }],
     };
     let answer = Answer {
+        card: ONE,
         scan: request.scan,
         asked: request.asked,
         probed_all: request.probe_all,
@@ -1186,9 +1238,9 @@ fn broken(bench: &mut Bench) {
 #[test]
 fn a_screen_whose_link_cannot_be_set_up_again_is_told_as_failing_while_it_keeps_its_mode() {
     let mut bench = Bench::lit(&[(7, Some(FULL_HD))]);
-    assert_eq!(lit_at(&bench.driver.monitors()[0]), Some(FULL_HD));
+    assert_eq!(lit_at(&bench.driver.monitors(|_| None)[0]), Some(FULL_HD));
     bench.fake.refuse(Call::Light(7, 40, FULL_HD));
-    bench.driver.hotplug(bench.now());
+    bench.driver.hotplug(ONE, bench.now());
     bench.settle();
     broken(&mut bench);
     bench.settle();
@@ -1203,7 +1255,7 @@ fn a_screen_whose_link_cannot_be_set_up_again_is_told_as_failing_while_it_keeps_
         "{:?}",
         bench.fake.changes()
     );
-    let monitors = bench.driver.monitors();
+    let monitors = bench.driver.monitors(|_| None);
     assert_eq!(lit_at(&monitors[0]), Some(FULL_HD));
     assert!(monitors[0].failures > 0);
     assert!(
@@ -1227,19 +1279,28 @@ fn a_screen_is_not_told_as_lit_while_the_session_is_away() {
     let now = bench.now();
     bench.driver.paused(&mut bench.fake, now);
     bench.settle();
-    assert_eq!(bench.driver.monitors()[0].showing, control::Showing::Away);
+    assert_eq!(
+        bench.driver.monitors(|_| None)[0].showing,
+        control::Showing::Away
+    );
     bench.later(50);
     let now = bench.now();
     bench.fake.refuse(Call::Reset);
     bench.driver.resumed(&mut bench.fake, now);
-    assert_eq!(bench.driver.monitors()[0].showing, control::Showing::Unsure);
+    assert_eq!(
+        bench.driver.monitors(|_| None)[0].showing,
+        control::Showing::Unsure
+    );
     bench.settle();
     assert!(bench.fake.changes().contains(&Call::Reset));
-    assert_eq!(bench.driver.monitors()[0].showing, control::Showing::Unsure);
+    assert_eq!(
+        bench.driver.monitors(|_| None)[0].showing,
+        control::Showing::Unsure
+    );
     bench.later(Config::default().first_backoff * 4);
     bench.settle();
     bench.looked();
-    assert_eq!(lit_at(&bench.driver.monitors()[0]), Some(FULL_HD));
+    assert_eq!(lit_at(&bench.driver.monitors(|_| None)[0]), Some(FULL_HD));
 }
 
 #[test]
@@ -1249,7 +1310,7 @@ fn a_monitor_with_no_free_crtc_is_told_so() {
     let request = bench.last_look();
     bench.answer_with(&request, &[40], &[(7, Some(FULL_HD)), (8, Some(FULL_HD))]);
     bench.settle();
-    let monitors = bench.driver.monitors();
+    let monitors = bench.driver.monitors(|_| None);
     assert_eq!(monitors.len(), 2);
     let lit = monitors
         .iter()
@@ -1276,12 +1337,12 @@ fn a_monitor_waiting_for_its_turn_with_a_free_crtc_is_not_told_as_short_of_one()
     );
     let mut seen = Vec::new();
     for _ in 0..10 {
-        seen.extend(bench.driver.monitors());
-        if bench.turn().is_none() && !bench.driver.model.scanning() {
+        seen.extend(bench.driver.monitors(|_| None));
+        if bench.turn().is_none() && !bench.driver.cards[0].model.scanning() {
             break;
         }
     }
-    seen.extend(bench.driver.monitors());
+    seen.extend(bench.driver.monitors(|_| None));
     assert!(
         seen.iter()
             .all(|monitor| monitor.showing != control::Showing::NoPipe),
@@ -1290,11 +1351,11 @@ fn a_monitor_waiting_for_its_turn_with_a_free_crtc_is_not_told_as_short_of_one()
     assert!(
         bench
             .driver
-            .monitors()
+            .monitors(|_| None)
             .iter()
             .all(|monitor| lit_at(monitor).is_some()),
         "{:?}",
-        bench.driver.monitors()
+        bench.driver.monitors(|_| None)
     );
 }
 
@@ -1303,16 +1364,16 @@ fn a_reason_stays_with_the_monitor_it_was_given_for() {
     let mut bench = offering(&[FULL_HD, HD]);
     bench.fake.too_much = vec![FULL_HD, HD];
     bench.settle();
-    assert!(bench.driver.monitors()[0].why.is_some());
+    assert!(bench.driver.monitors(|_| None)[0].why.is_some());
     bench.fake.too_much = Vec::new();
     let request = bench.last_look();
-    bench.driver.hotplug(bench.now());
+    bench.driver.hotplug(ONE, bench.now());
     bench.settle();
     let request = bench.fake.looks().last().cloned().unwrap_or(request);
     bench.answer(&request, &[]);
     bench.settle();
-    assert!(bench.driver.monitors().is_empty());
-    bench.driver.hotplug(bench.now());
+    assert!(bench.driver.monitors(|_| None).is_empty());
+    bench.driver.hotplug(ONE, bench.now());
     bench.settle();
     let request = bench.last_look();
     bench.edids.insert(7, vec![0; 128]);
@@ -1320,31 +1381,31 @@ fn a_reason_stays_with_the_monitor_it_was_given_for() {
     assert!(
         bench
             .driver
-            .monitors()
+            .monitors(|_| None)
             .iter()
             .all(|monitor| monitor.why.is_none()),
         "{:?}",
-        bench.driver.monitors()
+        bench.driver.monitors(|_| None)
     );
 
     let mut card = offering(&[FULL_HD, HD]);
     card.fake.too_much = vec![FULL_HD, HD];
     card.settle();
-    assert!(card.driver.monitors()[0].why.is_some());
+    assert!(card.driver.monitors(|_| None)[0].why.is_some());
     let now = card.now();
-    card.driver.card_replaced(&mut card.fake, now);
-    assert!(card.driver.troubles.is_empty());
+    card.driver.card_replaced(&mut card.fake, ONE, now);
+    assert!(card.driver.cards[0].troubles.is_empty());
     card.settle();
     let request = card.last_look();
     card.answer_with(&request, &[], &[(7, Some(FULL_HD))]);
     card.settle();
     assert!(
         card.driver
-            .monitors()
+            .monitors(|_| None)
             .iter()
             .all(|monitor| monitor.why.is_none()),
         "{:?}",
-        card.driver.monitors()
+        card.driver.monitors(|_| None)
     );
 }
 
@@ -1371,7 +1432,7 @@ fn a_mode_the_display_refuses_is_followed_by_the_next_lower_one_at_once() {
     assert_eq!(told.len(), 1);
     assert!(told[0].contains("1920 by 1080 at 60 Hz"), "{told:?}");
     assert!(told[0].contains("it does not fit"), "{told:?}");
-    let monitors = bench.driver.monitors();
+    let monitors = bench.driver.monitors(|_| None);
     assert_eq!(monitors.len(), 1);
     assert_eq!(monitors[0].connector, 7);
     assert_eq!(lit_at(&monitors[0]), Some(HD));
@@ -1411,7 +1472,7 @@ fn a_monitor_that_fits_at_no_mode_leaves_the_lit_screen_alone_while_the_display_
         bench.fake.changes(),
         [lit, vec![Call::Light(8, 40, SQUARE)]].concat()
     );
-    let monitors = bench.driver.monitors();
+    let monitors = bench.driver.monitors(|_| None);
     assert_eq!(lit_at(&monitors[0]), Some(FULL_HD));
     assert_eq!(monitors[1].showing, control::Showing::Dark);
     assert_eq!(monitors[1].why.as_deref(), Some("it does not fit"));
@@ -1448,7 +1509,7 @@ fn a_lit_screen_steps_down_when_the_display_says_the_new_monitor_then_fits() {
             Call::Light(7, 41, FULL_HD),
         ]
     );
-    let monitors = bench.driver.monitors();
+    let monitors = bench.driver.monitors(|_| None);
     assert_eq!(lit_at(&monitors[0]), Some(HD));
     assert_eq!(lit_at(&monitors[1]), Some(SQUARE));
     assert_eq!(
@@ -1475,39 +1536,39 @@ fn a_lit_screen_steps_down_when_the_display_says_the_new_monitor_then_fits() {
 #[test]
 fn the_reason_a_screen_stepped_down_goes_when_it_runs_its_best_mode_again() {
     let mut bench = short_of_room(|fake| fake.room_at = Some((7, HD, FULL_HD)));
-    assert!(bench.driver.monitors()[0].why.is_some());
+    assert!(bench.driver.monitors(|_| None)[0].why.is_some());
     bench.fake.too_much = Vec::new();
-    bench.driver.hotplug(bench.now());
+    bench.driver.hotplug(ONE, bench.now());
     bench.settle();
     let request = bench.last_look();
     bench.answer(&request, &[(7, Some(FULL_HD))]);
     bench.settle();
-    let monitors = bench.driver.monitors();
+    let monitors = bench.driver.monitors(|_| None);
     assert_eq!(monitors.len(), 1);
     assert_eq!(lit_at(&monitors[0]), Some(FULL_HD));
     assert_eq!(monitors[0].why, None);
-    assert!(bench.driver.gave_way.is_empty());
+    assert!(bench.driver.cards[0].gave_way.is_empty());
 }
 
 #[test]
 fn a_screen_that_stays_low_after_the_new_monitor_is_gone_no_longer_names_it() {
     let mut bench = short_of_room(|fake| fake.room_at = Some((7, HD, FULL_HD)));
-    bench.driver.hotplug(bench.now());
+    bench.driver.hotplug(ONE, bench.now());
     bench.settle();
     let request = bench.last_look();
     bench.answer(&request, &[(7, Some(FULL_HD))]);
     bench.settle();
-    let monitors = bench.driver.monitors();
+    let monitors = bench.driver.monitors(|_| None);
     assert_eq!(monitors.len(), 1);
     assert_eq!(lit_at(&monitors[0]), Some(HD));
     assert_eq!(monitors[0].why.as_deref(), Some("it does not fit"));
 
-    bench.driver.hotplug(bench.now());
+    bench.driver.hotplug(ONE, bench.now());
     bench.settle();
     let request = bench.last_look();
     bench.answer(&request, &[(7, Some(FULL_HD)), (8, Some(HD))]);
     bench.settle();
-    let monitors = bench.driver.monitors();
+    let monitors = bench.driver.monitors(|_| None);
     assert_eq!(monitors.len(), 2);
     assert_eq!(lit_at(&monitors[0]), Some(HD));
     assert_eq!(lit_at(&monitors[1]), Some(HD));
@@ -1518,7 +1579,7 @@ fn a_screen_that_stays_low_after_the_new_monitor_is_gone_no_longer_names_it() {
 fn a_monitor_no_lit_screen_makes_room_for_is_said_to_have_no_room() {
     let mut bench = short_of_room(|_| {});
     assert_eq!(bench.fake.asked_about, vec![((8, 40, SQUARE), (7, 41, HD))]);
-    let monitors = bench.driver.monitors();
+    let monitors = bench.driver.monitors(|_| None);
     assert_eq!(lit_at(&monitors[0]), Some(FULL_HD));
     assert_eq!(monitors[0].why, None);
     assert_eq!(monitors[1].showing, control::Showing::NoRoom);
@@ -1527,13 +1588,16 @@ fn a_monitor_no_lit_screen_makes_room_for_is_said_to_have_no_room() {
         bench.settle();
     }
     assert_eq!(bench.fake.asked_about.len(), 1);
-    assert_eq!(bench.driver.monitors()[1].showing, control::Showing::NoRoom);
+    assert_eq!(
+        bench.driver.monitors(|_| None)[1].showing,
+        control::Showing::NoRoom
+    );
     assert!(
         !bench.fake.changes().contains(&Call::Light(7, 41, HD)),
         "{:?}",
         bench.fake.changes()
     );
-    assert_eq!(lit_at(&bench.driver.monitors()[0]), Some(FULL_HD));
+    assert_eq!(lit_at(&bench.driver.monitors(|_| None)[0]), Some(FULL_HD));
     assert!(
         !bench
             .fake
@@ -1579,15 +1643,18 @@ fn a_question_the_display_cannot_answer_is_told_once_and_asked_again_later() {
         told.filter(|remark| remark.contains("cannot tell")).count(),
         2
     );
-    assert_eq!(lit_at(&bench.driver.monitors()[0]), Some(FULL_HD));
-    assert_eq!(bench.driver.monitors()[1].showing, control::Showing::Dark);
+    assert_eq!(lit_at(&bench.driver.monitors(|_| None)[0]), Some(FULL_HD));
+    assert_eq!(
+        bench.driver.monitors(|_| None)[1].showing,
+        control::Showing::Dark
+    );
 }
 
 #[test]
 fn a_mode_the_monitor_no_longer_offers_cannot_be_asked_about() {
     let mut bench = short_of_room(|_| {});
     let asked = bench.fake.asked_about.len();
-    let gone = Drive {
+    let gone = bach_model::Drive {
         connector: ConnectorId(8),
         crtc: CrtcId(40),
         mode: Mode {
@@ -1596,12 +1663,18 @@ fn a_mode_the_monitor_no_longer_offers_cannot_be_asked_about() {
             refresh_mhz: 60_000,
         },
     };
-    let lowered = Drive {
+    let lowered = bach_model::Drive {
         connector: ConnectorId(7),
         crtc: CrtcId(41),
         mode: Fake::describe(&HD),
     };
-    let answer = bench.driver.fits_beside(&mut bench.fake, gone, lowered);
+    let test = Command::Test {
+        command: bach_model::CommandId(1),
+        instance: InstanceId(1),
+        new: gone,
+        lowered,
+    };
+    let answer = bench.driver.changes_now(&mut bench.fake, ONE, &test);
     assert!(matches!(answer, Err(Unlit::Failed(_))), "{answer:?}");
     assert_eq!(bench.fake.asked_about.len(), asked);
 }
@@ -1619,7 +1692,7 @@ fn a_refusal_is_not_a_failure_and_nobody_is_asked_whether_the_display_is_still_o
             Call::Light(7, 40, HD)
         ]
     );
-    let monitors = bench.driver.monitors();
+    let monitors = bench.driver.monitors(|_| None);
     assert_eq!(monitors.len(), 1);
     assert_eq!(monitors[0].showing, control::Showing::Dark);
     assert_eq!(monitors[0].why.as_deref(), Some("it does not fit"));
@@ -1648,12 +1721,12 @@ fn a_screen_that_keeps_failing_is_put_aside_said_so_and_taken_back_once_lit() {
         bench.later(Config::default().rescan_every);
         bench.settle();
     }
-    let aside = bench.driver.monitors();
+    let aside = bench.driver.monitors(|_| None);
     assert_eq!(aside[0].showing, control::Showing::PutAside);
     assert_eq!(aside[0].failures, quick + 1);
     bench.later(Config::default().rescan_every);
     bench.settle();
-    let lit = bench.driver.monitors();
+    let lit = bench.driver.monitors(|_| None);
     assert_eq!(lit_at(&lit[0]), Some(FULL_HD));
     let reading = memory.counted("quarantine", 2);
     let told: Vec<&str> = reading
@@ -1693,14 +1766,14 @@ fn a_screen_put_aside_by_stalls_says_why_in_the_status_and_the_black_box() {
     bench.settle();
     let quick = Config::default().quick_retries;
     for stall in 0..quick {
-        assert!(bench.driver.stalled(lit_crtc(&bench), bench.now()));
+        assert!(bench.driver.stalled(ONE, lit_crtc(&bench), bench.now()));
         bench.later(Config::default().first_backoff << stall);
         bench.settle();
-        assert!(lit_at(&bench.driver.monitors()[0]).is_some());
+        assert!(lit_at(&bench.driver.monitors(|_| None)[0]).is_some());
     }
-    assert!(bench.driver.stalled(lit_crtc(&bench), bench.now()));
+    assert!(bench.driver.stalled(ONE, lit_crtc(&bench), bench.now()));
     bench.settle();
-    let aside = bench.driver.monitors();
+    let aside = bench.driver.monitors(|_| None);
     assert_eq!(aside[0].showing, control::Showing::PutAside);
     assert_eq!(aside[0].failures, quick + 1);
     assert_eq!(aside[0].why.as_deref(), Some(STALLED));
@@ -1725,20 +1798,20 @@ fn a_retry_asked_for_lights_a_screen_put_aside_without_a_wait_and_says_so() {
     assert_eq!(bench.driver.retry(bench.now()), 0);
     let quick = Config::default().quick_retries;
     for stall in 0..quick {
-        assert!(bench.driver.stalled(lit_crtc(&bench), bench.now()));
+        assert!(bench.driver.stalled(ONE, lit_crtc(&bench), bench.now()));
         bench.later(Config::default().first_backoff << stall);
         bench.settle();
     }
-    assert!(bench.driver.stalled(lit_crtc(&bench), bench.now()));
+    assert!(bench.driver.stalled(ONE, lit_crtc(&bench), bench.now()));
     bench.settle();
     assert_eq!(
-        bench.driver.monitors()[0].showing,
+        bench.driver.monitors(|_| None)[0].showing,
         control::Showing::PutAside
     );
 
     assert_eq!(bench.driver.retry(bench.now()), 1);
     bench.settle();
-    let status = bench.driver.monitors();
+    let status = bench.driver.monitors(|_| None);
     assert_eq!(lit_at(&status[0]), Some(FULL_HD));
     assert_eq!(status[0].failures, 0);
     assert_eq!(bench.driver.retry(bench.now()), 0);
@@ -1787,13 +1860,16 @@ fn screens_asked_off_are_reset_dark_stay_dark_whatever_is_plugged_in_and_are_lit
             .standby(&mut bench.fake, now, "asked by bachctl")
     );
     assert_ne!(bench.driver.power(), control::Power::On);
-    assert!(!bench.driver.draws());
+    assert!(!bench.driver.draws(ONE));
     bench.settle();
     bench.looked();
     assert_eq!(bench.fake.changes()[before..], [Call::Reset]);
-    assert_eq!(bench.driver.monitors()[0].showing, control::Showing::Off);
+    assert_eq!(
+        bench.driver.monitors(|_| None)[0].showing,
+        control::Showing::Off
+    );
 
-    bench.driver.hotplug(bench.now());
+    bench.driver.hotplug(ONE, bench.now());
     bench.settle();
     let request = bench.last_look();
     bench.answer(&request, &[(7, Some(FULL_HD)), (8, Some(FULL_HD))]);
@@ -1802,7 +1878,7 @@ fn screens_asked_off_are_reset_dark_stay_dark_whatever_is_plugged_in_and_are_lit
     bench.settle();
     bench.looked();
     assert_eq!(bench.fake.changes()[before..], [Call::Reset]);
-    let status = bench.driver.monitors();
+    let status = bench.driver.monitors(|_| None);
     assert_eq!(status.len(), 2);
     assert!(
         status
@@ -1833,7 +1909,7 @@ fn screens_asked_off_are_reset_dark_stay_dark_whatever_is_plugged_in_and_are_lit
         .collect();
     lit.sort_unstable();
     assert_eq!((after.len(), lit), (2, vec![7, 8]), "{after:?}");
-    assert!(bench.driver.draws());
+    assert!(bench.driver.draws(ONE));
     let said = |text: &str| {
         bench
             .fake
@@ -1897,7 +1973,7 @@ fn screens_asked_off_stay_dark_when_the_session_comes_back_and_when_the_machine_
     assert_ne!(bench.driver.power(), control::Power::On);
 
     let now = bench.now();
-    bench.driver.card_replaced(&mut bench.fake, now);
+    bench.driver.card_replaced(&mut bench.fake, ONE, now);
     bench.settle();
     bench.looked();
     let changes: Vec<Call> = bench.fake.changes()[before..]
@@ -1936,7 +2012,10 @@ fn screens_asked_off_while_the_session_is_away_go_dark_on_the_way_back() {
     bench.settle();
     bench.looked();
     assert_eq!(bench.fake.changes()[before..], [Call::Reset]);
-    assert_eq!(bench.driver.monitors()[0].showing, control::Showing::Off);
+    assert_eq!(
+        bench.driver.monitors(|_| None)[0].showing,
+        control::Showing::Off
+    );
     assert_eq!(bench.driver.power(), control::Power::Off);
 }
 
@@ -1957,7 +2036,7 @@ fn screens_asked_off_count_as_switched_off_only_once_the_display_was_reset() {
     assert!(
         bench
             .driver
-            .monitors()
+            .monitors(|_| None)
             .iter()
             .all(|monitor| monitor.showing == control::Showing::Unsure)
     );
@@ -1965,7 +2044,10 @@ fn screens_asked_off_count_as_switched_off_only_once_the_display_was_reset() {
     bench.settle();
     bench.looked();
     assert_eq!(bench.driver.power(), control::Power::Off);
-    assert_eq!(bench.driver.monitors()[0].showing, control::Showing::Off);
+    assert_eq!(
+        bench.driver.monitors(|_| None)[0].showing,
+        control::Showing::Off
+    );
     let now = bench.now();
     assert!(bench.driver.rouse(&mut bench.fake, now, "asked by bachctl"));
     assert_eq!(bench.driver.power(), control::Power::On);
@@ -2003,14 +2085,14 @@ fn a_retry_asked_for_before_the_driver_turns_still_records_that_the_screen_was_p
     bench.settle();
     let quick = Config::default().quick_retries;
     for stall in 0..quick {
-        assert!(bench.driver.stalled(lit_crtc(&bench), bench.now()));
+        assert!(bench.driver.stalled(ONE, lit_crtc(&bench), bench.now()));
         bench.later(Config::default().first_backoff << stall);
         bench.settle();
     }
-    assert!(bench.driver.stalled(lit_crtc(&bench), bench.now()));
+    assert!(bench.driver.stalled(ONE, lit_crtc(&bench), bench.now()));
     assert_eq!(bench.driver.retry(bench.now()), 1);
     bench.settle();
-    assert_eq!(lit_at(&bench.driver.monitors()[0]), Some(FULL_HD));
+    assert_eq!(lit_at(&bench.driver.monitors(|_| None)[0]), Some(FULL_HD));
     let reading = memory.counted("quarantine", 2);
     let told: Vec<&str> = reading
         .records
@@ -2028,12 +2110,12 @@ fn a_retry_asked_for_before_the_driver_turns_still_records_that_the_screen_was_p
 fn a_screen_that_came_back_from_a_stall_is_not_reported_degraded() {
     let mut bench = offering(&[FULL_HD]);
     bench.settle();
-    assert!(bench.driver.stalled(lit_crtc(&bench), bench.now()));
+    assert!(bench.driver.stalled(ONE, lit_crtc(&bench), bench.now()));
     bench.later(Config::default().first_backoff);
     bench.settle();
     bench.later(2 * Config::default().rescan_every);
     bench.settle();
-    let status = bench.driver.monitors();
+    let status = bench.driver.monitors(|_| None);
     assert_eq!(lit_at(&status[0]), Some(FULL_HD));
     assert_eq!(status[0].failures, 0);
     assert_eq!(status[0].why, None);
@@ -2047,9 +2129,9 @@ fn a_stalled_screen_is_switched_off_and_lit_again() {
         bench.fake.changes(),
         vec![Call::Reset, Call::Light(7, 40, FULL_HD)]
     );
-    assert!(!bench.driver.stalled(CrtcId(41), bench.now()));
-    assert!(bench.driver.stalled(CrtcId(40), bench.now()));
-    assert!(!bench.driver.stalled(CrtcId(40), bench.now()));
+    assert!(!bench.driver.stalled(ONE, CrtcId(41), bench.now()));
+    assert!(bench.driver.stalled(ONE, CrtcId(40), bench.now()));
+    assert!(!bench.driver.stalled(ONE, CrtcId(40), bench.now()));
     bench.later(Config::default().first_backoff);
     bench.settle();
     let changes = bench.fake.changes();
@@ -2063,10 +2145,22 @@ fn a_screen_whose_frames_keep_failing_is_switched_off_and_lit_again_and_says_why
     const NO_BUFFER: &str = "cannot get a buffer: cannot allocate a buffer: out of memory";
     let mut bench = offering(&[FULL_HD]);
     bench.settle();
-    assert!(!bench.driver.failing(CrtcId(41), bench.now(), NO_BUFFER));
-    assert!(bench.driver.failing(CrtcId(40), bench.now(), NO_BUFFER));
-    assert!(!bench.driver.failing(CrtcId(40), bench.now(), NO_BUFFER));
-    let dark = bench.driver.monitors();
+    assert!(
+        !bench
+            .driver
+            .failing(ONE, CrtcId(41), bench.now(), NO_BUFFER)
+    );
+    assert!(
+        bench
+            .driver
+            .failing(ONE, CrtcId(40), bench.now(), NO_BUFFER)
+    );
+    assert!(
+        !bench
+            .driver
+            .failing(ONE, CrtcId(40), bench.now(), NO_BUFFER)
+    );
+    let dark = bench.driver.monitors(|_| None);
     assert_eq!(dark[0].showing, control::Showing::Unsure);
     assert_eq!(
         dark[0].why.as_deref(),
@@ -2078,16 +2172,16 @@ fn a_screen_whose_frames_keep_failing_is_switched_off_and_lit_again_and_says_why
     assert_eq!(changes.get(2), Some(&Call::Off(40)));
     assert!(matches!(changes.get(3), Some(Call::Light(7, _, FULL_HD))));
     assert_eq!(changes.len(), 4);
-    assert_eq!(lit_at(&bench.driver.monitors()[0]), Some(FULL_HD));
+    assert_eq!(lit_at(&bench.driver.monitors(|_| None)[0]), Some(FULL_HD));
 }
 
 #[test]
 fn a_screen_whose_mode_is_lost_is_switched_off_and_lit_again_and_says_why() {
     let mut bench = offering(&[FULL_HD]);
     bench.settle();
-    assert!(!bench.driver.lost(CrtcId(41), bench.now()));
-    assert!(bench.driver.lost(CrtcId(40), bench.now()));
-    let dark = bench.driver.monitors();
+    assert!(!bench.driver.lost(ONE, CrtcId(41), bench.now()));
+    assert!(bench.driver.lost(ONE, CrtcId(40), bench.now()));
+    let dark = bench.driver.monitors(|_| None);
     assert_eq!(dark[0].showing, control::Showing::Unsure);
     assert_eq!(dark[0].why.as_deref(), Some(LOST));
     assert_ne!(dark[0].why.as_deref(), Some(STALLED));
@@ -2096,7 +2190,7 @@ fn a_screen_whose_mode_is_lost_is_switched_off_and_lit_again_and_says_why() {
     let changes = bench.fake.changes();
     assert_eq!(changes.get(2), Some(&Call::Off(40)));
     assert!(matches!(changes.get(3), Some(Call::Light(7, _, FULL_HD))));
-    assert_eq!(lit_at(&bench.driver.monitors()[0]), Some(FULL_HD));
+    assert_eq!(lit_at(&bench.driver.monitors(|_| None)[0]), Some(FULL_HD));
 }
 
 #[test]
@@ -2109,7 +2203,7 @@ fn a_screen_whose_frames_keep_failing_after_every_new_start_is_put_aside() {
         assert!(
             bench
                 .driver
-                .failing(lit_crtc(&bench), bench.now(), NO_BUFFER)
+                .failing(ONE, lit_crtc(&bench), bench.now(), NO_BUFFER)
         );
         bench.later(Config::default().first_backoff << failed);
         bench.settle();
@@ -2117,10 +2211,10 @@ fn a_screen_whose_frames_keep_failing_after_every_new_start_is_put_aside() {
     assert!(
         bench
             .driver
-            .failing(lit_crtc(&bench), bench.now(), NO_BUFFER)
+            .failing(ONE, lit_crtc(&bench), bench.now(), NO_BUFFER)
     );
     bench.settle();
-    let aside = bench.driver.monitors();
+    let aside = bench.driver.monitors(|_| None);
     assert_eq!(aside[0].showing, control::Showing::PutAside);
     assert_eq!(
         aside[0].why.as_deref(),
@@ -2133,7 +2227,7 @@ fn a_stalled_screen_that_cannot_be_switched_off_yet_is_tried_again_later() {
     let mut bench = offering(&[FULL_HD]);
     bench.settle();
     bench.fake.refuse(Call::Off(40));
-    bench.driver.stalled(CrtcId(40), bench.now());
+    bench.driver.stalled(ONE, CrtcId(40), bench.now());
     bench.later(Config::default().first_backoff);
     bench.settle();
     assert_eq!(
@@ -2156,7 +2250,7 @@ fn a_failure_at_a_mode_is_tried_again_at_the_same_mode() {
         bench.fake.changes(),
         vec![Call::Reset, Call::Light(7, 40, FULL_HD)]
     );
-    let dark = bench.driver.monitors();
+    let dark = bench.driver.monitors(|_| None);
     assert_eq!(dark[0].showing, control::Showing::Dark);
     assert_eq!(dark[0].failures, 1);
     assert!(
@@ -2175,7 +2269,7 @@ fn a_failure_at_a_mode_is_tried_again_at_the_same_mode() {
             Call::Light(7, 40, FULL_HD)
         ]
     );
-    let lit = bench.driver.monitors();
+    let lit = bench.driver.monitors(|_| None);
     assert_eq!(lit_at(&lit[0]), Some(FULL_HD));
     assert_eq!(lit[0].why, None);
 }
@@ -2200,7 +2294,7 @@ fn a_failure_while_the_kernel_says_the_display_is_not_ours_waits_for_the_seat_ho
     let now = bench.now();
     bench
         .driver
-        .doubt(&mut bench.fake, now, "a frame was refused".to_string());
+        .doubt(&mut bench.fake, ONE, now, "a frame was refused".to_string());
     assert_eq!(bench.fake.asked, asked + 1);
     bench.later(2_000);
     tick(&mut bench);
@@ -2218,7 +2312,7 @@ fn a_failure_while_the_kernel_says_the_display_is_not_ours_counts_when_the_seat_
     let now = bench.now();
     bench
         .driver
-        .doubt(&mut bench.fake, now, "a frame was refused".to_string());
+        .doubt(&mut bench.fake, ONE, now, "a frame was refused".to_string());
     bench.later(5_000);
     tick(&mut bench);
     assert!(bench.fake.notes.is_empty());
@@ -2233,10 +2327,10 @@ fn a_failure_while_the_display_is_not_ours_outlasts_the_card_and_counts_without_
     let now = bench.now();
     bench
         .driver
-        .doubt(&mut bench.fake, now, "a frame was refused".to_string());
+        .doubt(&mut bench.fake, ONE, now, "a frame was refused".to_string());
     bench.later(5_000);
     let now = bench.now();
-    bench.driver.card_replaced(&mut bench.fake, now);
+    bench.driver.card_replaced(&mut bench.fake, ONE, now);
     tick(&mut bench);
     assert!(bench.fake.notes.is_empty());
     bench.driver.finish(&mut bench.fake);
@@ -2250,10 +2344,10 @@ fn a_failure_while_the_display_is_not_ours_is_explained_by_a_notice_after_a_card
     let now = bench.now();
     bench
         .driver
-        .doubt(&mut bench.fake, now, "a frame was refused".to_string());
+        .doubt(&mut bench.fake, ONE, now, "a frame was refused".to_string());
     bench.later(5_000);
     let now = bench.now();
-    bench.driver.card_replaced(&mut bench.fake, now);
+    bench.driver.card_replaced(&mut bench.fake, ONE, now);
     bench.later(100);
     let now = bench.now();
     bench.driver.paused(&mut bench.fake, now);
@@ -2267,7 +2361,7 @@ fn a_failure_while_the_display_is_ours_is_still_an_error_when_nothing_explains_i
     let now = bench.now();
     bench
         .driver
-        .doubt(&mut bench.fake, now, "a frame was refused".to_string());
+        .doubt(&mut bench.fake, ONE, now, "a frame was refused".to_string());
     bench.later(2_000);
     tick(&mut bench);
     assert_eq!(bench.fake.notes, vec!["a frame was refused".to_string()]);
@@ -2279,10 +2373,10 @@ fn a_failure_right_before_the_card_went_away_is_explained_by_it() {
     let now = bench.now();
     bench
         .driver
-        .doubt(&mut bench.fake, now, "a frame was refused".to_string());
+        .doubt(&mut bench.fake, ONE, now, "a frame was refused".to_string());
     bench.later(500);
     let now = bench.now();
-    bench.driver.card_replaced(&mut bench.fake, now);
+    bench.driver.card_replaced(&mut bench.fake, ONE, now);
     bench.driver.finish(&mut bench.fake);
     assert!(bench.fake.notes.is_empty());
 }
@@ -2292,7 +2386,7 @@ fn nothing_is_started_after_a_stop_was_asked_for() {
     let mut bench = Bench::lit(&[(7, Some(FULL_HD))]);
     let before = bench.fake.calls.len();
     let now = bench.now();
-    bench.driver.hotplug(now);
+    bench.driver.hotplug(ONE, now);
     assert!(bench.driver.due(now));
     bench.driver.stop();
     assert!(!bench.driver.due(now));
@@ -2319,22 +2413,67 @@ fn every_screen_is_off_before_the_machine_is_let_to_sleep() {
 }
 
 #[test]
+fn only_a_sleep_waits_until_every_screen_is_dark() {
+    let mut bench = Bench::lit(&[(7, Some(FULL_HD))]);
+    assert_eq!(bench.fake.resets_until, [Until::Asked]);
+    let now = bench.now();
+    bench.driver.sleeping(&mut bench.fake, now);
+    assert_eq!(bench.fake.resets_until, [Until::Asked, Until::Dark]);
+}
+
+#[test]
+fn a_reset_that_is_still_under_way_lights_nothing_and_counts_as_no_darkness() {
+    let mut bench = Bench::lit(&[(7, Some(FULL_HD))]);
+    let now = bench.now();
+    bench.driver.paused(&mut bench.fake, now);
+    bench.fake.slowly_dark = true;
+    bench.fake.calls.clear();
+    bench.driver.resumed(&mut bench.fake, now);
+    bench.settle();
+    let request = bench.last_look();
+    bench.answer(&request, &[(7, Some(FULL_HD))]);
+    bench.settle();
+    assert_eq!(bench.fake.changes(), [Call::Reset]);
+    assert!(!bench.driver.certain());
+    assert!(bench.driver.draws(ONE));
+    bench.driver.answered(&mut bench.fake, ONE, Ok(()));
+    bench.settle();
+    assert_eq!(
+        bench.fake.changes(),
+        [Call::Reset, Call::Light(7, 40, FULL_HD)]
+    );
+    assert!(bench.driver.certain());
+}
+
+#[test]
+fn screens_asked_off_are_off_only_when_a_slow_reset_has_ended() {
+    let mut bench = Bench::lit(&[(7, Some(FULL_HD))]);
+    bench.fake.slowly_dark = true;
+    let now = bench.now();
+    bench.driver.standby(&mut bench.fake, now, "asked");
+    bench.settle();
+    assert_eq!(bench.driver.power(), control::Power::AskedOff);
+    bench.driver.answered(&mut bench.fake, ONE, Ok(()));
+    assert_eq!(bench.driver.power(), control::Power::Off);
+}
+
+#[test]
 fn nothing_is_sent_while_the_machine_sleeps_and_a_wake_up_starts_afresh() {
     let mut bench = Bench::lit(&[(7, Some(FULL_HD))]);
-    bench.driver.hotplug(bench.now());
+    bench.driver.hotplug(ONE, bench.now());
     bench.settle();
     let before_sleep = bench.last_look();
     let now = bench.now();
     bench.driver.sleeping(&mut bench.fake, now);
     let asleep = bench.fake.calls.len();
-    let directory = bench.driver.directory.clone();
+    let directory = bench.driver.cards[0].directory.clone();
     bench.answer(&before_sleep, &[(7, Some(HD)), (8, Some(HD))]);
-    bench.driver.hotplug(bench.now());
+    bench.driver.hotplug(ONE, bench.now());
     bench.settle();
     bench.later(60_000);
     bench.settle();
     assert_eq!(bench.fake.calls.len(), asleep);
-    assert!(bench.driver.directory == directory);
+    assert!(bench.driver.cards[0].directory == directory);
 
     let now = bench.now();
     bench.driver.woke(&mut bench.fake, now);
@@ -2381,7 +2520,7 @@ fn a_display_that_cannot_be_switched_off_does_not_hold_up_the_sleep() {
         undrained.fake.calls,
         vec![Call::Reset, Call::Drain, Call::LetSleep]
     );
-    assert!(undrained.driver.undrained);
+    assert!(undrained.driver.cards[0].undrained);
 }
 
 #[test]
@@ -2458,7 +2597,7 @@ fn only_a_display_made_dark_for_a_sleep_counts_as_dark_until_the_wake_up() {
     let now = replaced.now();
     replaced.driver.sleeping(&mut replaced.fake, now);
     assert!(replaced.driver.dark_while_asleep());
-    replaced.driver.card_replaced(&mut replaced.fake, now);
+    replaced.driver.card_replaced(&mut replaced.fake, ONE, now);
     assert!(!replaced.driver.dark_while_asleep());
     replaced.driver.sleeping(&mut replaced.fake, now);
     assert!(replaced.driver.dark_while_asleep());
@@ -2535,7 +2674,7 @@ fn a_replaced_card_is_reset_looked_at_afresh_and_lit_again() {
     bench.fake.calls.clear();
     bench.later(10);
     let now = bench.now();
-    bench.driver.card_replaced(&mut bench.fake, now);
+    bench.driver.card_replaced(&mut bench.fake, ONE, now);
     bench.settle();
     assert_eq!(bench.fake.changes(), vec![Call::Reset]);
     let request = bench.last_look();
@@ -2567,19 +2706,18 @@ fn a_fault_found_in_the_model_starts_it_over_and_every_screen_is_lit_again() {
     let mut bench = Bench::lit(&ports);
     bench.driver.mend(true);
     bench.driver.keep(journal);
-    assert!(bench.driver.draws());
+    assert!(bench.driver.draws(ONE));
     assert_eq!(bench.driver.mended(), None);
     bench.fake.calls.clear();
     bench.later(10);
-    bench
-        .driver
+    bench.driver.cards[0]
         .troubles
         .insert(InstanceId(u64::MAX), "left from before".to_string());
 
     found_faulty(&mut bench);
-    assert!(bench.driver.troubles.is_empty());
-    assert!(!bench.driver.draws());
-    assert!(bench.driver.model.outputs().is_empty());
+    assert!(bench.driver.cards[0].troubles.is_empty());
+    assert!(!bench.driver.draws(ONE));
+    assert!(bench.driver.cards[0].model.outputs().is_empty());
     assert_eq!(bench.driver.fault(), None);
     bench.settle();
     assert_eq!(bench.fake.changes(), vec![Call::Reset]);
@@ -2608,7 +2746,7 @@ fn a_fault_found_in_the_model_starts_it_over_and_every_screen_is_lit_again() {
         ),
         "{changes:?}"
     );
-    assert!(bench.driver.draws());
+    assert!(bench.driver.draws(ONE));
     assert_eq!(bench.driver.mended(), Some((1, "planted for the test")));
     assert_eq!(bench.driver.session(), "active");
 
@@ -2659,7 +2797,7 @@ fn a_fault_that_every_look_brings_back_is_not_looked_for_again_before_its_wait_i
     let mut bench = Bench::lit(&ports);
     bench.driver.mend(true);
     bench.driver.check = crowded;
-    bench.driver.hotplug(bench.now());
+    bench.driver.hotplug(ONE, bench.now());
     bench.settle();
     assert_eq!(bench.driver.mended().map(|(times, _)| times), Some(1));
 
@@ -2683,15 +2821,15 @@ fn a_fault_that_every_look_brings_back_is_not_looked_for_again_before_its_wait_i
 fn a_look_asked_for_before_the_fault_was_found_changes_nothing() {
     let mut bench = Bench::lit(&[(7, Some(FULL_HD))]);
     bench.driver.mend(true);
-    bench.driver.hotplug(bench.now());
+    bench.driver.hotplug(ONE, bench.now());
     bench.settle();
     let before = bench.last_look();
 
     found_faulty(&mut bench);
-    let directory = bench.driver.directory.clone();
+    let directory = bench.driver.cards[0].directory.clone();
     bench.answer(&before, &[(7, Some(HD)), (8, Some(HD))]);
-    assert!(bench.driver.directory == directory);
-    assert!(bench.driver.model.outputs().is_empty());
+    assert!(bench.driver.cards[0].directory == directory);
+    assert!(bench.driver.cards[0].model.outputs().is_empty());
     bench.settle();
     let after = bench.last_look();
     assert_ne!(after.scan, before.scan);
@@ -2703,7 +2841,7 @@ fn what_the_model_decided_in_the_turn_its_fault_was_found_is_not_carried_out() {
     let mut bench = Bench::lit(&[(7, Some(FULL_HD))]);
     bench.driver.mend(true);
     bench.fake.calls.clear();
-    bench.driver.hotplug(bench.now());
+    bench.driver.hotplug(ONE, bench.now());
     bench.driver.check = planted;
     let next = bench.turn();
     bench.driver.check = Model::broken;
@@ -2745,7 +2883,7 @@ fn a_fault_found_in_a_turn_of_a_build_for_development_ends_the_turn_with_nothing
     let mut bench = Bench::lit(&[(7, Some(FULL_HD))]);
     bench.driver.mend(false);
     bench.fake.calls.clear();
-    bench.driver.hotplug(bench.now());
+    bench.driver.hotplug(ONE, bench.now());
     bench.driver.check = planted;
     assert_eq!(bench.turn(), None);
     assert_eq!(bench.fake.calls, Vec::new());
@@ -2833,32 +2971,32 @@ fn losing_logind_while_asleep_opens_the_gate_and_does_nothing_while_awake() {
 #[test]
 fn no_frame_is_drawn_from_a_sleep_notice_until_the_display_was_reset_again() {
     let mut bench = Bench::new();
-    assert!(!bench.driver.draws());
+    assert!(!bench.driver.draws(ONE));
     bench.settle();
-    assert!(bench.driver.draws());
+    assert!(bench.driver.draws(ONE));
     let request = bench.last_look();
     bench.answer(&request, &[(7, Some(FULL_HD))]);
     bench.settle();
-    assert!(bench.driver.draws());
+    assert!(bench.driver.draws(ONE));
 
     bench.fake.refuse(Call::Reset);
     let now = bench.now();
     bench.driver.sleeping(&mut bench.fake, now);
-    assert!(!bench.driver.draws());
+    assert!(!bench.driver.draws(ONE));
     bench.later(60_000);
     bench.settle();
-    assert!(!bench.driver.draws());
+    assert!(!bench.driver.draws(ONE));
 
     bench.fake.refuse(Call::Reset);
     let now = bench.now();
     bench.driver.woke(&mut bench.fake, now);
-    assert!(!bench.driver.draws());
+    assert!(!bench.driver.draws(ONE));
     bench.settle();
     assert_eq!(bench.fake.changes().last(), Some(&Call::Reset));
-    assert!(!bench.driver.draws());
+    assert!(!bench.driver.draws(ONE));
     bench.later(Config::default().first_backoff);
     bench.settle();
-    assert!(bench.driver.draws());
+    assert!(bench.driver.draws(ONE));
 }
 
 #[test]
@@ -2866,27 +3004,27 @@ fn no_frame_is_drawn_while_switched_away_or_before_the_reset_after_it() {
     let mut bench = Bench::lit(&[(7, Some(FULL_HD))]);
     let now = bench.now();
     bench.driver.paused(&mut bench.fake, now);
-    assert!(!bench.driver.draws());
+    assert!(!bench.driver.draws(ONE));
     bench.fake.refuse(Call::Reset);
     bench.driver.resumed(&mut bench.fake, now);
-    assert!(!bench.driver.draws());
+    assert!(!bench.driver.draws(ONE));
     bench.settle();
-    assert!(!bench.driver.draws());
+    assert!(!bench.driver.draws(ONE));
     bench.later(Config::default().first_backoff);
     bench.settle();
-    assert!(bench.driver.draws());
+    assert!(bench.driver.draws(ONE));
 
     let mut unpaused = Bench::lit(&[(7, Some(FULL_HD))]);
     let now = unpaused.now();
     unpaused.driver.resumed(&mut unpaused.fake, now);
-    assert!(!unpaused.driver.draws());
+    assert!(!unpaused.driver.draws(ONE));
 
     let mut woken = Bench::lit(&[(7, Some(FULL_HD))]);
     let now = woken.now();
     woken.driver.woke(&mut woken.fake, now);
-    assert!(!woken.driver.draws());
+    assert!(!woken.driver.draws(ONE));
     woken.settle();
-    assert!(woken.driver.draws());
+    assert!(woken.driver.draws(ONE));
 }
 
 fn resets(fake: &Fake) -> usize {
@@ -2921,9 +3059,9 @@ fn a_sleep_nobody_announced_shows_on_the_clocks_and_starts_afresh() {
     assert!(bench.fake.remarks.is_empty());
 
     nap(&mut bench);
-    assert!(bench.driver.draws());
+    assert!(bench.driver.draws(ONE));
     bench.driver.tick(&mut bench.fake, now);
-    assert!(!bench.driver.draws());
+    assert!(!bench.driver.draws(ONE));
     bench.settle();
     assert_eq!(bench.fake.changes(), vec![Call::Reset]);
     assert!(bench.last_look().probe_all);
@@ -3055,7 +3193,7 @@ fn the_clocks_alone_do_not_wake_bach_while_logind_says_the_machine_sleeps() {
     bench.settle();
     assert!(bench.fake.calls.is_empty());
     assert!(bench.fake.remarks.is_empty());
-    assert!(!bench.driver.draws());
+    assert!(!bench.driver.draws(ONE));
 
     bench.driver.woke(&mut bench.fake, now);
     bench.settle();
@@ -3205,7 +3343,7 @@ fn a_sleep_found_at_the_return_from_another_vt_is_dealt_with_before_the_screens_
     bench.driver.tick(&mut bench.fake, now);
     bench.settle();
     assert_eq!(resets(&bench.fake), 1);
-    assert!(bench.driver.draws());
+    assert!(bench.driver.draws(ONE));
     assert_eq!(bench.fake.remarks.len(), 1);
     assert!(bench.fake.notes.is_empty());
 }
@@ -3220,7 +3358,7 @@ fn the_half_minute_for_logind_counts_from_a_sleep_found_at_the_return_from_anoth
     bench.driver.resumed(&mut bench.fake, now);
     bench.settle();
     assert!(bench.fake.remarks.is_empty());
-    assert!(!bench.driver.draws());
+    assert!(!bench.driver.draws(ONE));
 
     bench.later(WAKE_UP_OVERDUE.as_millis() as u64 - 1);
     let now = bench.now();
@@ -3306,7 +3444,7 @@ fn a_sleep_from_before_a_sleep_notice_is_not_taken_for_the_sleep_it_announces() 
     minutes_pass(&mut bench, 10);
     assert!(bench.fake.calls.is_empty());
     assert_eq!(bench.fake.remarks.len(), 1);
-    assert!(!bench.driver.draws());
+    assert!(!bench.driver.draws(ONE));
 
     let mut twice = watched();
     let now = twice.now();
@@ -3436,7 +3574,7 @@ fn an_unread_wake_up_notice_after_the_clocks_acted_does_not_hide_a_further_sleep
 fn a_scan_answer_that_arrives_before_the_tick_after_a_sleep_is_not_acted_on() {
     let mut bench = watched();
     let now = bench.now();
-    bench.driver.hotplug(now);
+    bench.driver.hotplug(ONE, now);
     bench.settle();
     let request = bench.last_look();
     bench.fake.calls.clear();
@@ -3444,7 +3582,7 @@ fn a_scan_answer_that_arrives_before_the_tick_after_a_sleep_is_not_acted_on() {
     nap(&mut bench);
     bench.answer(&request, &[(7, Some(FULL_HD)), (8, Some(HD))]);
     assert_eq!(bench.fake.remarks.len(), 1);
-    assert!(!bench.driver.draws());
+    assert!(!bench.driver.draws(ONE));
     bench.settle();
     assert_eq!(bench.fake.changes(), vec![Call::Reset]);
     let afresh = bench.last_look();
@@ -3457,7 +3595,7 @@ fn a_turn_that_comes_before_the_tick_after_a_sleep_starts_afresh_first() {
     let mut bench = watched();
     nap(&mut bench);
     let now = bench.now();
-    bench.driver.hotplug(now);
+    bench.driver.hotplug(ONE, now);
     bench.settle();
     assert_eq!(bench.fake.remarks.len(), 1);
     assert_eq!(bench.fake.changes(), vec![Call::Reset]);
@@ -3471,7 +3609,7 @@ fn places(bench: &Bench) -> Vec<u64> {
 fn rescan(bench: &mut Bench, after: u64, ports: &[(u32, Option<(u32, u32)>)]) {
     bench.later(after);
     let now = bench.now();
-    bench.driver.hotplug(now);
+    bench.driver.hotplug(ONE, now);
     bench.settle();
     let request = bench.last_look();
     bench.answer(&request, ports);
@@ -3587,7 +3725,7 @@ fn a_light_refused_on_a_crtc_that_became_blocked_looks_again_without_it() {
 fn two_nameless_monitors_are_both_asked_again_after_an_earlier_look_ends() {
     let mut bench = Bench::lit(&[(7, Some(FULL_HD)), (8, Some(HD))]);
     bench.at(400);
-    bench.driver.hotplug(bench.now());
+    bench.driver.hotplug(ONE, bench.now());
     bench.settle();
     let pending = bench.last_look();
     assert!(pending.probe.is_empty());
@@ -3670,7 +3808,7 @@ fn a_replaced_card_asks_a_nameless_monitor_again_from_the_start() {
     }
     assert!(reread_due(&mut bench).is_none_or(|request| request.probe.is_empty()));
     let now = bench.now();
-    bench.driver.card_replaced(&mut bench.fake, now);
+    bench.driver.card_replaced(&mut bench.fake, ONE, now);
     bench.settle();
     let request = bench.last_look();
     bench.answer(&request, &[(7, Some(FULL_HD))]);
@@ -3689,7 +3827,7 @@ fn a_monitor_that_says_who_it_is_keeps_its_place_on_another_card_within_the_grac
     bench.settle();
     bench.later(100);
     let now = bench.now();
-    bench.driver.card_replaced(&mut bench.fake, now);
+    bench.driver.card_replaced(&mut bench.fake, ONE, now);
     bench.card = "pci-0000:05:00.0";
     bench.edids.clear();
     bench.edids.insert(9, super::super::edid(77));
@@ -3699,7 +3837,7 @@ fn a_monitor_that_says_who_it_is_keeps_its_place_on_another_card_within_the_grac
 
     bench.later(100);
     let now = bench.now();
-    bench.driver.card_replaced(&mut bench.fake, now);
+    bench.driver.card_replaced(&mut bench.fake, ONE, now);
     bench.card = "pci-0000:00:02.0";
     rescan(&mut bench, 100, &[]);
     rescan(&mut bench, GRACE, &[(9, Some(FULL_HD))]);
@@ -3711,7 +3849,7 @@ fn a_monitor_that_says_nothing_gets_a_new_place_on_another_card() {
     let mut bench = Bench::lit(&[(7, Some(FULL_HD))]);
     bench.later(100);
     let now = bench.now();
-    bench.driver.card_replaced(&mut bench.fake, now);
+    bench.driver.card_replaced(&mut bench.fake, ONE, now);
     bench.card = "pci-0000:05:00.0";
     rescan(&mut bench, 100, &[]);
     rescan(&mut bench, 500, &[(7, Some(FULL_HD))]);
@@ -3920,7 +4058,7 @@ fn a_place_whose_time_is_over_is_not_brought_back_by_a_pause() {
 fn a_give_back_with_no_take_away_before_it_holds_every_place_too() {
     let mut bench = Bench::lit(&[(7, Some(FULL_HD))]);
     rescan(&mut bench, 100, &[(7, None)]);
-    bench.later(2_900);
+    bench.later(GRACE - 100);
     let now = bench.now();
     assert!(bench.driver.resumed(&mut bench.fake, now));
     bench.settle();
@@ -3951,12 +4089,12 @@ fn a_look_that_a_hotplug_notice_overtook_is_told_to_the_places_like_the_model_an
     let mut bench = Bench::lit(&[(7, Some(FULL_HD))]);
     bench.later(100);
     let now = bench.now();
-    bench.driver.hotplug(now);
+    bench.driver.hotplug(ONE, now);
     bench.settle();
     let overtaken = bench.last_look();
     bench.later(10);
     let now = bench.now();
-    bench.driver.hotplug(now);
+    bench.driver.hotplug(ONE, now);
     bench.answer(&overtaken, &[(7, None)]);
     bench.settle();
     assert_eq!(bench.fake.changes().last(), Some(&Call::Off(40)));
@@ -4088,12 +4226,12 @@ fn a_screen_lit_just_before_the_stop_has_its_spot_in_the_end() {
     let request = bench.last_look();
     bench.answer(&request, &[(7, Some(FULL_HD)), (8, Some(HD))]);
     for _ in 0..50 {
-        if bench.driver.model.published().len() == 2 {
+        if bench.driver.cards[0].model.published().len() == 2 {
             break;
         }
         bench.turn();
     }
-    assert_eq!(bench.driver.model.published().len(), 2);
+    assert_eq!(bench.driver.cards[0].model.published().len(), 2);
     assert!(bench.driver.desktop().len() < 2);
     bench.driver.stop();
     assert!(bench.turn().is_none());
@@ -4108,17 +4246,17 @@ fn a_screen_lit_just_before_the_display_is_taken_away_keeps_its_spot_while_its_p
     assert_eq!(desktop(&bench), vec![(1, 0, 1920)]);
     bench.later(100);
     let now = bench.now();
-    bench.driver.hotplug(now);
+    bench.driver.hotplug(ONE, now);
     bench.settle();
     let request = bench.last_look();
     bench.answer(&request, &[(7, Some(FULL_HD)), (8, Some(HD))]);
     for _ in 0..50 {
-        if bench.driver.model.published().len() == 2 {
+        if bench.driver.cards[0].model.published().len() == 2 {
             break;
         }
         bench.turn();
     }
-    assert_eq!(bench.driver.model.published().len(), 2);
+    assert_eq!(bench.driver.cards[0].model.published().len(), 2);
     assert_eq!(desktop(&bench), vec![(1, 0, 1920)]);
 
     let now = bench.now();
@@ -4129,7 +4267,7 @@ fn a_screen_lit_just_before_the_display_is_taken_away_keeps_its_spot_while_its_p
     let request = bench.last_look();
     bench.answer(&request, &[(7, Some(FULL_HD)), (8, None)]);
     bench.settle();
-    assert_eq!(bench.driver.model.published().len(), 1);
+    assert_eq!(bench.driver.cards[0].model.published().len(), 1);
     assert_eq!(desktop(&bench), vec![(1, 0, 1920), (2, 1920, 1280)]);
     stand_still(&mut bench, GRACE - 1);
     assert_eq!(desktop(&bench), vec![(1, 0, 1920), (2, 1920, 1280)]);
@@ -4145,12 +4283,12 @@ fn a_monitor_swapped_in_a_lit_socket_just_before_the_display_is_taken_away_keeps
     bench.edids.insert(8, super::super::edid(99));
     bench.later(100);
     let now = bench.now();
-    bench.driver.hotplug(now);
+    bench.driver.hotplug(ONE, now);
     bench.settle();
     let request = bench.last_look();
     bench.answer(&request, &[(7, Some(FULL_HD)), (8, Some(HD))]);
     assert_eq!(places(&bench), vec![1, 2, 3]);
-    assert_eq!(bench.driver.model.published().len(), 2);
+    assert_eq!(bench.driver.cards[0].model.published().len(), 2);
 
     let now = bench.now();
     bench.driver.paused(&mut bench.fake, now);
@@ -4177,7 +4315,7 @@ fn a_set_is_not_remembered_between_the_loss_of_the_card_and_the_next_look() {
     assert!(bench.fake.remembered.is_empty());
 
     let now = bench.now();
-    bench.driver.card_replaced(&mut bench.fake, now);
+    bench.driver.card_replaced(&mut bench.fake, ONE, now);
     bench.later(1);
     tick(&mut bench);
     assert!(bench.fake.remembered.is_empty());
@@ -4334,7 +4472,7 @@ fn a_name_that_has_arrived_is_never_remembered_as_none() {
     bench.edids.insert(7, super::super::edid(77));
     bench.edids.insert(8, super::super::edid(78));
     let now = bench.now();
-    bench.driver.hotplug(now);
+    bench.driver.hotplug(ONE, now);
     bench.settle();
     let request = bench.last_look();
     bench.answer(&request, &both);
@@ -4366,7 +4504,7 @@ fn a_screen_that_is_dark_when_its_name_arrives_is_remembered_by_that_name() {
         bench.fake.refuse(Call::Light(8, 40, FULL_HD));
     }
     rescan(&mut bench, 100, &[(7, Some(FULL_HD)), (8, Some(FULL_HD))]);
-    assert_eq!(bench.driver.model.published().len(), 1);
+    assert_eq!(bench.driver.cards[0].model.published().len(), 1);
     assert_eq!(desktop(&bench), vec![(1, 0, 1920), (2, 1920, 1280)]);
     stand_still(&mut bench, GRACE);
     let known = bench.fake.remembered.last().unwrap();
@@ -4390,7 +4528,7 @@ fn a_dark_screen_that_is_unplugged_keeps_the_name_its_place_has() {
         bench.fake.refuse(Call::Light(8, 40, FULL_HD));
     }
     rescan(&mut bench, 100, &[(7, Some(FULL_HD)), (8, Some(FULL_HD))]);
-    assert_eq!(bench.driver.model.published().len(), 1);
+    assert_eq!(bench.driver.cards[0].model.published().len(), 1);
     let named = bench.driver.desk.clone();
     assert_eq!(named.len(), 2);
     assert!(named.iter().all(|screen| screen.monitor.key.is_some()));
@@ -4437,7 +4575,7 @@ fn a_place_given_up_between_two_screens_of_a_dock_does_not_split_them() {
 
     bench.later(GRACE - 1);
     let now = bench.now();
-    bench.driver.hotplug(now);
+    bench.driver.hotplug(ONE, now);
     bench.settle();
     let request = bench.last_look();
     bench.answer_with(
@@ -4446,12 +4584,12 @@ fn a_place_given_up_between_two_screens_of_a_dock_does_not_split_them() {
         &[(7, Some(FULL_HD)), (8, Some(FULL_HD)), (9, Some(HD))],
     );
     for _ in 0..50 {
-        if bench.driver.model.published().len() == 2 {
+        if bench.driver.cards[0].model.published().len() == 2 {
             break;
         }
         bench.turn();
     }
-    assert_eq!(bench.driver.model.published().len(), 2);
+    assert_eq!(bench.driver.cards[0].model.published().len(), 2);
     bench.later(2);
     tick(&mut bench);
     assert_eq!(places(&bench).len(), 4);
@@ -4496,7 +4634,7 @@ fn nothing_is_remembered_while_the_display_is_taken_away() {
 fn rescan_with_three(bench: &mut Bench, after: u64, ports: &[(u32, Option<(u32, u32)>)]) {
     bench.later(after);
     let now = bench.now();
-    bench.driver.hotplug(now);
+    bench.driver.hotplug(ONE, now);
     bench.settle();
     let request = bench.last_look();
     bench.answer_with(&request, &[40, 41, 42], ports);
@@ -4743,7 +4881,7 @@ fn the_desktop_stays_while_the_display_is_taken_away() {
     bench.driver.paused(&mut bench.fake, now);
     bench.settle();
     bench.turn();
-    assert!(bench.driver.model.published().is_empty());
+    assert!(bench.driver.cards[0].model.published().is_empty());
     assert_eq!(desktop(&bench), vec![(1, 0, 1920), (2, 1920, 1280)]);
     assert_eq!(bench.fake.desktops.len(), told);
 }
@@ -5166,7 +5304,7 @@ fn a_monitor_that_mirrors_takes_no_spot_and_the_display_is_told_what_it_copies()
             "place 2 is the monitor \"port:HDMI-A-8\": mirrors place 1, turned right",
         ]
     );
-    assert_eq!(bench.driver.model.published().len(), 2);
+    assert_eq!(bench.driver.cards[0].model.published().len(), 2);
 }
 
 #[test]
@@ -5565,11 +5703,11 @@ fn rates_are_written_the_way_a_person_writes_them() {
 fn a_monitor_the_settings_switch_off_stays_dark_and_takes_no_spot() {
     let mut bench = wishing(vec![off(EIGHT)], &[], &BOTH);
     assert_eq!(lights(&bench), vec![(7, FULL_HD)]);
-    assert_eq!(bench.driver.model.published().len(), 1);
+    assert_eq!(bench.driver.cards[0].model.published().len(), 1);
     let sizes_of = |bench: &Bench, connector| {
         bench
             .driver
-            .modes_of(ConnectorId(connector))
+            .modes_of(ONE.socket(ConnectorId(connector)))
             .iter()
             .map(|mode| (mode.width, mode.height))
             .collect::<Vec<_>>()
@@ -5651,7 +5789,7 @@ fn a_switched_off_monitor_comes_on_when_the_last_other_one_is_given_up_and_not_b
     assert_eq!(sizes(&bench), vec![(1, 1920, 1080)]);
 
     rescan(&mut bench, 100, &BOTH);
-    assert_eq!(bench.driver.model.published().len(), 1);
+    assert_eq!(bench.driver.cards[0].model.published().len(), 1);
     assert_eq!(sizes(&bench), vec![(3, 1280, 720)]);
     assert_eq!(lights(&bench).last(), Some(&(8, HD)));
 }
@@ -5695,7 +5833,7 @@ fn waits_out_the_grace(bench: &mut Bench, ports: &[(u32, Option<(u32, u32)>)]) {
 }
 
 fn published(bench: &Bench) -> usize {
-    bench.driver.model.published().len()
+    bench.driver.cards[0].model.published().len()
 }
 
 #[test]
@@ -5863,7 +6001,7 @@ fn eight_can_be_lit_and_seven_goes_dark(bench: &mut Bench) {
         told_about(bench, "switched off"),
         vec!["place 1 is the monitor \"port:HDMI-A-7\": switched off by the settings"]
     );
-    assert_eq!(bench.driver.model.published().len(), 1);
+    assert_eq!(bench.driver.cards[0].model.published().len(), 1);
 }
 
 #[test]
@@ -5931,12 +6069,12 @@ fn when_all_are_switched_off_the_one_that_stays_on_is_one_that_can_be_lit() {
     rescan(&mut bench, 100, &[(8, Some(HD))]);
     let unplugged = bench.now();
     assert_eq!(bench.driver.places.places().len(), 2, "the other is held");
-    assert_eq!(bench.driver.model.published().len(), 1);
+    assert_eq!(bench.driver.cards[0].model.published().len(), 1);
     for _ in 0..3 {
         let request = reread_due(&mut bench).unwrap();
         bench.answer(&request, &[(8, Some(HD))]);
         bench.settle();
-        assert_eq!(bench.driver.model.published().len(), 1);
+        assert_eq!(bench.driver.cards[0].model.published().len(), 1);
     }
     let waited = bench.now().duration_since(unplugged).as_millis();
     let waited = u64::try_from(waited).unwrap();
@@ -5975,7 +6113,7 @@ fn a_held_monitor_that_could_not_be_lit_does_not_switch_the_lit_one_off() {
 
     rescan(&mut bench, 100, &[(7, Some(FULL_HD))]);
     assert_eq!(bench.driver.places.places().len(), 2, "the other is held");
-    assert_eq!(bench.driver.model.published().len(), 1);
+    assert_eq!(bench.driver.cards[0].model.published().len(), 1);
     assert_eq!(lights(&bench), vec![(7, FULL_HD)]);
     assert_eq!(
         bench.fake.changes(),
@@ -6067,7 +6205,7 @@ fn a_name_that_arrives_late_brings_its_block_with_it() {
 
     bench.edids.insert(7, super::super::edid(77));
     rescan(&mut bench, 100, &BOTH);
-    assert_eq!(bench.driver.model.published().len(), 1);
+    assert_eq!(bench.driver.cards[0].model.published().len(), 1);
     assert_eq!(sizes(&bench), vec![(2, 1280, 720)]);
     assert_eq!(
         told_about(&bench, "switched off"),
@@ -6251,13 +6389,13 @@ fn new_settings_that_ask_another_mode_of_a_screen_put_aside_start_it_afresh() {
         bench.settle();
         bench.looked();
     }
-    let aside = bench.driver.monitors();
+    let aside = bench.driver.monitors(|_| None);
     assert_eq!(aside[0].showing, control::Showing::PutAside);
     let tried = lights(&bench).len();
 
     settings_change(&mut bench, vec![sized(SEVEN, HD, None)], &seven);
     assert_eq!(lights(&bench).get(tried..), Some(&[(7, HD)][..]));
-    let lit = bench.driver.monitors();
+    let lit = bench.driver.monitors(|_| None);
     assert_eq!(lit_at(&lit[0]), Some(HD));
     assert_eq!(lit[0].failures, 0);
 }
@@ -6394,7 +6532,7 @@ fn as_seen(bench: &mut Bench, millis: u64) {
     tick(bench);
     bench.settle();
     if let Some(request) = bench.fake.looks().last().cloned()
-        && bench.driver.model.scanning()
+        && bench.driver.cards[0].model.scanning()
     {
         bench.answer(&request, &BOTH);
         bench.settle();
@@ -6449,9 +6587,9 @@ fn order_all(bench: &mut Bench, asked: &[(u32, Vec<Setting>)], test: bool) -> Re
     bench.later(100);
     let now = bench.now();
     let looks = bench.fake.looks().len();
-    let asked: Vec<(ConnectorId, Vec<Setting>)> = asked
+    let asked: Vec<(Socket, Vec<Setting>)> = asked
         .iter()
-        .map(|(connector, settings)| (ConnectorId(*connector), settings.clone()))
+        .map(|(connector, settings)| (ONE.socket(ConnectorId(*connector)), settings.clone()))
         .collect();
     let answer = bench
         .driver
@@ -6504,7 +6642,10 @@ fn a_screen_tool_changes_several_monitors_in_one_trial_or_none_of_them() {
     let looks = bench.fake.looks().len();
     let calls = bench.fake.calls.len();
     let now = bench.now();
-    let empty = vec![(ConnectorId(7), vec![]), (ConnectorId(8), vec![])];
+    let empty = vec![
+        (ONE.socket(ConnectorId(7)), vec![]),
+        (ONE.socket(ConnectorId(8)), vec![]),
+    ];
     assert_eq!(
         bench
             .driver
@@ -6735,7 +6876,7 @@ fn a_monitor_unplugged_a_moment_ago_is_refused_while_its_place_is_held() {
     let mut bench = wishing_more(vec![], &[(7, &[HD])], &BOTH);
     let (first, second) = (told_number(&bench, 1), told_number(&bench, 2));
     bench.later(100);
-    bench.driver.hotplug(bench.now());
+    bench.driver.hotplug(ONE, bench.now());
     tick(&mut bench);
     bench.settle();
     let request = bench.last_look();
@@ -6770,7 +6911,7 @@ fn a_trial_that_loses_a_monitor_is_kept_only_by_its_new_number() {
     let (seen, _) = trial_now(&bench).unwrap();
     for wait in [100, GRACE] {
         bench.later(wait);
-        bench.driver.hotplug(bench.now());
+        bench.driver.hotplug(ONE, bench.now());
         tick(&mut bench);
         bench.settle();
         let request = bench.last_look();
@@ -6827,7 +6968,7 @@ fn whoever_asks_is_refused_two_monitors_with_one_name_also_as_what_is_copied() {
         let refused = "refused: more than one monitor is called";
         assert!(answer.starts_with(refused), "{answer}");
     }
-    let both = [9, 7].map(|connector| (ConnectorId(connector), vec![right()]));
+    let both = [9, 7].map(|connector| (ONE.socket(ConnectorId(connector)), vec![right()]));
     let now = bench.now();
     let tool = (bench.driver).screen_tool_asks(&mut bench.fake, now, both.to_vec(), false);
     assert!(tool.is_err());
@@ -7130,7 +7271,7 @@ fn an_unplugged_monitor_takes_its_change_out_of_the_trial() {
     );
     order(&mut bench, control::Who::Place(1), hd());
     bench.later(100);
-    bench.driver.hotplug(bench.now());
+    bench.driver.hotplug(ONE, bench.now());
     bench.settle();
     let request = bench.last_look();
     bench.answer(&request, &[(7, Some(FULL_HD)), (8, None)]);
@@ -7209,7 +7350,7 @@ fn a_monitor_whose_place_closes_takes_its_change_out_with_no_look_after() {
         Setting::Turn(Turn::Right),
     );
     bench.later(100);
-    bench.driver.hotplug(bench.now());
+    bench.driver.hotplug(ONE, bench.now());
     bench.settle();
     let request = bench.last_look();
     bench.answer(&request, &[(7, Some(FULL_HD)), (8, None)]);
@@ -7886,7 +8027,7 @@ fn numbers(bench: &Bench) -> Vec<(Option<u64>, Option<u64>, String)> {
 
 fn looks_again(bench: &mut Bench, ports: &[(u32, Option<(u32, u32)>)]) {
     bench.later(100);
-    bench.driver.hotplug(bench.now());
+    bench.driver.hotplug(ONE, bench.now());
     bench.settle();
     let request = bench.last_look();
     bench.answer(&request, ports);

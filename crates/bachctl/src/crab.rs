@@ -6,7 +6,7 @@ use std::process::Command;
 const PROGRAM: &str = "bach-crab";
 
 pub fn become_the_crab() -> String {
-    let program = beside(std::env::current_exe().ok().as_deref());
+    let program = beside(std::env::current_exe().ok().as_deref(), PROGRAM);
     let error = Command::new(&program).exec();
     if error.kind() == ErrorKind::NotFound {
         return format!(
@@ -16,11 +16,11 @@ pub fn become_the_crab() -> String {
     format!("cannot run {}: {error}", program.display())
 }
 
-fn beside(own: Option<&Path>) -> PathBuf {
+pub fn beside(own: Option<&Path>, program: &str) -> PathBuf {
     own.and_then(Path::parent)
-        .map(|folder| folder.join(PROGRAM))
+        .map(|folder| folder.join(program))
         .filter(|program| program.is_file())
-        .unwrap_or_else(|| PathBuf::from(PROGRAM))
+        .unwrap_or_else(|| PathBuf::from(program))
 }
 
 #[cfg(test)]
@@ -32,10 +32,10 @@ mod tests {
         let folder = std::env::temp_dir().join(format!("bachctl-crab-{}", std::process::id()));
         std::fs::create_dir_all(&folder).unwrap();
         let own = folder.join("bachctl");
-        assert_eq!(beside(Some(&own)), PathBuf::from(PROGRAM));
+        assert_eq!(beside(Some(&own), PROGRAM), PathBuf::from(PROGRAM));
         std::fs::write(folder.join(PROGRAM), "").unwrap();
-        assert_eq!(beside(Some(&own)), folder.join(PROGRAM));
-        assert_eq!(beside(None), PathBuf::from(PROGRAM));
+        assert_eq!(beside(Some(&own), PROGRAM), folder.join(PROGRAM));
+        assert_eq!(beside(None, PROGRAM), PathBuf::from(PROGRAM));
         std::fs::remove_dir_all(&folder).unwrap();
     }
 }

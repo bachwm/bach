@@ -11,6 +11,7 @@ const NODES: &str = "/dev/dri";
 const DATA: &str = "user-data-dir=";
 const PARTS_OF_AN_APP: [&str; 2] = ["type=utility", "type=renderer"];
 const OF_ANOTHER: &str = " (another user)";
+const SLOW_STRETCHES: u32 = 5;
 const WITHOUT_THE_CARD: [&str; 4] = [
     "use-gl=disabled",
     "use-gl=swiftshader",
@@ -42,6 +43,42 @@ fn drawing(machine: &Machine) -> Vec<Finding> {
         ),
     }
     found
+}
+
+fn carried(machine: &Machine) -> Vec<Finding> {
+    let screens = machine
+        .status()
+        .into_iter()
+        .flat_map(|status| &status.screens);
+    let carried =
+        screens.filter_map(|screen| Some((screen, screen.stages?, screen.other_card.as_ref()?)));
+    carried
+        .map(|(screen, stages, card)| {
+            let monitor = format!("connector {} of {card}", screen.connector);
+            if (1..SLOW_STRETCHES).contains(&stages.slow) {
+                return Finding::fine(told!(
+                    "another graphics card draws for the monitor on {monitor}; that was too slow in {} of {} stretches of 120 pictures, too few to say more",
+                    stages.slow,
+                    stages.stretches
+                ));
+            }
+            if stages.slow == 0 {
+                return Finding::fine(told!(
+                    "another graphics card draws for the monitor on {monitor}, and that was not too slow"
+                ));
+            }
+            let parts = [stages.drawn, stages.read, stages.waited, stages.carried];
+            let took = parts.map(u64::from).iter().sum::<u64>() / 1000;
+            Finding::warning(told!(
+                "the monitor on {monitor} can run at half speed when much of its picture changes, as in a full-screen video: another graphics card draws for it, and bringing its pictures over took too long ({took} ms on average, slow in {} of {} stretches of 120 pictures)",
+                stages.slow,
+                stages.stretches
+            ))
+            .fixed_by(format!(
+                "let its own card draw: put the line `drawing-card \"{card}\"` into ~/.config/bach/config.kdl, in place of another `drawing-card` line if there is one, log out and log in again. A laptop then uses more battery, also without that monitor"
+            ))
+        })
+        .collect()
 }
 
 fn nodes(machine: &Machine) -> Finding {
@@ -173,6 +210,7 @@ fn apps(machine: &Machine) -> Vec<Finding> {
 
 pub fn findings(machine: &Machine) -> Vec<Finding> {
     let mut findings = drawing(machine);
+    findings.extend(carried(machine));
     findings.push(nodes(machine));
     findings.extend(apps(machine));
     findings
