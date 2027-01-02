@@ -647,13 +647,13 @@ impl Glass for Panes {
 }
 
 #[derive(Debug, Default)]
-struct Changes {
+pub struct Changes {
     newest: u64,
     kept: VecDeque<Part>,
 }
 
 impl Changes {
-    fn adds(&mut self, changed: Part) -> u64 {
+    pub fn adds(&mut self, changed: Part) -> u64 {
         self.newest += 1;
         if self.kept.len() == KEPT_CHANGES {
             self.kept.pop_front();
@@ -662,7 +662,7 @@ impl Changes {
         self.newest
     }
 
-    fn since(&self, held: Option<u64>) -> Option<Part> {
+    pub fn since(&self, held: Option<u64>) -> Option<Part> {
         let missed = usize::try_from(self.newest.checked_sub(held?)?).ok()?;
         let first = self.kept.len().checked_sub(missed)?;
         self.kept.iter().skip(first).copied().reduce(Part::with)

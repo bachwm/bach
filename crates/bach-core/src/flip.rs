@@ -184,7 +184,7 @@ impl Pacer {
     }
 
     pub fn refused(&mut self, now: Instant) -> bool {
-        self.phase = Phase::Refused(now);
+        self.rests_after_a_refusal(now);
         self.refusals = self.refusals.saturating_add(1);
         self.refusals >= REFUSALS_IN_A_ROW
     }
@@ -204,7 +204,17 @@ impl Pacer {
     }
 
     pub fn refused_by_the_seat(&mut self, now: Instant) {
-        self.phase = Phase::Refused(now);
+        self.rests_after_a_refusal(now);
+    }
+
+    fn rests_after_a_refusal(&mut self, now: Instant) {
+        if !self.outstanding {
+            self.phase = Phase::Refused(now);
+        }
+    }
+
+    pub fn was_refused(&self) -> bool {
+        self.refusals > 0
     }
 
     pub fn can_draw(&self) -> bool {
@@ -500,6 +510,18 @@ mod tests {
 
     fn overdue(start: Instant) -> Instant {
         start + DEADLINE + Duration::from_millis(1)
+    }
+
+    #[test]
+    fn a_picture_that_fails_while_another_is_under_way_leaves_the_wait_for_that_one() {
+        let start = Instant::now();
+        let mut pacer = Pacer::default();
+        pacer.sent(start);
+        assert!(!pacer.refused(start));
+        assert!(pacer.was_refused());
+        assert_eq!(pacer.tick(true, overdue(start)), Tick::Stall);
+        assert!(pacer.completed());
+        assert!(!pacer.was_refused() && pacer.can_draw());
     }
 
     #[test]

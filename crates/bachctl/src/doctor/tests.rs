@@ -2500,6 +2500,7 @@ fn a_monitor_whose_pictures_come_over_too_slowly_is_named_with_the_line_that_hel
             heard: 0,
             stretches: 20,
             slow: 5,
+            ahead: false,
         }),
         captured: false,
     }];
