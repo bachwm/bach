@@ -7,6 +7,7 @@ mod carried;
 mod devices;
 mod dumb;
 mod falling;
+mod fetched;
 pub mod gpu;
 mod idle;
 mod inputs;

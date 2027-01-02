@@ -4,6 +4,8 @@ use std::time::{Duration, Instant};
 
 use bach_model::{ConnectorId, CrtcId};
 
+use smithay::backend::allocator::dmabuf::Dmabuf;
+
 use crate::adapter::{Order, Unlit};
 use crate::backend::dumb::Unshown;
 use crate::wayland::LockNow;
@@ -16,6 +18,8 @@ pub struct Facts {
     lock: LockNow,
     hidden: AtomicBool,
     ours: AtomicBool,
+    lends: AtomicBool,
+    fetches: AtomicBool,
     turn: AtomicU64,
 }
 
@@ -25,6 +29,8 @@ impl Facts {
             lock,
             hidden: AtomicBool::new(false),
             ours: AtomicBool::new(true),
+            lends: AtomicBool::new(false),
+            fetches: AtomicBool::new(false),
             turn: AtomicU64::new(0),
         }
     }
@@ -39,6 +45,22 @@ impl Facts {
 
     pub fn hides(&self, hidden: bool) {
         self.hidden.store(hidden, Ordering::Release);
+    }
+
+    pub fn lends(&self, lends: bool) {
+        self.lends.store(lends, Ordering::Release);
+    }
+
+    pub fn lent(&self) -> bool {
+        self.lends.load(Ordering::Acquire)
+    }
+
+    pub fn can_fetch(&self, can: bool) {
+        self.fetches.store(can, Ordering::Release);
+    }
+
+    pub fn fetches(&self) -> bool {
+        self.lent() && self.fetches.load(Ordering::Acquire)
     }
 
     pub fn turn(&self) -> u64 {
@@ -89,12 +111,18 @@ impl Part {
 }
 
 #[derive(Debug, PartialEq, Eq)]
+pub enum Load {
+    Rows(Vec<u8>),
+    Sheet(Dmabuf),
+}
+
+#[derive(Debug, PartialEq, Eq)]
 pub struct Frame {
     pub crtc: CrtcId,
     pub number: u64,
     pub turn: u64,
     pub lock: Option<u64>,
-    pub rows: Vec<u8>,
+    pub load: Load,
     pub changed: Part,
 }
 
@@ -120,7 +148,7 @@ pub enum Said {
     },
     Back {
         crtc: CrtcId,
-        rows: Vec<u8>,
+        load: Load,
         handed: Option<Handed>,
     },
     Covered(u64),
@@ -137,7 +165,7 @@ pub enum Said {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Picture<'a> {
     Black,
-    Rows { rows: &'a [u8], changed: Part },
+    Made { load: &'a Load, changed: Part },
 }
 
 pub trait Glass {
@@ -289,7 +317,7 @@ impl<G: Glass> Shows<G> {
             number,
             turn,
             lock,
-            rows,
+            load,
             changed,
         } = frame;
         let fits = !self.reset_owed && facts.allows(turn, lock);
@@ -297,8 +325,8 @@ impl<G: Glass> Shows<G> {
         let mut handed = None;
         let why = match self.screens.get_mut(&crtc) {
             Some(screen) if fits && screen.under_way.is_none() => {
-                let picture = Picture::Rows {
-                    rows: &rows,
+                let picture = Picture::Made {
+                    load: &load,
                     changed,
                 };
                 let still = || facts.allows(turn, lock);
@@ -320,7 +348,7 @@ impl<G: Glass> Shows<G> {
             }
             _ => Some(None),
         };
-        let mut said = vec![Said::Back { crtc, rows, handed }];
+        let mut said = vec![Said::Back { crtc, load, handed }];
         said.extend(why.map(|why| Said::Unshown {
             crtc,
             frame: number,
@@ -514,7 +542,7 @@ mod tests {
             }
             self.notes(match picture {
                 Picture::Black => format!("black {}", crtc.0),
-                Picture::Rows { .. } => format!("rows {}", crtc.0),
+                Picture::Made { .. } => format!("rows {}", crtc.0),
             });
             Ok(())
         }
@@ -565,7 +593,7 @@ mod tests {
             number,
             turn: 0,
             lock,
-            rows: vec![7; 4],
+            load: Load::Rows(vec![7; 4]),
             changed: Part {
                 x: 0,
                 y: 0,

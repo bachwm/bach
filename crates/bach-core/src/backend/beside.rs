@@ -10,18 +10,22 @@ use std::time::{Duration, Instant};
 use bach_model::{ConnectorId, CrtcId};
 use calloop::channel::{Channel, Event as Told, SyncSender};
 use calloop::{EventLoop, LoopHandle, RegistrationToken};
+use smithay::backend::allocator::Fourcc;
 use smithay::backend::allocator::dumb::DumbAllocator;
+use smithay::backend::allocator::gbm::{GbmAllocator, GbmBufferFlags};
 use smithay::backend::drm::{DrmDevice, DrmDeviceFd, DrmEvent, DrmEventMetadata, DrmEventTime};
+use smithay::backend::renderer::Bind as _;
 use smithay::reexports::drm::control::{
     Device as ControlDevice, Event as DrmControlEvent, Mode as DrmMode, connector, crtc,
 };
 
 use crate::adapter::{CardId, Order, Request, Unlit};
-use crate::backend::dumb::{self, DumbSurface, Unshown};
+use crate::backend::dumb::{self, Black, DumbSurface, GbmSurface, Unshown};
+use crate::backend::fetched::Fetcher;
 use crate::backend::kms;
-use crate::backend::showing::{Facts, Flip, Frame, Glass, Part, Picture, Said, Shows};
+use crate::backend::showing::{Facts, Flip, Frame, Glass, Load, Part, Picture, Said, Shows};
 use crate::backend::trial;
-use crate::backend::tty::{already_drained, error_kind, handle, lit_by};
+use crate::backend::tty::{SHEET, already_drained, error_kind, handle, lit_by};
 
 pub const WORDS_QUEUED: usize = 32;
 pub const PATIENCE: Duration = Duration::from_secs(10);
@@ -296,6 +300,14 @@ impl Beside {
         let _ = self.words.try_send(Word::Look);
     }
 
+    pub fn lends(&self, lends: bool) {
+        self.facts.lends(lends);
+    }
+
+    pub fn fetches(&self) -> bool {
+        self.facts.fetches()
+    }
+
     pub fn turn(&self) -> u64 {
         self.facts.turn()
     }
@@ -418,7 +430,7 @@ impl Work {
             })
             .map_err(|e| format!("cannot watch it: {e}"))?;
         self.awake = None;
-        self.shows = Some((Shows::new(Panes::on(drm, fd)), token));
+        self.shows = Some((Shows::new(Panes::on(drm, fd, &self.facts)), token));
         Ok(())
     }
 
@@ -446,10 +458,38 @@ fn flip(crtc: crtc::Handle, seen: Option<&DrmEventMetadata>) -> Flip {
     }
 }
 
+enum Kept {
+    Rows(DumbSurface),
+    Drawn(GbmSurface, Black),
+}
+
+impl Kept {
+    fn kms(&self) -> &dumb::Kms {
+        match self {
+            Kept::Rows(surface) => surface.surface(),
+            Kept::Drawn(surface, _) => surface.surface(),
+        }
+    }
+
+    fn format(&self) -> Fourcc {
+        match self {
+            Kept::Rows(surface) => surface.format(),
+            Kept::Drawn(surface, _) => surface.format(),
+        }
+    }
+
+    fn frame_submitted(&mut self) {
+        match self {
+            Kept::Rows(surface) => surface.frame_submitted(),
+            Kept::Drawn(surface, _) => surface.frame_submitted(),
+        }
+    }
+}
+
 struct Pane {
     connector: connector::Handle,
     crtc: crtc::Handle,
-    surface: DumbSurface,
+    surface: Kept,
     whole: Part,
     changes: Changes,
 }
@@ -459,18 +499,68 @@ struct Panes {
     fd: DrmDeviceFd,
     unfreed: kms::Unfreed,
     left_by_a_test: trial::Left,
+    facts: Arc<Facts>,
+    fetcher: Option<Fetcher>,
     panes: Vec<Pane>,
 }
 
 impl Panes {
-    fn on(drm: DrmDevice, fd: DrmDeviceFd) -> Self {
+    fn on(drm: DrmDevice, fd: DrmDeviceFd, facts: &Arc<Facts>) -> Self {
+        let fetcher = (drm.is_atomic() && facts.lent())
+            .then(|| Fetcher::on(&fd).ok())
+            .flatten()
+            .filter(|fetcher| !fetcher.drawing.software())
+            .filter(|fetcher| fetcher.reads(SHEET));
+        facts.can_fetch(fetcher.is_some());
         Self {
+            facts: Arc::clone(facts),
+            fetcher,
             drm,
             fd,
             unfreed: kms::Unfreed::default(),
             left_by_a_test: trial::Left::default(),
             panes: Vec::new(),
         }
+    }
+
+    fn drawn(&mut self, on: (connector::Handle, crtc::Handle, &DrmMode)) -> Result<Kept, String> {
+        let fetcher = self.fetcher.as_mut().ok_or("it cannot draw")?;
+        let black = Black::new(&self.fd, on.2.size())?;
+        let draws = fetcher.drawing.formats();
+        let gbm = fetcher.gbm.clone();
+        let renderer = fetcher.drawing.renderer();
+        let surface = lit_by::<dumb::Gbm>(
+            &mut self.drm,
+            (&self.fd, &self.unfreed),
+            on,
+            |plane| dumb::shared(plane, &draws),
+            move || {
+                GbmAllocator::new(
+                    gbm.clone(),
+                    GbmBufferFlags::RENDERING | GbmBufferFlags::SCANOUT,
+                )
+            },
+            |buffer| {
+                renderer
+                    .bind(buffer)
+                    .map(drop)
+                    .map_err(|e| format!("it cannot draw into its buffers: {e}"))
+            },
+        )?;
+        Ok(Kept::Drawn(surface, black))
+    }
+
+    fn rows(&mut self, on: (connector::Handle, crtc::Handle, &DrmMode)) -> Result<Kept, String> {
+        let fd = self.fd.clone();
+        lit_by::<dumb::Rows>(
+            &mut self.drm,
+            (&self.fd, &self.unfreed),
+            on,
+            dumb::offered,
+            move || DumbAllocator::new(fd.clone()),
+            |_| Ok(()),
+        )
+        .map(Kept::Rows)
     }
 
     fn pane(&mut self, crtc: CrtcId) -> Option<&mut Pane> {
@@ -520,15 +610,16 @@ impl Glass for Panes {
             crtc,
             mode,
         )?;
-        let fd = self.fd.clone();
-        let surface = lit_by::<dumb::Rows>(
-            &mut self.drm,
-            (&self.fd, &self.unfreed),
-            (connector, crtc, mode),
-            dumb::offered,
-            move || DumbAllocator::new(fd.clone()),
-            |_| Ok(()),
-        )?;
+        let drawn = self
+            .facts
+            .fetches()
+            .then(|| self.drawn((connector, crtc, mode)))
+            .and_then(Result::ok);
+        self.facts.can_fetch(drawn.is_some());
+        let surface = match drawn {
+            Some(drawn) => drawn,
+            None => self.rows((connector, crtc, mode))?,
+        };
         let (width, height) = mode.size();
         self.panes.push(Pane {
             connector,
@@ -554,7 +645,10 @@ impl Glass for Panes {
             return Ok(());
         };
         if let Some(pane) = self.panes.get_mut(index) {
-            pane.surface.surface_mut().switch_off(true)?;
+            match &mut pane.surface {
+                Kept::Rows(surface) => surface.surface_mut().switch_off(true)?,
+                Kept::Drawn(surface, _) => surface.surface_mut().switch_off(true)?,
+            };
         }
         self.panes.swap_remove(index);
         Ok(())
@@ -577,7 +671,7 @@ impl Glass for Panes {
             &self.fd,
             &mut self.left_by_a_test,
             (connector, crtc, &new.2),
-            (lit, held, pane.surface.surface().plane()),
+            (lit, held, pane.surface.kms().plane()),
             pane.surface.format(),
             &lowered.2,
         )
@@ -589,8 +683,11 @@ impl Glass for Panes {
         picture: Picture<'_>,
         still: &dyn Fn() -> bool,
     ) -> Result<(), Unshown> {
+        let fetcher = self.fetcher.as_mut();
         let pane = self
-            .pane(crtc)
+            .panes
+            .iter_mut()
+            .find(|pane| u32::from(pane.crtc) == crtc.0)
             .ok_or_else(|| "the screen is not lit".to_string())?;
         let Pane {
             surface,
@@ -598,11 +695,26 @@ impl Glass for Panes {
             changes,
             ..
         } = pane;
-        let (_, held) = surface
-            .next_buffer_with(|memory, label| memory.takes::<u64>(label).map(|held| *held))?;
-        match picture {
-            Picture::Black => surface.written(|bytes, _| bytes.fill(0))?,
-            Picture::Rows { rows, changed } => {
+        let held = |memory: &mut dumb::Memory, label: &dumb::Label| {
+            memory.takes::<u64>(label).map(|held| *held)
+        };
+        match (surface, picture) {
+            (Kept::Rows(surface), Picture::Black) => {
+                surface.next_buffer()?;
+                surface.written(|bytes, _| bytes.fill(0))?;
+                if !still() {
+                    return Err(Unshown::Busy);
+                }
+                surface.queue_buffer(None)
+            }
+            (
+                Kept::Rows(surface),
+                Picture::Made {
+                    load: Load::Rows(rows),
+                    changed,
+                },
+            ) => {
+                let (_, held) = surface.next_buffer_with(held)?;
                 let newest = changes.adds(changed);
                 let lacks = changes.since(held).unwrap_or(*whole);
                 surface.written(|bytes, pitch| {
@@ -613,12 +725,41 @@ impl Glass for Panes {
                     );
                 })?;
                 surface.remembers(|memory, label| memory.says(label, std::rc::Rc::new(newest)));
+                if !still() {
+                    return Err(Unshown::Busy);
+                }
+                surface.queue_buffer(None)
+            }
+            (Kept::Drawn(surface, black), Picture::Black) => {
+                if !still() {
+                    return Err(Unshown::Busy);
+                }
+                surface.queue_black(black)
+            }
+            (
+                Kept::Drawn(surface, _),
+                Picture::Made {
+                    load: Load::Sheet(sheet),
+                    changed,
+                },
+            ) => {
+                let fetcher = fetcher.ok_or_else(|| "it cannot draw".to_string())?;
+                let (mut buffer, held) = surface.next_buffer_with(held)?;
+                let newest = changes.adds(changed);
+                let lacks = changes.since(held).unwrap_or(*whole);
+                fetcher.fetches(sheet, &mut buffer, lacks, still)?;
+                surface.remembers(|memory, label| memory.says(label, std::rc::Rc::new(newest)));
+                if !still() {
+                    return Err(Unshown::Busy);
+                }
+                surface.queue_buffer(None)
+            }
+            (Kept::Rows(_), _) | (Kept::Drawn(..), _) => {
+                Err("the picture came in another way than asked"
+                    .to_string()
+                    .into())
             }
         }
-        if !still() {
-            return Err(Unshown::Busy);
-        }
-        surface.queue_buffer(None)
     }
 
     fn seen(&mut self, crtc: CrtcId) {
