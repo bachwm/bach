@@ -2231,6 +2231,33 @@ mod bach {
     }
 
     #[test]
+    fn with_focus_click_launchers_and_windows_open_where_the_mouse_is() {
+        let settings = Settings {
+            focus_follows_mouse: false,
+            ..Settings::i3(vec!["true".to_string()])
+        };
+        let bach = Bach::with(settings);
+        bach.plug(&[(SCREEN, "panel"), (BESIDE, "Dell")]);
+        let mut first = bach.app();
+        assert!(first.told((1896, 1056)), "told {:?}", first.window.proposed);
+        first.draw();
+        for (x, screen) in [(960.0, SCREEN), (2500.0, BESIDE)] {
+            bach.point(x, 300.0);
+            let until = Instant::now() + WAIT;
+            while bach.bar(30).across != screen.size.width {
+                assert!(Instant::now() < until);
+            }
+        }
+        let mut second = bach.app();
+        assert!(
+            second.told((1256, 696)),
+            "told {:?}",
+            second.window.proposed
+        );
+        assert!(bach.wm_still_runs());
+    }
+
+    #[test]
     fn windows_and_launchers_open_on_the_empty_monitor_the_mouse_went_to() {
         let folder = std::env::temp_dir().join(format!("bach-wm-empty-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&folder);
