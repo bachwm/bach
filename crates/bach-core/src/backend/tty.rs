@@ -2197,6 +2197,10 @@ impl Card {
             return;
         };
         let changed = self.strain.completed(begun, screen.refresh, now);
+        self.records_strain(changed);
+    }
+
+    fn records_strain(&self, changed: Option<bool>) {
         if let (Some(_), Some(journal)) = (changed, &self.journal) {
             journal.record("remark", &strain::said(self.strain.left_out()));
         }
@@ -4635,7 +4639,9 @@ impl State {
 
     fn vblank(&mut self, crtc: crtc::Handle, sequence: Option<u32>, at: Option<Duration>) {
         self.sleep_follows();
+        let left_out = self.card.strain.left_out();
         if let Some(index) = self.card.complete(crtc, sequence, at) {
+            self.heard |= left_out != self.card.strain.left_out();
             self.tells_presented();
             self.lock_follows();
             self.render(index);
@@ -4658,6 +4664,9 @@ impl State {
         if self.card.lately.due(now) {
             self.card.records_smoothness(now);
         }
+        let strain = self.card.strain.passes(now);
+        self.card.records_strain(strain);
+        self.heard |= strain.is_some();
         let pulse = self.card.pulse.clone();
         let serving = pulse.busy(Doing::Clients);
         if let Some(server) = self.server.as_mut() {
@@ -4841,15 +4850,13 @@ impl State {
                 (wayland::Gist::of(pictures, onto), *onto)
             }),
         });
-        let strained = !card.strain.looks();
         let asking = windows.as_ref().filter(|_| own.is_some());
         let waiting = asking
             .zip(self.server.as_mut())
             .and_then(|(windows, server)| {
                 server.latest_to_present(&windows.pictures, &windows.onto)
             });
-        let restless =
-            moving || strained || scenery.keeps_changing() || !captures.wanted.is_empty();
+        let restless = moving || scenery.keeps_changing() || !captures.wanted.is_empty();
         let rested = screen.rest.rests();
         let next = if restless {
             resting::Next::Again
@@ -4901,6 +4908,7 @@ impl State {
             &mut captures,
             &pulse,
         );
+        screen.stages.is_given(Instant::now());
         card.counts_loaded();
         self.took_captures(captures);
         let card = &mut self.card;

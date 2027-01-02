@@ -13,7 +13,7 @@ gpg --armor --export-secret-keys 'Bach packages' > bach-key-secret.asc
 
 Put the second file and the file that `gpg` names as the revocation certificate on something that lies in a drawer, and delete the copy here. Whoever has them can sign in your name. Without them, a broken disk means a new key, which every person who uses Bach has to add by hand.
 
-Before the three years are over, `gpg --quick-set-expire FINGERPRINT 3y` gives the key more time. Give out `bach.asc` anew after that. The fingerprint stays the same. A new key has another one, and `README.md`, the website and this page name it.
+Before the three years are over, `gpg --quick-set-expire FINGERPRINT 3y` gives the key more time. Give out `bach.asc` anew after that. The fingerprint stays the same. A new key has another one. This page, `docs/install.md` and the script `install` of the website name it.
 
 ## Which number comes next
 

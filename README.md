@@ -43,7 +43,7 @@ Bach adds a session to your login screen and leaves the others alone, so you can
 
 | Distribution | How | Tested |
 |---|---|---|
-| [Arch Linux](#arch-linux) | packages | used every day |
+| [Arch Linux](#arch-linux) | packages, with one command | used every day |
 | [Ubuntu 26.04](#ubuntu-2604) | from source, with one script | in a virtual machine |
 | [Debian 13](#debian-13) | from source, with one script | in a virtual machine, without screen sharing |
 | [Fedora 45](#fedora-45) | from source, with one script | in a virtual machine |
@@ -52,35 +52,17 @@ On laptops with two graphics chips, the monitors of both light. One chip draws f
 
 ### Arch Linux
 
-First the key that signs the packages:
-
 ```bash
-curl -LO https://github.com/bachwm/bach/releases/latest/download/bach.asc
-sudo pacman-key --add bach.asc
-sudo pacman-key --lsign-key AE73F53E6D1E06ADA449D123BE1980BFF48DED06
+curl -L https://bachwm.org/install | bash
 ```
 
-The last command names the key's fingerprint, so it fails if the download holds another key.
+The command is short enough to type at a text console. It says what it will change and asks first. Then it lets `pacman` trust the key that signs Bach, adds Bach's repository, and installs the whole desktop with a bar, a launcher, a terminal and notifications. It also updates the rest of your system, because Arch does not support installing new packages on an outdated one.
 
-Add this at the end of `/etc/pacman.conf`:
+Log out and choose "Bach" at your login screen. On a computer without one, the command offers you Bach's own, which you see after a restart. `Super+F1` shows the most important keys. Later updates come with `sudo pacman -Syu`.
 
-```
-[bach]
-SigLevel = Required TrustedOnly
-Server = https://github.com/bachwm/bach/releases/latest/download
-```
+You keep the login screen you have. If you would like Bach's own instead, run `sudo bachctl login setup gui`. It says what it will change and asks first. [More about it](docs/install.md#bach-as-the-login-screen).
 
-And install the whole desktop, with a bar, a launcher, a terminal and notifications:
-
-```bash
-sudo pacman -Syu bach-desktop
-```
-
-This also updates the rest of your system, because Arch does not support installing new packages on an outdated one.
-
-With a bar and a launcher of your own, `bach` alone is enough. Log out and choose "Bach" at your login screen. `Super+F1` shows the most important keys. Later updates come with `sudo pacman -Syu`.
-
-You keep the login screen you have. If you would like Bach's own instead, run `sudo bachctl login setup gui`. It says what it will change and asks first. With `bach` alone, install `bach-login` first. [More about it](docs/install.md#bach-as-the-login-screen).
+You can [read the script](https://github.com/bachwm/bachwm.github.io/blob/main/install) first, or do [the same by hand](docs/install.md#arch-linux-by-hand), also to install `bach` without the bar and the launcher.
 
 ### Ubuntu 26.04
 

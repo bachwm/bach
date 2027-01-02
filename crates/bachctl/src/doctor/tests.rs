@@ -2489,6 +2489,21 @@ fn a_monitor_whose_pictures_come_over_too_slowly_is_named_with_the_line_that_hel
         "connector 93 of 0000:01:00.0 can run at half speed",
         "drawing-card \"0000:01:00.0\"",
     );
+    let mut ahead = status.clone();
+    for screen in &mut ahead.screens {
+        screen.stages = screen.stages.map(|stages| Stages {
+            ahead: true,
+            ..stages
+        });
+    }
+    fake.status = Some(Ok(ahead));
+    fake.finds(
+        "Graphics",
+        Verdict::Warning,
+        "connector 93 of 0000:01:00.0 misses some refreshes",
+        "drawing-card \"0000:01:00.0\"",
+    );
+    fake.says_nothing_of("half speed");
     for (slow, said) in [
         (4, "too slow in 4 of 20 stretches"),
         (0, "was not too slow"),
