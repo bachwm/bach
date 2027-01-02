@@ -6,6 +6,7 @@ pub const TRIES: u32 = 10;
 
 #[derive(Debug, Default)]
 pub struct Switching {
+    own: Option<i32>,
     asked: Option<i32>,
     waiting: Option<(i32, Instant)>,
     owed: Option<u32>,
@@ -18,8 +19,15 @@ pub enum Back {
 }
 
 impl Switching {
+    pub fn from(own: Option<i32>) -> Self {
+        Self {
+            own,
+            ..Self::default()
+        }
+    }
+
     pub fn asked(&mut self, vt: i32) {
-        self.asked = Some(vt);
+        self.asked = Some(vt).filter(|vt| self.own != Some(*vt));
     }
 
     pub fn due(&mut self, seat_active: bool) -> Option<i32> {
@@ -79,6 +87,15 @@ mod tests {
         switching.asked(2);
         assert_eq!(switching.due(true), Some(2));
         assert_eq!(switching.due(true), None);
+    }
+
+    #[test]
+    fn the_key_of_the_console_that_shows_bach_does_nothing() {
+        let mut switching = Switching::from(Some(1));
+        switching.asked(1);
+        assert_eq!(switching.due(true), None);
+        switching.asked(2);
+        assert_eq!(switching.due(true), Some(2));
     }
 
     #[test]
