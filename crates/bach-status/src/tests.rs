@@ -1659,9 +1659,10 @@ fn each_graphics_card_that_is_not_used_has_a_line_and_a_dark_monitor_on_it_count
         heard: 60,
         stretches: 9,
         slow: 2,
+        ahead: true,
     });
     assert!(status.text().contains(
-        " pictures, a picture takes 4.1 ms to draw and read out, 0.9 ms to take in and 11.5 ms to carry over after a wait of 3.2 ms, Bach hears 0.0 ms late that it is shown, 2 of 9 stretches of 120 pictures were slow\n"
+        " pictures, a picture takes 4.1 ms to draw and read out, 0.9 ms to take in and 11.5 ms to carry over after a wait of 3.2 ms, Bach hears 0.0 ms late that it is shown, 2 of 9 stretches of 120 pictures were slow, drawn one picture ahead\n"
     ));
     status.card_passed_over = Some("0000:09:00.0".to_string());
     assert!(status.text().contains(
