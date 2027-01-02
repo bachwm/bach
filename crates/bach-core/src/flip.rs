@@ -327,19 +327,6 @@ impl Leaving {
         frames.switched_off(crtc);
     }
 
-    pub fn all_switched_off(
-        &mut self,
-        frames: &mut Frames,
-        lit: impl IntoIterator<Item = u32>,
-        now: Instant,
-    ) -> Result<(), String> {
-        for crtc in lit {
-            frames.light(crtc)?;
-            self.switched_off(frames, crtc, Dark::Later, now);
-        }
-        Ok(())
-    }
-
     pub fn completed(&mut self, frames: &mut Frames, crtc: u32) -> Completion {
         let completion = frames.completed(crtc);
         if completion != Completion::Frame {
@@ -361,6 +348,41 @@ impl Leaving {
 
     pub fn is_empty(&self) -> bool {
         self.crtcs.is_empty()
+    }
+}
+
+#[derive(Debug, Default)]
+pub struct Resetting {
+    crtcs: Vec<u32>,
+}
+
+impl Resetting {
+    pub fn begins(&mut self, frames: &mut Frames, lit: Vec<u32>) -> Result<Dark, String> {
+        for crtc in &lit {
+            frames.light(*crtc)?;
+            frames.submitted(*crtc);
+            frames.switched_off(*crtc);
+        }
+        self.crtcs = lit;
+        Ok(if self.crtcs.is_empty() {
+            Dark::Now
+        } else {
+            Dark::Later
+        })
+    }
+
+    pub fn ends_with(&mut self, crtc: u32) -> bool {
+        let before = self.crtcs.len();
+        self.crtcs.retain(|other| *other != crtc);
+        self.crtcs.is_empty() && before > 0
+    }
+
+    pub fn waits_for(&self, crtc: u32) -> bool {
+        self.crtcs.contains(&crtc)
+    }
+
+    pub fn clear(&mut self) {
+        self.crtcs.clear();
     }
 }
 
@@ -526,17 +548,18 @@ mod tests {
     }
 
     #[test]
-    fn what_was_lit_at_a_reset_is_unused_until_it_says_that_it_is_dark() {
-        let now = Instant::now();
-        let (mut leaving, mut frames) = (Leaving::default(), Frames::default());
-        assert_eq!(leaving.all_switched_off(&mut frames, [41, 42], now), Ok(()));
-        assert_eq!(leaving.ends(now).count(), 2);
-        assert!(frames.light(41).is_err());
-        assert_eq!(leaving.completed(&mut frames, 41), Completion::Stale);
+    fn a_reset_ends_when_all_that_was_lit_has_said_that_it_is_dark() {
+        let (mut resetting, mut frames) = (Resetting::default(), Frames::default());
+        assert_eq!(resetting.begins(&mut frames, vec![]), Ok(Dark::Now));
+        assert!(!resetting.ends_with(41));
+        let lit = vec![41, 42];
+        assert_eq!(resetting.begins(&mut frames, lit), Ok(Dark::Later));
+        assert!(frames.light(41).is_err() && resetting.waits_for(41));
+        assert_eq!(frames.completed(41), Completion::Stale);
+        assert!(!resetting.ends_with(41) && !resetting.ends_with(41));
         assert_eq!(frames.light(41), Ok(()));
-        assert!(!leaving.is_empty());
-        assert_eq!(leaving.completed(&mut frames, 42), Completion::Stale);
-        assert!(leaving.is_empty());
+        assert_eq!(frames.completed(42), Completion::Stale);
+        assert!(resetting.ends_with(42) && !resetting.ends_with(42));
     }
 
     #[test]

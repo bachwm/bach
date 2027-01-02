@@ -44,6 +44,7 @@ struct Fake {
     copies_when_lit: Vec<Vec<(u32, u64, u32, u32)>>,
     turns_when_lit: Vec<Vec<(u32, Turn)>>,
     resets_until: Vec<Until>,
+    slowly_dark: bool,
     placed: Vec<(u32, u64)>,
     desktops: Vec<Vec<(u64, i32, i32, u32)>>,
     remembered: Vec<Vec<Arrangement>>,
@@ -152,9 +153,14 @@ impl Display for Fake {
         !self.disowned && !self.lent.contains(&card)
     }
 
-    fn reset(&mut self, card: CardId, until: Until) -> Result<(), String> {
+    fn reset(&mut self, card: CardId, until: Until) -> Result<Dark, String> {
         self.resets_until.push(until);
-        self.done(card, Call::Reset)
+        self.done(card, Call::Reset)?;
+        Ok(if self.slowly_dark && until == Until::Asked {
+            Dark::Later
+        } else {
+            Dark::Now
+        })
     }
 
     fn light(
@@ -2413,6 +2419,41 @@ fn only_a_sleep_waits_until_every_screen_is_dark() {
     let now = bench.now();
     bench.driver.sleeping(&mut bench.fake, now);
     assert_eq!(bench.fake.resets_until, [Until::Asked, Until::Dark]);
+}
+
+#[test]
+fn a_reset_that_is_still_under_way_lights_nothing_and_counts_as_no_darkness() {
+    let mut bench = Bench::lit(&[(7, Some(FULL_HD))]);
+    let now = bench.now();
+    bench.driver.paused(&mut bench.fake, now);
+    bench.fake.slowly_dark = true;
+    bench.fake.calls.clear();
+    bench.driver.resumed(&mut bench.fake, now);
+    bench.settle();
+    let request = bench.last_look();
+    bench.answer(&request, &[(7, Some(FULL_HD))]);
+    bench.settle();
+    assert_eq!(bench.fake.changes(), [Call::Reset]);
+    assert!(!bench.driver.certain());
+    bench.driver.answered(&mut bench.fake, ONE, Ok(()));
+    bench.settle();
+    assert_eq!(
+        bench.fake.changes(),
+        [Call::Reset, Call::Light(7, 40, FULL_HD)]
+    );
+    assert!(bench.driver.certain());
+}
+
+#[test]
+fn screens_asked_off_are_off_only_when_a_slow_reset_has_ended() {
+    let mut bench = Bench::lit(&[(7, Some(FULL_HD))]);
+    bench.fake.slowly_dark = true;
+    let now = bench.now();
+    bench.driver.standby(&mut bench.fake, now, "asked");
+    bench.settle();
+    assert_eq!(bench.driver.power(), control::Power::AskedOff);
+    bench.driver.answered(&mut bench.fake, ONE, Ok(()));
+    assert_eq!(bench.driver.power(), control::Power::Off);
 }
 
 #[test]

@@ -11,7 +11,7 @@ On a laptop with an Intel chip that request took 1.0 to 2.4 seconds. Bach's main
 ## Decision
 
 1. **The request does not wait.** `kms::all_dark_later` sends the same change, every connector and plane let go and every lit CRTC off, with the flags of ADR 0116. The kernel sends a completion for each CRTC when it is off.
-2. **Each of these CRTCs owes its completion**, in the bookkeeping that single screens have (`flip::Leaving`): nothing is lit before they have all come, or after 5 seconds, and a lock is not reported as seen before that. A CRTC whose completion is missing stays unused.
+2. **The reset is done when all of these completions have come** (`flip::Resetting`). Until then the output model has its reset under way, as it has for a card that answers from its own thread (ADR 0753): it lights nothing on this card, a lock is not reported as seen, and screens asked off are not reported as off. Other cards go on. After 5 seconds the model asks again, and since a completion is then still owed, that request waits (point 4).
 3. **Before a sleep Bach still waits**, because the computer may sleep as soon as Bach says that it is ready. So does the end of a run. The driver says which of the two it needs (`Until`).
 4. **Bach falls back to the request that waits** when a CRTC still owes the completion of an earlier frame, when the card takes only legacy requests, and when the kernel refuses, for example because a frame of the program before is still on its way. A refusal is written to the log.
 5. Where no CRTC is lit, nothing is sent.
