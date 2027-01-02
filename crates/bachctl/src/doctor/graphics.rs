@@ -69,8 +69,13 @@ fn carried(machine: &Machine) -> Vec<Finding> {
             }
             let parts = [stages.drawn, stages.read, stages.waited, stages.carried];
             let took = parts.map(u64::from).iter().sum::<u64>() / 1000;
+            let misses = if stages.ahead {
+                "misses some refreshes"
+            } else {
+                "can run at half speed"
+            };
             Finding::warning(told!(
-                "the monitor on {monitor} can run at half speed when much of its picture changes, as in a full-screen video: another graphics card draws for it, and bringing its pictures over took too long ({took} ms on average, slow in {} of {} stretches of 120 pictures)",
+                "the monitor on {monitor} {misses} when much of its picture changes, as in a full-screen video: another graphics card draws for it, and drawing its pictures and bringing them over took too long ({took} ms on average, slow in {} of {} stretches of 120 pictures)",
                 stages.slow,
                 stages.stretches
             ))
