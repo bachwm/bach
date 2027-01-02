@@ -21,6 +21,7 @@ const DRAWN_BESIDE: &str =
     "other graphics card: bach; shows on its monitors what the first one draws\n";
 
 const DRAWS_ALONE: &str = "graphics card: /dev/dri/card0 (bach)\n";
+const OFTEN: Duration = Duration::from_millis(2);
 const PICTURES_AT_THE_LOCK: usize = 60;
 const TURNED: &str = "output \"port:Virtual-2\" { turned right; scale 1.25 }\n";
 const MIRRORED: &str = "output \"port:Virtual-2\" { mirror \"port:Virtual-1\" }\n";
@@ -181,10 +182,9 @@ fn locked(bach: &Path, home: u32) -> Result<(), String> {
     let mut lock = Lock::start()?;
     lock.heard(locker::LOCKED, "with two graphics cards")?;
     let holds = |when: &str| {
-        if let Err(why) = lit_are(true, true) {
-            return Err(format!("{when}: {why}\n{}", status(bach)?));
+        if let Err(why) = only_the_lock(when) {
+            return Err(format!("{why}\n{}", status(bach)?));
         }
-        only_the_lock(when)?;
         shows_lock(bach, LOCK_HELD, locker::PICTURES, when)
     };
     holds("the session was locked on two graphics cards")?;
@@ -257,16 +257,33 @@ fn all_black(shown: &str, when: &str) -> Result<(), String> {
 }
 
 fn only_the_lock(when: &str) -> Result<(), String> {
-    for mut seen in [Seen::from(DEVICE_NAME, 0)?, Seen::from(SHOWING, 0)?] {
-        let until = Instant::now() + WITHIN;
-        let mut black = 0;
-        while black < PICTURES_AT_THE_LOCK {
-            let shown = seen.next()?;
-            match shown.as_str() {
-                ALL_BLACK => black += 1,
-                THE_POINTER_ON_BLACK if Instant::now() < until => black = 0,
-                _ => return Err(format!("{when}: {} showed {shown}", seen.card)),
-            }
+    std::thread::scope(|watches| {
+        [DEVICE_NAME, SHOWING]
+            .map(|card| watches.spawn(move || turns_black(card, when)))
+            .into_iter()
+            .try_for_each(|watched| {
+                let seen = watched.join();
+                seen.unwrap_or_else(|_| Err(format!("{when}: nobody watched a monitor")))
+            })
+    })
+}
+
+fn turns_black(card: &'static str, when: &str) -> Result<(), String> {
+    let until = Instant::now() + WITHIN;
+    while let Err(why) = is_lit(card, true) {
+        if Instant::now() >= until {
+            return Err(format!("{when}: {why}"));
+        }
+        sleep(OFTEN);
+    }
+    let mut seen = Seen::from(card, 0)?;
+    let mut black = 0;
+    while black < PICTURES_AT_THE_LOCK {
+        let shown = seen.next()?;
+        match shown.as_str() {
+            ALL_BLACK => black += 1,
+            THE_POINTER_ON_BLACK if Instant::now() < until => black = 0,
+            _ => return Err(format!("{when}: {card} showed {shown}")),
         }
     }
     Ok(())

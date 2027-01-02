@@ -1844,7 +1844,7 @@ replace = "let lacks = changes.since(held).map_or(*whole, |_| changed);"
 [[bug]]
 name = "the numbers of the open session stand behind the lock"
 file = "crates/bach-core/src/backend/tty.rs"
-says = "the session was locked on two graphics cards: bach showed"
+says = " showed 0x"
 first = "--cards"
 find = "    if lock.is_some() || plain {"
 replace = "    if lock.is_some() && plain {"
