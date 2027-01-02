@@ -94,12 +94,15 @@ fn a_draft_stays_until_it_is_discarded_or_the_screens_the_profile_or_a_trial_cha
     }
     let mut trial = same.clone();
     trial["state"]["trial"] = json!({"number": 7, "left_ms": 9, "clock": 1, "stands": false});
+    let mut moved = same.clone();
+    moved["state"]["monitors"][1]["shows"]["x"] = json!(2000);
     let fewer = told(vec![big()]);
     let other = profiled(Some("Presentation"));
     for (comes, stays) in [
         (&same, true),
         (&dark, true),
         (&trial, false),
+        (&moved, false),
         (&fewer, false),
         (&other, false),
     ] {

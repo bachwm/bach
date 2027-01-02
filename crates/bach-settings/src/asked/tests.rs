@@ -144,6 +144,40 @@ fn a_draft_that_changes_nothing_any_more_is_gone() {
 }
 
 #[test]
+fn a_draft_forgets_what_the_later_wishes_undid() {
+    let told = with_main(three(), 3, true);
+    for leaves in [Wish::Lit(false), Wish::Mirror(Some(3))] {
+        let (draft, state) = drafted(&told, &[(5, Wish::Main), (5, leaves)]);
+        assert_eq!(draft.unwrap().lines.len(), 1, "{leaves:?}");
+        assert_eq!(state.main.unwrap().id, 3);
+    }
+    let moves = [Way::Left, Way::Right].map(|way| (5, Wish::Move(way)));
+    let (draft, _) = drafted(&told, &[(5, Wish::Main), moves[0], moves[1]]);
+    assert_eq!(draft.unwrap().lines, ["monitor 5 main yes"]);
+    let mut dark = off(side());
+    dark["settings"] = json!([{"setting": "turned", "value": "upright", "from": "file"}]);
+    let dark = self::told(vec![big(), dark]);
+    let wishes = [
+        Wish::Lit(true),
+        Wish::Turn(Turn::Left),
+        Wish::Turn(Turn::Upright),
+        Wish::Lit(false),
+    ];
+    assert_eq!(drafted(&dark, &wishes.map(|wish| (5, wish))).0, None);
+}
+
+#[test]
+fn a_screen_that_would_copy_one_that_is_switched_on_can_be_told_not_to() {
+    let waits = asking_to_copy(side(), &big());
+    let told = told(vec![off(big()), waits]);
+    let wishes = [(3, Wish::Lit(true)), (5, Wish::Mirror(None))];
+    let (draft, state) = drafted(&told, &wishes);
+    let lines = draft.unwrap().lines;
+    assert_eq!(lines, ["monitor 3 screen on", "monitor 5 mirror none"]);
+    assert_eq!(desk(&state).len(), 2);
+}
+
+#[test]
 fn a_draft_shows_dark_screens_and_copies_as_bach_will() {
     let told = told(vec![big(), copying(side(), 3), off(lap())]);
     let wishes = [

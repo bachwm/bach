@@ -230,11 +230,16 @@ impl Page {
         let offered = self.offered();
         let set = self.set();
         self.line = Line::Waiting;
+        let stood = self.told.as_ref().map(asked::desk).unwrap_or_default();
+        let moved = asked::desk(&state).iter().any(|one| {
+            let mut before = stood.iter();
+            before.any(|other| other.id == one.id && other != one)
+        });
         self.told = Some(state);
         self.heard = Some(now);
         self.asked = None;
         self.lays_the_draft();
-        if self.trial().is_some() || self.set() != set {
+        if self.trial().is_some() || self.set() != set || moved {
             self.discards();
         }
         let there = |id: u64| {

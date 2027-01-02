@@ -53,11 +53,15 @@ fn is_so(state: &State, line: &str) -> bool {
     let Some(monitor) = state.monitor(id) else {
         return false;
     };
-    let shows = |is: &dyn Fn(Shows) -> bool| monitor.shows.is_some_and(is);
+    let shows = |is: &dyn Fn(Shows) -> bool| match monitor.shows {
+        Some(shows) => is(shows),
+        None => monitor.setting(kind).is_some_and(|set| set.value == value),
+    };
     match kind {
         "mode" => shows(&|shows| mode_written(shows.mode) == value),
         "scale" => shows(&|shows| scale_written(shows.percent) == value),
         "turned" => shows(&|shows| shows.turn.word() == value),
+        "mirror" if value == "none" && !wants_its_own(monitor) => false,
         "mirror" => shows(&|shows| shows.mirrors == value.parse().ok()),
         "screen" => monitor.is_off() == (value == "off"),
         "main" => state.main.is_some_and(|main| main.chosen && main.id == id),
@@ -70,15 +74,20 @@ impl Draft {
         let stays = |line: &&String| !step.lines.iter().any(|new| replaces(new, line));
         let mut lines: Vec<String> = self.lines.iter().filter(stays).cloned().collect();
         lines.extend(step.lines);
-        lines.retain(|line| !is_so(told, line));
-        let moves = |line: &String| parts(line).is_some_and(|(_, kind, _)| kind == "position");
-        let only_moves = lines.iter().all(moves);
-        let draft = Draft {
+        let stands = |id: u64| step.desk.iter().any(|one| one.id == id);
+        lines.retain(|line| {
+            let dark = parts(line).is_some_and(|(id, kind, _)| kind == "main" && !stands(id));
+            !dark && !is_so(told, line)
+        });
+        let mut draft = Draft {
             lines,
             desk: step.desk,
         };
-        let same = draft.lines.is_empty() || (only_moves && desk(&draft.over(told)) == desk(told));
-        (!same).then_some(draft)
+        if desk(&draft.over(told)) == desk(told) {
+            let moves = |line: &String| parts(line).is_some_and(|(_, kind, _)| kind == "position");
+            draft.lines.retain(|line| !moves(line));
+        }
+        (!draft.lines.is_empty()).then_some(draft)
     }
 
     pub fn over(&self, told: &State) -> State {
