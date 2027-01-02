@@ -4,9 +4,11 @@ use smithay::backend::allocator::dmabuf::Dmabuf;
 use smithay::backend::allocator::gbm::GbmDevice;
 use smithay::backend::allocator::{Buffer as _, Fourcc, Modifier};
 use smithay::backend::drm::DrmDeviceFd;
-use smithay::backend::renderer::ImportDma;
+use smithay::backend::renderer::gles::GlesRenderer;
+use smithay::backend::renderer::{Bind as _, Blit as _, ImportDma, TextureFilter};
 use smithay::utils::{Physical, Rectangle, Size, Transform};
 
+use crate::backend::beside::Changes;
 use crate::backend::carried::{at, part, part_of};
 use crate::backend::dumb::{Label, Memory, Unshown};
 use crate::backend::gpu;
@@ -15,104 +17,120 @@ use crate::backend::showing::Part;
 const PATIENCE: Duration = Duration::from_secs(1);
 const LOOK_AGAIN: Duration = Duration::from_micros(200);
 
-struct Sheet {
+struct Lent {
     buffer: Dmabuf,
-    label: Label,
+    number: Option<u64>,
 }
 
 type Makes = Box<dyn Fn() -> Result<Dmabuf, String>>;
 
 pub struct Fetched {
-    makes: Makes,
-    free: Vec<Sheet>,
-    next: Option<Sheet>,
-    away: Option<Sheet>,
-    newest: Label,
-    changed: Part,
+    sheet: Dmabuf,
+    label: Label,
     memory: Memory,
-    last: Option<(Dmabuf, bool)>,
+    makes: Makes,
+    changes: Changes,
+    free: Option<Lent>,
+    ready: Option<(Lent, Part)>,
+    away: Option<Lent>,
     unseen: bool,
+    painted: bool,
 }
 
 impl Fetched {
-    pub fn new(makes: Makes) -> Result<Self, String> {
-        let first = Sheet {
+    pub fn from(sheet: Dmabuf, makes: Makes) -> Result<Self, String> {
+        let first = Lent {
             buffer: makes()?,
-            label: Label::default(),
+            number: None,
         };
         Ok(Self {
-            makes,
-            free: vec![first],
-            next: None,
-            away: None,
-            newest: Label::default(),
-            changed: Part::default(),
+            sheet,
+            label: Label::default(),
             memory: Memory::default(),
-            last: None,
+            makes,
+            changes: Changes::default(),
+            free: Some(first),
+            ready: None,
+            away: None,
             unseen: true,
+            painted: false,
         })
     }
 
-    pub fn next_buffer(
+    pub fn next_buffer_with<T>(
         &mut self,
-        reads: impl Fn(&mut Memory, &Label) -> Option<Rectangle<i32, Physical>>,
-    ) -> Result<(Dmabuf, Option<Rectangle<i32, Physical>>), String> {
-        let sheet = match self.next.take().or_else(|| self.free.pop()) {
-            Some(sheet) => sheet,
-            None => Sheet {
-                buffer: (self.makes)()?,
-                label: Label::default(),
-            },
-        };
-        let whole = part_of(sheet.buffer.size());
-        let only = reads(&mut self.memory, &sheet.label);
-        let changed = reads(&mut self.memory, &self.newest);
-        self.changed = changed.map_or(whole, |changed| part(changed, sheet.buffer.size()));
-        let buffer = sheet.buffer.clone();
-        self.next = Some(sheet);
-        Ok((buffer, only))
+        reads: impl FnOnce(&mut Memory, &Label) -> T,
+    ) -> (Dmabuf, T) {
+        (self.sheet.clone(), reads(&mut self.memory, &self.label))
     }
 
-    pub fn drawn(&mut self, only: Option<Rectangle<i32, Physical>>) {
-        let Some(sheet) = &self.next else {
-            return;
-        };
-        if only.is_none() {
-            self.changed = part_of(sheet.buffer.size());
-        }
-        self.last = Some((sheet.buffer.clone(), self.unseen));
-    }
-
-    pub fn remembers(&mut self, says: impl Fn(&mut Memory, &Label)) {
-        says(&mut self.memory, &self.newest);
-        if let Some(sheet) = &self.next {
-            says(&mut self.memory, &sheet.label);
-        }
+    pub fn remembers(&mut self, says: impl FnOnce(&mut Memory, &Label)) {
+        says(&mut self.memory, &self.label);
     }
 
     pub fn forgets(&mut self) {
         self.memory.forgets();
+        if let Some((lent, _)) = self.ready.take() {
+            self.free = Some(lent);
+        }
     }
 
     pub fn holds(&mut self, unseen: bool) {
-        self.last = None;
         self.unseen = unseen;
+        self.painted = false;
     }
 
     pub fn last_drawn(&self) -> Option<(Dmabuf, bool)> {
-        self.last.clone()
+        self.painted.then(|| (self.sheet.clone(), self.unseen))
+    }
+
+    pub fn copies(
+        &mut self,
+        renderer: &mut GlesRenderer,
+        only: Option<Rectangle<i32, Physical>>,
+    ) -> Result<(), String> {
+        self.painted = true;
+        let mut from = self.sheet.clone();
+        let (mut to, lacks) = self.picks(only)?;
+        let from = renderer
+            .bind(&mut from)
+            .map_err(|e| format!("cannot read a finished picture: {e}"))?;
+        let mut to = renderer
+            .bind(&mut to)
+            .map_err(|e| format!("cannot draw into a picture to fetch: {e}"))?;
+        renderer
+            .blit(&from, &mut to, at(lacks), at(lacks), TextureFilter::Nearest)
+            .map(drop)
+            .map_err(|e| format!("cannot copy a finished picture: {e}"))
+    }
+
+    fn picks(&mut self, only: Option<Rectangle<i32, Physical>>) -> Result<(Dmabuf, Part), String> {
+        let whole = part_of(self.sheet.size());
+        let changed = only.map_or(whole, |only| part(only, self.sheet.size()));
+        let lent = match self.free.take() {
+            Some(lent) => lent,
+            None => Lent {
+                buffer: (self.makes)()?,
+                number: None,
+            },
+        };
+        let number = Some(self.changes.adds(changed));
+        let lacks = self.changes.since(lent.number).unwrap_or(whole);
+        let buffer = lent.buffer.clone();
+        self.ready = Some((Lent { number, ..lent }, changed));
+        Ok((buffer, lacks))
     }
 
     pub fn sends(&mut self) -> Option<(Dmabuf, Part)> {
-        let sheet = self.next.take()?;
-        let buffer = sheet.buffer.clone();
-        self.away = Some(sheet);
-        Some((buffer, self.changed))
+        let (lent, changed) = self.ready.take()?;
+        let buffer = lent.buffer.clone();
+        self.away = Some(lent);
+        Some((buffer, changed))
     }
 
     pub fn back(&mut self, buffer: &Dmabuf, fetched: bool) {
-        let back = self.away.take_if(|sheet| sheet.buffer == *buffer);
-        self.free.extend(back.filter(|_| fetched));
+        let back = self.away.take_if(|lent| lent.buffer == *buffer);
+        self.free = back.filter(|_| fetched).or(self.free.take());
     }
 }
 
@@ -192,95 +210,75 @@ impl Fetcher {
 
 #[cfg(test)]
 mod tests {
-    use std::rc::Rc;
-
     use smithay::backend::allocator::dmabuf::DmabufFlags;
 
     use super::*;
 
+    fn buffer() -> Result<Dmabuf, String> {
+        let size = Size::<i32, smithay::utils::Buffer>::from((8, 8));
+        let (code, rows, flags) = (Fourcc::Xrgb8888, Modifier::Linear, DmabufFlags::empty());
+        let mut buffer = Dmabuf::builder(size, code, rows, flags);
+        let file = std::fs::File::open("/dev/null").map_err(|e| e.to_string())?;
+        assert!(buffer.add_plane(std::os::fd::OwnedFd::from(file), 0, 32));
+        buffer.build().ok_or_else(|| "no buffer".to_string())
+    }
+
     fn fetched() -> Fetched {
-        let makes = || {
-            let size = Size::<i32, smithay::utils::Buffer>::from((8, 8));
-            let (code, rows, flags) = (Fourcc::Xrgb8888, Modifier::Linear, DmabufFlags::empty());
-            let mut buffer = Dmabuf::builder(size, code, rows, flags);
-            let file = std::fs::File::open("/dev/null").map_err(|e| e.to_string())?;
-            assert!(buffer.add_plane(std::os::fd::OwnedFd::from(file), 0, 32));
-            buffer.build().ok_or_else(|| "no buffer".to_string())
-        };
-        Fetched::new(Box::new(makes)).unwrap()
+        Fetched::from(buffer().unwrap(), Box::new(buffer)).unwrap()
     }
 
-    fn draws(fetched: &mut Fetched, row: i32) -> Option<Rectangle<i32, Physical>> {
-        fetched.holds(false);
-        let only = |memory: &mut Memory, label: &Label| {
-            let old = memory.takes::<i32>(label)?;
-            let (top, last) = (row.min(*old), row.max(*old));
-            let high = if top == last { 0 } else { last - top + 1 };
-            Some(Rectangle::new((0, top).into(), (8, high).into()))
-        };
-        let (_, only) = fetched.next_buffer(only).unwrap();
-        fetched.drawn(only);
-        fetched.remembers(|memory, label| memory.says(label, Rc::new(row)));
-        only
+    fn row(y: usize, height: usize) -> Part {
+        Part {
+            x: 0,
+            y,
+            width: 8,
+            height,
+        }
     }
 
-    fn sent(fetched: &mut Fetched) -> (Dmabuf, usize) {
-        let (buffer, changed) = fetched.sends().unwrap();
-        (buffer, changed.height)
+    fn sends(fetched: &mut Fetched, changed: Part) -> (Dmabuf, Part) {
+        let (picked, lacks) = fetched.picks(Some(at(changed))).unwrap();
+        let (sent, says) = fetched.sends().unwrap();
+        assert!(picked == sent);
+        assert_eq!(says, changed);
+        (sent, lacks)
     }
 
     #[test]
-    fn a_picture_says_what_changed_since_the_last_one_and_not_since_its_own_buffer() {
+    fn a_buffer_that_was_passed_over_gets_what_changed_meanwhile_too() {
         let mut fetched = fetched();
-        assert_eq!(draws(&mut fetched, 1), None);
-        let (first, changed) = sent(&mut fetched);
-        assert_eq!(changed, 8);
-        assert_eq!(draws(&mut fetched, 2), None);
-        fetched.back(&first, true);
-        let (second, _) = sent(&mut fetched);
+        let (first, lacks) = sends(&mut fetched, row(0, 1));
+        assert_eq!(lacks, row(0, 8));
+        let (second, lacks) = {
+            let picked = fetched.picks(Some(at(row(2, 1)))).unwrap();
+            fetched.back(&first, true);
+            fetched.sends().unwrap();
+            picked
+        };
         assert!(first != second);
-        let same_as_in_its_buffer = draws(&mut fetched, 1).unwrap();
-        assert_eq!(same_as_in_its_buffer.size.h, 0);
-        fetched.back(&second, true);
-        let (third, changed) = sent(&mut fetched);
+        assert_eq!(lacks, row(0, 8));
+        let (third, lacks) = sends(&mut fetched, row(4, 1));
         assert!(third == first);
-        assert_eq!(changed, 2);
-    }
-
-    #[test]
-    fn a_picture_that_was_thrown_away_is_followed_by_a_whole_one() {
-        let mut fetched = fetched();
-        draws(&mut fetched, 1);
-        let (first, _) = sent(&mut fetched);
-        fetched.back(&first, true);
-        draws(&mut fetched, 2);
-        fetched.forgets();
-        assert_eq!(draws(&mut fetched, 2), None);
-        assert_eq!(sent(&mut fetched).1, 8);
+        assert_eq!(lacks, row(2, 3));
     }
 
     #[test]
     fn a_buffer_whose_reading_was_given_up_is_not_drawn_into_again() {
         let mut fetched = fetched();
-        draws(&mut fetched, 1);
-        let (first, _) = sent(&mut fetched);
+        let (first, _) = sends(&mut fetched, row(0, 8));
         fetched.back(&first, false);
-        draws(&mut fetched, 2);
-        let (second, _) = sent(&mut fetched);
+        let (second, lacks) = sends(&mut fetched, row(0, 1));
         assert!(first != second);
+        assert_eq!(lacks, row(0, 8));
     }
 
     #[test]
-    fn a_hidden_picture_is_not_shown_to_screenshots_when_the_next_one_fails() {
+    fn a_picture_whose_drawing_fails_is_not_shown_to_screenshots() {
         let mut fetched = fetched();
         fetched.holds(true);
-        fetched.next_buffer(|_, _| None).unwrap();
-        fetched.drawn(None);
+        fetched.painted = true;
         assert!(fetched.last_drawn().is_some_and(|(_, unseen)| unseen));
-        sent(&mut fetched);
-        fetched.makes = Box::new(|| Err("no room".to_string()));
         fetched.holds(false);
-        assert!(fetched.next_buffer(|_, _| None).is_err());
         assert!(fetched.last_drawn().is_none());
     }
 }

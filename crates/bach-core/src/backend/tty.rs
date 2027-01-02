@@ -1626,56 +1626,54 @@ impl Card {
         })
     }
 
-    fn sheets(&self, mode: &DrmMode) -> Result<Buffers, String> {
+    fn buffers_to_fetch(&mut self, mode: &DrmMode) -> Result<Buffers, String> {
+        let sheet = self.sheet(mode)?;
         let gpu = self.gpu.as_ref().ok_or(NO_CARD)?;
-        let gl = gpu.gl.as_ref().ok_or(GPU_DRAWING_GONE)?;
-        let (width, height) = mode.size();
-        let gbm = gl.gbm.clone();
+        let gbm = gpu.gl.as_ref().ok_or(GPU_DRAWING_GONE)?.gbm.clone();
+        let size = sheet.size();
         let makes = move || {
-            GbmAllocator::new(gbm.clone(), GbmBufferFlags::RENDERING)
-                .create_buffer(
-                    u32::from(width),
-                    u32::from(height),
-                    SHEET,
-                    &[Modifier::Linear],
-                )
-                .map_err(|e| format!("cannot make a picture to fetch: {e}"))?
-                .export()
-                .map_err(|e| format!("cannot share a picture to fetch: {e}"))
+            sheet_of(
+                GbmAllocator::new(gbm.clone(), GbmBufferFlags::RENDERING),
+                (size.w.unsigned_abs(), size.h.unsigned_abs()),
+                &[Modifier::Linear],
+            )
         };
-        Fetched::new(Box::new(makes)).map(Buffers::Fetched)
+        Fetched::from(sheet, Box::new(makes)).map(Buffers::Fetched)
     }
 
-    fn sheet(&mut self, mode: &DrmMode) -> Result<Buffers, String> {
+    fn buffers_to_carry(&mut self, mode: &DrmMode) -> Result<Buffers, String> {
+        let sheet = self.sheet(mode)?;
+        let by_the_card = self.gpu.as_ref().is_some_and(|gpu| gpu.gl.is_some());
+        Ok(if by_the_card {
+            Buffers::CarriedFromTheCard(Carried::onto(sheet))
+        } else {
+            Buffers::CarriedFromTheCpu(Carried::onto(sheet))
+        })
+    }
+
+    fn sheet(&mut self, mode: &DrmMode) -> Result<Dmabuf, String> {
         let gpu = self.gpu.as_mut().ok_or(NO_CARD)?;
         let (width, height) = mode.size();
         let size = (u32::from(width), u32::from(height));
-        match &gpu.gl {
-            Some(gl) => {
-                let mut modifiers: Vec<Modifier> = gl
-                    .drawing
-                    .formats()
-                    .iter()
-                    .filter(|format| format.code == SHEET)
-                    .map(|format| format.modifier)
-                    .collect();
-                if modifiers.is_empty() {
-                    modifiers.push(Modifier::Invalid);
-                }
-                GbmAllocator::new(gl.gbm.clone(), GbmBufferFlags::RENDERING)
-                    .create_buffer(size.0, size.1, SHEET, &modifiers)
-                    .map_err(|e| format!("cannot make a picture to carry: {e}"))?
-                    .export()
-                    .map_err(|e| format!("cannot share a picture to carry: {e}"))
-                    .map(|sheet| Buffers::CarriedFromTheCard(Carried::onto(sheet)))
-            }
-            None => DumbAllocator::new(gpu.fd.clone())
-                .create_buffer(size.0, size.1, SHEET, &[Modifier::Linear])
-                .map_err(|e| format!("cannot make a picture to carry: {e}"))?
-                .export()
-                .map_err(|e| format!("cannot share a picture to carry: {e}"))
-                .map(|sheet| Buffers::CarriedFromTheCpu(Carried::onto(sheet))),
+        let Some(gl) = &gpu.gl else {
+            return sheet_of(
+                DumbAllocator::new(gpu.fd.clone()),
+                size,
+                &[Modifier::Linear],
+            );
+        };
+        let mut modifiers: Vec<Modifier> = gl
+            .drawing
+            .formats()
+            .iter()
+            .filter(|format| format.code == SHEET)
+            .map(|format| format.modifier)
+            .collect();
+        if modifiers.is_empty() {
+            modifiers.push(Modifier::Invalid);
         }
+        let allocator = GbmAllocator::new(gl.gbm.clone(), GbmBufferFlags::RENDERING);
+        sheet_of(allocator, size, &modifiers)
     }
 
     fn lights_beside(
@@ -1691,9 +1689,9 @@ impl Card {
             .any(|beside| beside.id == id && beside.fetches());
         let sheet = if fetches {
             self.remark("a graphics card that only shows fetches its pictures itself");
-            self.sheets(&mode)?
+            self.buffers_to_fetch(&mode)?
         } else {
-            self.sheet(&mode)?
+            self.buffers_to_carry(&mode)?
         };
         self.screens
             .push(Screen::new(id, (connector, crtc), sheet, &mode));
@@ -6429,6 +6427,23 @@ impl Lit for Remode<'_> {
     }
 }
 
+fn sheet_of<A: Allocator>(
+    mut allocator: A,
+    (width, height): (u32, u32),
+    modifiers: &[Modifier],
+) -> Result<Dmabuf, String>
+where
+    A::Buffer: AsDmabuf,
+    A::Error: std::fmt::Display,
+    <A::Buffer as AsDmabuf>::Error: std::fmt::Display,
+{
+    allocator
+        .create_buffer(width, height, SHEET, modifiers)
+        .map_err(|e| format!("cannot make a picture for another card: {e}"))?
+        .export()
+        .map_err(|e| format!("cannot share a picture with another card: {e}"))
+}
+
 fn own_vt() -> Option<i32> {
     std::env::var(OWN_VT).ok()?.parse().ok()
 }
@@ -6508,9 +6523,9 @@ type Only = Option<Rectangle<i32, Physical>>;
 trait Target<R> {
     fn takes(
         &mut self,
-        reads: impl Fn(&mut Memory, &Label) -> Only,
+        reads: impl FnOnce(&mut Memory, &Label) -> Only,
     ) -> Result<(Dmabuf, Only), String>;
-    fn remembers(&mut self, says: impl Fn(&mut Memory, &Label));
+    fn remembers(&mut self, says: impl FnOnce(&mut Memory, &Label));
     fn hands_over(
         &mut self,
         renderer: &mut R,
@@ -6527,12 +6542,12 @@ where
 {
     fn takes(
         &mut self,
-        reads: impl Fn(&mut Memory, &Label) -> Only,
+        reads: impl FnOnce(&mut Memory, &Label) -> Only,
     ) -> Result<(Dmabuf, Only), String> {
         self.next_buffer_with(reads)
     }
 
-    fn remembers(&mut self, says: impl Fn(&mut Memory, &Label)) {
+    fn remembers(&mut self, says: impl FnOnce(&mut Memory, &Label)) {
         self.remembers(says);
     }
 
@@ -6565,12 +6580,12 @@ where
 impl Target<GlesRenderer> for Carried<GlesRenderer> {
     fn takes(
         &mut self,
-        reads: impl Fn(&mut Memory, &Label) -> Only,
+        reads: impl FnOnce(&mut Memory, &Label) -> Only,
     ) -> Result<(Dmabuf, Only), String> {
         Ok(self.next_buffer_with(reads))
     }
 
-    fn remembers(&mut self, says: impl Fn(&mut Memory, &Label)) {
+    fn remembers(&mut self, says: impl FnOnce(&mut Memory, &Label)) {
         self.remembers(says);
     }
 
@@ -6581,15 +6596,9 @@ impl Target<GlesRenderer> for Carried<GlesRenderer> {
         only: Option<Rectangle<i32, Physical>>,
         _: &Pulse,
     ) -> Result<Option<SyncPoint>, Undrawn> {
-        let asked = self.asks(renderer, only).map_err(Undrawn::Failed);
-        asked
-            .and_then(|()| {
-                gpu::asked_until(renderer, gpu::fence).map_err(|unpainted| match unpainted {
-                    gpu::Unpainted::Failed(why) => Undrawn::Failed(why),
-                    gpu::Unpainted::NoFence => Undrawn::NoGpu(gpu::NO_SYNC),
-                })
-            })
-            .map(Some)
+        self.asks(renderer, only)
+            .map_err(Undrawn::Failed)
+            .and_then(|()| asked(renderer))
             .inspect_err(|_| self.forgets())
     }
 }
@@ -6597,36 +6606,47 @@ impl Target<GlesRenderer> for Carried<GlesRenderer> {
 impl Target<GlesRenderer> for Fetched {
     fn takes(
         &mut self,
-        reads: impl Fn(&mut Memory, &Label) -> Only,
+        reads: impl FnOnce(&mut Memory, &Label) -> Only,
     ) -> Result<(Dmabuf, Only), String> {
-        self.next_buffer(reads)
+        Ok(self.next_buffer_with(reads))
     }
 
-    fn remembers(&mut self, says: impl Fn(&mut Memory, &Label)) {
+    fn remembers(&mut self, says: impl FnOnce(&mut Memory, &Label)) {
         self.remembers(says);
     }
 
     fn hands_over(
         &mut self,
-        _: &mut GlesRenderer,
-        done: SyncPoint,
+        renderer: &mut GlesRenderer,
+        _: SyncPoint,
         only: Only,
         _: &Pulse,
     ) -> Result<Option<SyncPoint>, Undrawn> {
-        self.drawn(only);
-        Ok(Some(done))
+        self.copies(renderer, only)
+            .map_err(Undrawn::Failed)
+            .and_then(|()| asked(renderer))
+            .inspect_err(|_| self.forgets())
     }
+}
+
+fn asked(renderer: &mut GlesRenderer) -> Result<Option<SyncPoint>, Undrawn> {
+    gpu::asked_until(renderer, gpu::fence)
+        .map(Some)
+        .map_err(|unpainted| match unpainted {
+            gpu::Unpainted::Failed(why) => Undrawn::Failed(why),
+            gpu::Unpainted::NoFence => Undrawn::NoGpu(gpu::NO_SYNC),
+        })
 }
 
 impl Target<PixmanRenderer> for Carried<PixmanRenderer> {
     fn takes(
         &mut self,
-        reads: impl Fn(&mut Memory, &Label) -> Only,
+        reads: impl FnOnce(&mut Memory, &Label) -> Only,
     ) -> Result<(Dmabuf, Only), String> {
         Ok(self.next_buffer_with(reads))
     }
 
-    fn remembers(&mut self, says: impl Fn(&mut Memory, &Label)) {
+    fn remembers(&mut self, says: impl FnOnce(&mut Memory, &Label)) {
         self.remembers(says);
     }
 
