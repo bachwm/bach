@@ -21,7 +21,7 @@ pub use lock::{
     BARED, LockProgram, LockState, LockStatus, LockedBy, Login, NO_LOCK_BY_ITSELF, NoLock,
     OWN_GUARD, OWN_LOCK, OnLogin, Prepared, STARTER_GONE, WayBack,
 };
-pub use monitors::{Mark, ModeSeen, MonitorStatus, ScreenStatus, Showing, WHY_CAP};
+pub use monitors::{Mark, ModeSeen, MonitorStatus, ScreenStatus, Showing, Stages, WHY_CAP};
 pub use programs::{WmState, WmStatus, X11State, X11Status};
 pub use settings::{Commanded, Source, Standing, Trouble, standing};
 pub use smooth::{Doing, Frames, Loaded, Refreshes, SLOW, Slow, Smoothness};

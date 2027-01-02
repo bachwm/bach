@@ -48,6 +48,7 @@ fn status() -> Status {
             shows_locked: false,
             bared_frames: 0,
             mark: Mark::None,
+            stages: None,
             captured: false,
         }],
         wayland: Some(("wayland-1".to_string(), 2)),
@@ -978,6 +979,7 @@ fn the_status_says_when_the_session_is_locked_and_what_each_screen_drew_locked()
             locked_frames: 5,
             shows_locked: true,
             mark: Mark::Padlock,
+            stages: None,
             pictures: 0,
             ..status().screens[0].clone()
         }],
@@ -995,6 +997,7 @@ fn the_status_says_when_the_session_is_locked_and_what_each_screen_drew_locked()
     let helped = Status {
         screens: vec![ScreenStatus {
             mark: Mark::WithHelp,
+            stages: None,
             pictures: 0,
             ..status().screens[0].clone()
         }],
@@ -1648,6 +1651,17 @@ fn each_graphics_card_that_is_not_used_has_a_line_and_a_dark_monitor_on_it_count
             .text()
             .contains("\n  connector 77 of 0000:10:00.0 on CRTC ")
     );
+    status.screens[0].stages = Some(Stages {
+        drawn: 4_120,
+        read: 950,
+        carried: 11_500,
+        heard: 60,
+        stretches: 9,
+        slow: 2,
+    });
+    assert!(status.text().contains(
+        " pictures, a picture takes 4.1 ms to draw and read out, 0.9 ms to take in and 11.5 ms to carry over, Bach hears 0.0 ms late that it is shown, 2 of 9 stretches of 120 pictures were slow\n"
+    ));
     status.card_passed_over = Some("0000:09:00.0".to_string());
     assert!(status.text().contains(
         "\ndrawing-card in the settings: degraded: 0000:09:00.0 does not draw, because Bach had to take another card\nother graphics card: "
