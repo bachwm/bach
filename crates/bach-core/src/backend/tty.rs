@@ -4279,9 +4279,9 @@ impl State {
             }
             Said::Back { crtc, rows, handed } => {
                 if let Some(screen) = self.card.screens.iter_mut().find(|screen| on(crtc)(screen)) {
-                    if let Some(at) = handed {
+                    if let Some(handed) = handed {
                         let refresh = resting::one_refresh(screen.refresh);
-                        screen.stages.is_carried(at, refresh);
+                        screen.stages.is_carried(handed, refresh);
                     }
                     screen.surface.back(rows);
                 }

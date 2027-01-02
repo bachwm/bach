@@ -1,5 +1,7 @@
 use std::time::{Duration, Instant};
 
+use crate::backend::showing::Handed;
+
 const WEIGHT: u32 = 16;
 const STRETCH: u32 = 120;
 const LATE_MOST: u32 = STRETCH / 20;
@@ -11,6 +13,7 @@ pub struct Stages {
     sent: Option<Instant>,
     drawn: Duration,
     read: Duration,
+    waited: Duration,
     carried: Duration,
     heard: Duration,
     any: bool,
@@ -37,12 +40,14 @@ impl Stages {
         self.sent = Some(now);
     }
 
-    pub fn is_carried(&mut self, now: Instant, refresh: Duration) {
+    pub fn is_carried(&mut self, handed: Handed, refresh: Duration) {
+        let Handed { begun, done } = handed;
         if let Some(sent) = self.sent.take() {
-            leans(&mut self.carried, now.saturating_duration_since(sent));
+            leans(&mut self.waited, begun.saturating_duration_since(sent));
+            leans(&mut self.carried, done.saturating_duration_since(begun));
         }
         if let Some(begun) = self.whole.take() {
-            self.counts(now.saturating_duration_since(begun) > refresh);
+            self.counts(done.saturating_duration_since(begun) > refresh);
         }
     }
 
@@ -66,6 +71,7 @@ impl Stages {
         self.any.then(|| bach_status::Stages {
             drawn: micros(self.drawn),
             read: micros(self.read),
+            waited: micros(self.waited),
             carried: micros(self.carried),
             heard: micros(self.heard),
             stretches: self.stretches,
@@ -90,20 +96,25 @@ mod tests {
     fn each_stage_has_its_own_time_and_follows_what_is_measured() {
         let start = Instant::now();
         let after = |millis| start + Duration::from_millis(millis);
+        let handed = |begun, done| Handed {
+            begun: after(begun),
+            done: after(done),
+        };
         let mut stages = Stages::default();
         assert_eq!(stages.told(), None);
         for millis in [4, 20] {
             stages.begins(start);
             stages.is_drawn(after(millis));
             stages.is_read(after(30), after(31));
-            stages.is_carried(after(42), Duration::from_millis(16));
-            stages.is_carried(after(90), Duration::from_millis(16));
+            stages.is_carried(handed(34, 42), Duration::from_millis(16));
+            stages.is_carried(handed(80, 90), Duration::from_millis(16));
             stages.is_heard(Duration::from_millis(50), Duration::from_millis(52));
         }
         let told = bach_status::Stages {
             drawn: 5_000,
             read: 1_000,
-            carried: 11_000,
+            waited: 3_000,
+            carried: 8_000,
             heard: 2_000,
             stretches: 0,
             slow: 0,
@@ -123,7 +134,8 @@ mod tests {
             for picture in 0..STRETCH {
                 stages.begins(start);
                 let took = if picture < late { 17 } else { 16 };
-                stages.is_carried(start + Duration::from_millis(took), refresh);
+                let done = start + Duration::from_millis(took);
+                stages.is_carried(Handed { begun: start, done }, refresh);
             }
         }
         let told = stages.told().unwrap();
