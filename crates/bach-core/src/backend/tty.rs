@@ -448,6 +448,7 @@ struct Screen {
     awaited: Option<wayland::Awaited>,
     rest: Resting<Rc<Scenery>>,
     sent: Option<u64>,
+    next_due: bool,
     stages: Stages,
 }
 
@@ -577,6 +578,7 @@ impl Screen {
             sight: flip::Sight::default(),
             rest: Resting::default(),
             sent: None,
+            next_due: false,
             stages: Stages::default(),
         }
     }
@@ -3342,6 +3344,7 @@ impl State {
         }
         self.leaves_when_hidden();
         self.let_go_later();
+        self.draws_the_next();
         let pulse = self.card.pulse.clone();
         let flushing = pulse.busy(Doing::Clients);
         self.offer_card_pictures();
@@ -3394,6 +3397,15 @@ impl State {
             && let Err(error) = server.flush()
         {
             self.card.note(&error);
+        }
+    }
+
+    fn draws_the_next(&mut self) {
+        for index in 0..self.card.screens.len() {
+            let screen = self.card.screens.get_mut(index);
+            if screen.is_some_and(|screen| std::mem::take(&mut screen.next_due)) {
+                self.render(index);
+            }
         }
     }
 
@@ -4289,6 +4301,9 @@ impl State {
                     self.tells_presented();
                     self.lock_follows();
                     self.hand_over_drawn(Instant::now());
+                    if let Some(screen) = self.card.screens.get_mut(index) {
+                        screen.next_due = true;
+                    }
                 }
             }
             Said::Unshown { crtc, frame, why } => {
@@ -4708,13 +4723,7 @@ impl State {
                         }
                     }
                 }
-                Some((Tick::Wait, _, _)) => {
-                    let screen = self.card.screens.get(index);
-                    if screen.is_some_and(|screen| screen.goes_ahead(now)) {
-                        self.render(index);
-                    }
-                }
-                None => {}
+                Some((Tick::Wait, _, _)) | None => {}
             }
         }
         self.captures_windows();
@@ -5328,6 +5337,7 @@ impl State {
                             screen.awaited = awaited;
                             if !own {
                                 screen.pacer.sent(Instant::now());
+                                screen.next_due = true;
                             } else if switching {
                                 screen.pacer.switched(now);
                             } else {
