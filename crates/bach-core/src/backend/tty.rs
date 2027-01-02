@@ -597,6 +597,7 @@ impl Screen {
             && self.pacer.waits_for_a_frame()
             && !self.pacer.lost()
             && !self.pacer.overdue(now)
+            && !self.pacer.was_refused()
             && self.stages.goes_ahead(resting::one_refresh(self.refresh))
     }
 
@@ -611,7 +612,9 @@ impl Screen {
 
     fn waits_for_apps(&mut self, now: Instant) {
         if self.lent.as_ref().is_some_and(|lent| lent.holds(now)) {
-            self.pacer.put_off(now);
+            if self.sent.is_none() {
+                self.pacer.put_off(now);
+            }
         } else {
             self.lent = None;
         }
@@ -4286,7 +4289,6 @@ impl State {
                     self.tells_presented();
                     self.lock_follows();
                     self.hand_over_drawn(Instant::now());
-                    self.render(index);
                 }
             }
             Said::Unshown { crtc, frame, why } => {
