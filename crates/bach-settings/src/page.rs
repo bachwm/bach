@@ -3,7 +3,7 @@ use std::time::{Duration, Instant};
 
 use bach_theme::{Shade, Theme};
 
-use crate::asked::{self, Change, PERCENTS, Wish};
+use crate::asked::{self, Change, Draft, PERCENTS, Step, Wish};
 use crate::desk::{Stand, Way, dropped};
 use crate::dialog::{About, Dialog};
 use crate::power::{MANAGE, Power, Setting};
@@ -12,6 +12,7 @@ use crate::words::{self, Speech};
 
 const ANSWERED_WITHIN: Duration = Duration::from_secs(2);
 const SECOND: u64 = 1000;
+const COMES_BACK: [&str; 4] = ["screens off", "away", "setting up", "unsure"];
 const STILL: f64 = 5.0;
 const SNAPS: f64 = 12.0;
 pub const ROWS_SHOWN: usize = 8;
@@ -67,6 +68,8 @@ pub enum Spot {
     Turn(Turn),
     Move(Way),
     Main,
+    Discard,
+    Apply,
     Close,
     Keep,
     Back,
@@ -178,7 +181,8 @@ pub struct Page {
     pub held: Option<Held>,
     pub trouble: Option<String>,
     pub is_done: bool,
-    landed: Option<Vec<Stand>>,
+    pub draft: Option<Draft>,
+    told: Option<State>,
     asked: Option<Instant>,
     heard: Option<Instant>,
 }
@@ -206,7 +210,8 @@ impl Default for Page {
             held: None,
             trouble: None,
             is_done: false,
-            landed: None,
+            draft: None,
+            told: None,
             asked: None,
             heard: None,
         }
@@ -226,10 +231,22 @@ impl Page {
         let offered = self.offered();
         let set = self.set();
         self.line = Line::Waiting;
-        self.state = Some(state);
+        let stood = self.told.as_ref().map(asked::desk).unwrap_or_default();
+        let desk = asked::desk(&state);
+        let moved = stood.iter().any(|one| {
+            let monitor = state.monitor(one.id);
+            let waits = monitor.is_some_and(|monitor| {
+                monitor.shows.is_none() && COMES_BACK.contains(&monitor.standing.as_str())
+            });
+            !waits && !desk.contains(one)
+        });
+        self.told = Some(state);
         self.heard = Some(now);
         self.asked = None;
-        self.landed = None;
+        self.lays_the_draft();
+        if self.trial().is_some() || self.set() != set || moved {
+            self.discards();
+        }
         let there = |id: u64| {
             let state = self.state.as_ref()?;
             state.monitor(id).map(|_| id)
@@ -286,7 +303,6 @@ impl Page {
             Some(refused) => {
                 let why = self.speech.refused(&refused);
                 self.asked = None;
-                self.landed = None;
                 match dialog {
                     Some(dialog) => {
                         dialog.sent = false;
@@ -309,9 +325,23 @@ impl Page {
             .is_some_and(|asked| now < asked + ANSWERED_WITHIN)
     }
 
+    fn lays_the_draft(&mut self) {
+        let told = self.told.as_ref();
+        self.state = match &self.draft {
+            Some(draft) => told.map(|told| draft.over(told)),
+            None => told.cloned(),
+        };
+    }
+
+    fn discards(&mut self) {
+        if self.draft.take().is_some() {
+            self.lays_the_draft();
+        }
+    }
+
     fn set(&self) -> Option<(Option<String>, Vec<u64>)> {
         let state = self.state.as_ref()?;
-        let in_use = state.profiles.as_ref()?.in_use.clone();
+        let in_use = state.profiles.as_ref().and_then(|told| told.in_use.clone());
         let mut here: Vec<u64> = state.plugged().map(|(id, _)| id).collect();
         here.sort_unstable();
         Some((in_use, here))
@@ -379,11 +409,6 @@ impl Page {
 
     pub fn desk(&self) -> Vec<Stand> {
         self.state.as_ref().map(asked::desk).unwrap_or_default()
-    }
-
-    pub fn shown(&self, now: Instant) -> Vec<Stand> {
-        let landed = self.landed.clone().filter(|_| self.is_waiting(now));
-        landed.unwrap_or_else(|| self.desk())
     }
 
     pub fn rows(&self, list: List) -> Vec<Row> {
@@ -478,7 +503,7 @@ impl Page {
         })
     }
 
-    fn change(&self, id: u64, wish: Wish) -> Option<Change> {
+    fn change(&self, id: u64, wish: Wish) -> Option<Step> {
         asked::change(self.state.as_ref()?, id, wish)
     }
 
@@ -522,9 +547,16 @@ impl Page {
         self.state.as_ref()?.monitor(self.chosen?)
     }
 
-    fn asks(&mut self, id: u64, wish: Wish, now: Instant) -> Option<Does> {
-        let change = self.change(id, wish)?;
-        self.sends(Does::Change(change), now)
+    fn drafts(&mut self, id: u64, wish: Wish, now: Instant) {
+        if self.is_waiting(now) {
+            return;
+        }
+        let (Some(step), Some(told)) = (self.change(id, wish), &self.told) else {
+            return;
+        };
+        self.draft = self.draft.take().unwrap_or_default().with(step, told);
+        self.trouble = None;
+        self.lays_the_draft();
     }
 
     fn sends(&mut self, does: Does, now: Instant) -> Option<Does> {
@@ -614,7 +646,10 @@ impl Page {
                         self.sets = Some((setting, value));
                         None
                     }
-                    Act::Wish(wish) => self.asks(self.chosen?, wish, now),
+                    Act::Wish(wish) => {
+                        self.drafts(self.chosen?, wish, now);
+                        None
+                    }
                     Act::Use(_) if row.on => None,
                     Act::Use(name) => {
                         let trial = self.trial();
@@ -631,7 +666,19 @@ impl Page {
             }
             Spot::Lit(_) | Spot::Turn(_) | Spot::Move(_) | Spot::Main => {
                 let wish = self.wish(spot).filter(|_| self.can(spot))?;
-                self.asks(self.chosen?, wish, now)
+                self.drafts(self.chosen?, wish, now);
+                None
+            }
+            Spot::Discard => {
+                self.discards();
+                self.trouble = None;
+                self.focus = None;
+                None
+            }
+            Spot::Apply => {
+                let lines = self.draft.as_ref()?.lines.clone();
+                let saw = self.trial();
+                self.sends(Does::Change(Change { saw, lines }), now)
             }
             Spot::Close => {
                 self.is_done = true;
@@ -739,6 +786,9 @@ impl Page {
             self.shuts();
             return None;
         }
+        if self.trial().is_none() {
+            self.focus = None;
+        }
         self.trial().map(Does::Revert)
     }
 
@@ -769,13 +819,13 @@ impl Page {
         Some(dropped(&drag.desk, drag.id, to, snap))
     }
 
-    pub fn drops(&mut self, unit: f64, now: Instant) -> Option<Does> {
-        let landed = self.lands(unit);
-        let drag = self.drag.take().filter(|drag| drag.moving)?;
-        let ((x, y), snap) = drag.to(unit)?;
-        let asks = self.asks(drag.id, Wish::Drop { x, y, snap }, now)?;
-        self.landed = landed;
-        Some(asks)
+    pub fn drops(&mut self, unit: f64, now: Instant) {
+        let drag = self.drag.take().filter(|drag| drag.moving);
+        if let Some(drag) = drag
+            && let Some(((x, y), snap)) = drag.to(unit)
+        {
+            self.drafts(drag.id, Wish::Drop { x, y, snap }, now);
+        }
     }
 }
 

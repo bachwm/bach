@@ -1,5 +1,5 @@
 use crate::desk::{self, Stand, Way};
-use crate::told::{Mode, Monitor, State, Turn, on_the_desk};
+use crate::told::{From, Main, Mode, Monitor, Setting, Shows, State, Turn, on_the_desk};
 
 pub const PERCENTS: [u32; 9] = [100, 125, 150, 175, 200, 225, 250, 275, 300];
 
@@ -19,6 +19,190 @@ pub enum Wish {
 pub struct Change {
     pub saw: Option<u64>,
     pub lines: Vec<String>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Step {
+    pub lines: Vec<String>,
+    pub desk: Vec<Stand>,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Draft {
+    pub lines: Vec<String>,
+    desk: Vec<Stand>,
+}
+
+fn parts(line: &str) -> Option<(u64, &str, &str)> {
+    let (id, setting) = line.strip_prefix("monitor ")?.split_once(' ')?;
+    let (kind, value) = setting.split_once(' ')?;
+    Some((id.parse().ok()?, kind, value))
+}
+
+fn replaces(new: &str, old: &str) -> bool {
+    let (Some((id, kind, _)), Some((other, known, _))) = (parts(new), parts(old)) else {
+        return false;
+    };
+    kind == known && (id == other || kind == "main")
+}
+
+fn is_so(state: &State, line: &str) -> bool {
+    let Some((id, kind, value)) = parts(line) else {
+        return false;
+    };
+    let Some(monitor) = state.monitor(id) else {
+        return false;
+    };
+    let shows = |is: &dyn Fn(Shows) -> bool| match monitor.shows {
+        Some(shows) => is(shows),
+        None => monitor.setting(kind).is_some_and(|set| set.value == value),
+    };
+    match kind {
+        "mode" => shows(&|shows| mode_written(shows.mode) == value),
+        "scale" => shows(&|shows| scale_written(shows.percent) == value),
+        "turned" => shows(&|shows| shows.turn.word() == value),
+        "mirror" if value == "none" && !wants_its_own(monitor) => false,
+        "mirror" => shows(&|shows| shows.mirrors == value.parse().ok()),
+        "screen" => monitor.is_off() == (value == "off"),
+        "main" => state.main.is_some_and(|main| main.chosen && main.id == id),
+        _ => false,
+    }
+}
+
+impl Draft {
+    pub fn with(&self, step: Step, told: &State) -> Option<Draft> {
+        let stays = |line: &&String| !step.lines.iter().any(|new| replaces(new, line));
+        let mut lines: Vec<String> = self.lines.iter().filter(stays).cloned().collect();
+        lines.extend(step.lines);
+        let stands = |id: u64| step.desk.iter().any(|one| one.id == id);
+        lines.retain(|line| {
+            let dark = parts(line).is_some_and(|(id, kind, _)| kind == "main" && !stands(id));
+            !dark && !is_so(told, line)
+        });
+        let mut draft = Draft {
+            lines,
+            desk: step.desk,
+        };
+        let corners = |state: &State| -> Vec<(u64, i64, i64)> {
+            let desk = desk(state);
+            desk.iter().map(|one| (one.id, one.x, one.y)).collect()
+        };
+        let after = draft.over(told);
+        let same = if is_placed(told) {
+            desk(&after) == desk(told)
+        } else {
+            corners(&after) == corners(told)
+        };
+        if same {
+            let moves = |line: &String| parts(line).is_some_and(|(_, kind, _)| kind == "position");
+            draft.lines.retain(|line| !moves(line));
+        }
+        (!draft.lines.is_empty()).then_some(draft)
+    }
+
+    pub fn over(&self, told: &State) -> State {
+        let mut state = told.clone();
+        for (id, kind, value) in self.lines.iter().filter_map(|line| parts(line)) {
+            let copied = value.parse().ok().filter(|_| kind == "mirror");
+            let copied = copied.and_then(|copied| told.monitor(copied));
+            if kind == "main" {
+                state.main = Some(Main { id, chosen: true });
+            }
+            if let Some(monitor) = state.monitor_mut(id) {
+                let value = copied.map_or(value, |copied| &copied.name).to_owned();
+                monitor.settings.retain(|setting| setting.kind != kind);
+                monitor.settings.push(Setting {
+                    kind: kind.to_owned(),
+                    value,
+                    from: From::Trial,
+                });
+            }
+        }
+        for monitor in &mut state.monitors {
+            wears_its_settings(monitor, &self.desk);
+        }
+        let copies: Vec<(u64, u64)> = state
+            .plugged()
+            .filter_map(|(id, _)| Some((id, copied_by(&state, id)?)))
+            .collect();
+        for (id, copied) in copies {
+            if let Some(shows) = state.shows_mut(id) {
+                shows.mirrors = Some(copied);
+            }
+        }
+        for one in desk::in_the_corner(self.desk.clone()) {
+            if let Some(shows) = state.shows_mut(one.id) {
+                (shows.x, shows.y) = (one.x, one.y);
+            }
+        }
+        state
+    }
+}
+
+fn remembers_what_it_showed(monitor: &mut Monitor, shows: Shows) {
+    for (kind, value) in [
+        ("mode", mode_written(shows.mode)),
+        ("scale", scale_written(shows.percent)),
+        ("turned", shows.turn.word().to_owned()),
+    ] {
+        if monitor.setting(kind).is_none() {
+            monitor.settings.push(Setting {
+                kind: kind.to_owned(),
+                value,
+                from: From::Guess,
+            });
+        }
+    }
+}
+
+fn wears_its_settings(monitor: &mut Monitor, desk: &[Stand]) {
+    let drafted = |kind: &str| {
+        let setting = monitor.setting(kind)?;
+        (setting.from == From::Trial).then_some(setting.value.as_str())
+    };
+    let wants = wanted(monitor);
+    let shows = match drafted("screen") {
+        Some("off") => None,
+        Some(_) => wants.map(|(mode, percent, turn)| {
+            let stand = desk.iter().find(|one| Some(one.id) == monitor.id);
+            let fits = |percent: &u32| {
+                let size = on_the_desk(mode, *percent, turn);
+                stand.is_some_and(|one| (one.width, one.height) == size)
+            };
+            let percent = percent.or_else(|| PERCENTS.into_iter().find(fits));
+            Shows {
+                mode,
+                percent: percent.unwrap_or(100),
+                turn,
+                x: 0,
+                y: 0,
+                mirrors: None,
+            }
+        }),
+        None => monitor.shows.map(|mut shows| {
+            shows.mirrors = shows.mirrors.filter(|_| drafted("mirror").is_none());
+            if let Some((mode, percent, turn)) = wants {
+                if drafted("mode").is_some() {
+                    shows.mode = mode;
+                }
+                if drafted("turned").is_some() {
+                    shows.turn = turn;
+                }
+                if drafted("scale").is_some() {
+                    shows.percent = percent.unwrap_or(shows.percent);
+                }
+            }
+            shows
+        }),
+    };
+    let standing = drafted("screen").map(|lit| if lit == "off" { "switched off" } else { "lit" });
+    if let Some(before) = monitor.on_the_desk() {
+        remembers_what_it_showed(monitor, before);
+    }
+    monitor.shows = shows;
+    if let Some(standing) = standing {
+        standing.clone_into(&mut monitor.standing);
+    }
 }
 
 impl Change {
@@ -141,9 +325,13 @@ fn places(state: &State, desk: impl IntoIterator<Item = Stand>) -> impl Iterator
     })
 }
 
-fn sizes_it_may_have(monitor: &Monitor) -> Option<Vec<(i64, i64)>> {
+fn wanted(monitor: &Monitor) -> Option<(Mode, Option<u32>, Turn)> {
     let value = |kind: &str| Some(monitor.setting(kind)?.value.as_str());
     let asked = value("mode").and_then(|mode| {
+        let exact = |known: &&Mode| mode_written(**known) == mode;
+        if let Some(exact) = monitor.modes.iter().find(exact) {
+            return Some(*exact);
+        }
         let size = mode.split_once('@').map_or(mode, |(size, _)| size);
         let (width, height) = size.split_once('x')?;
         let size = (width.parse().ok()?, height.parse().ok()?);
@@ -158,6 +346,11 @@ fn sizes_it_may_have(monitor: &Monitor) -> Option<Vec<(i64, i64)>> {
             .into_iter()
             .find(|percent| scale_written(*percent) == scale)
     });
+    Some((mode, known, turn))
+}
+
+fn sizes_it_may_have(monitor: &Monitor) -> Option<Vec<(i64, i64)>> {
+    let (mode, known, turn) = wanted(monitor)?;
     let percents = known.map_or_else(|| PERCENTS.to_vec(), |known| vec![known]);
     Some(
         percents
@@ -179,13 +372,14 @@ fn wants_its_own(monitor: &Monitor) -> bool {
         .is_none_or(|mirror| mirror.value == "none")
 }
 
-fn will_copy(state: &State, id: u64) -> bool {
-    state.monitor(id).is_some_and(|monitor| {
-        state.plugged().any(|(other, copied)| {
-            let stands = other != id && copied.on_the_desk().is_some();
-            stands && wants_its_own(copied) && asks_to_copy(monitor, copied)
-        })
-    })
+fn copied_by(state: &State, id: u64) -> Option<u64> {
+    let monitor = state.monitor(id)?;
+    let mut others = state.plugged();
+    let copied = others.find(|(other, copied)| {
+        let stands = *other != id && copied.on_the_desk().is_some();
+        stands && wants_its_own(copied) && asks_to_copy(monitor, copied)
+    });
+    copied.map(|(other, _)| other)
 }
 
 fn back_on_the_desk(state: &State, id: u64, may_be_copied: bool) -> Option<Vec<Stand>> {
@@ -223,11 +417,15 @@ fn back_on_the_desk(state: &State, id: u64, may_be_copied: bool) -> Option<Vec<S
     Some(all)
 }
 
+fn mode_written(mode: Mode) -> String {
+    format!("{}x{}@{}", mode.width, mode.height, rate(mode.mhz))
+}
+
 fn scale_written(percent: u32) -> String {
     rate(percent / 100 * 1000 + percent % 100 * 10)
 }
 
-pub fn change(state: &State, id: u64, wish: Wish) -> Option<Change> {
+pub fn change(state: &State, id: u64, wish: Wish) -> Option<Step> {
     let monitor = state.monitor(id)?;
     let shows = monitor.shows;
     let stands = monitor.on_the_desk();
@@ -240,8 +438,7 @@ pub fn change(state: &State, id: u64, wish: Wish) -> Option<Change> {
             if shows.is_some_and(|shows| shows.mode == mode) || !monitor.modes.contains(&mode) {
                 return None;
             }
-            let (width, height) = mode.size();
-            lines.push(of(format!("mode {width}x{height}@{}", rate(mode.mhz))));
+            lines.push(of(format!("mode {}", mode_written(mode))));
             after = stands
                 .map(|shows| desk::resized(&now, id, on_the_desk(mode, shows.percent, shows.turn)));
         }
@@ -282,7 +479,7 @@ pub fn change(state: &State, id: u64, wish: Wish) -> Option<Change> {
                 return None;
             }
             lines.push(of("screen on".to_owned()));
-            if !will_copy(state, id) {
+            if copied_by(state, id).is_none() {
                 after = back_on_the_desk(state, id, wants_its_own(monitor));
             }
         }
@@ -300,16 +497,22 @@ pub fn change(state: &State, id: u64, wish: Wish) -> Option<Change> {
             }
             lines.push(of("main yes".to_owned()));
         }
-        Wish::Move(way) => lines.extend(places(state, desk::moved(&now, id, way)?)),
+        Wish::Move(way) => {
+            let moved = desk::moved(&now, id, way)?;
+            lines.extend(places(state, moved.clone()));
+            return Some(Step { lines, desk: moved });
+        }
         Wish::Drop { x, y, snap } => {
             stands?;
             let after = desk::dropped(&now, id, (x, y), snap);
             if after == now {
                 return None;
             }
-            lines.extend(places(state, after));
+            lines.extend(places(state, after.clone()));
+            return Some(Step { lines, desk: after });
         }
     }
+    let stand = after.clone().unwrap_or_else(|| now.clone());
     if let Some(after) = after.filter(|after| is_placed(state) && desk::is_sound(after)) {
         let gone: Vec<Stand> = now
             .into_iter()
@@ -317,10 +520,7 @@ pub fn change(state: &State, id: u64, wish: Wish) -> Option<Change> {
             .collect();
         lines.extend(places(state, after.into_iter().chain(gone)));
     }
-    Some(Change {
-        saw: state.trial.map(|trial| trial.number),
-        lines,
-    })
+    Some(Step { lines, desk: stand })
 }
 
 #[cfg(test)]
