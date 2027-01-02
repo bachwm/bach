@@ -23,6 +23,7 @@ mod rights;
 mod scan;
 mod showing;
 pub mod stage;
+mod stages;
 mod switching;
 #[cfg(test)]
 pub(crate) mod test_bus;

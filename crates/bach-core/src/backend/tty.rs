@@ -82,6 +82,7 @@ use crate::backend::remode::{self, Lit, Outcome};
 use crate::backend::rights::{self, MemoryFiles};
 use crate::backend::scan;
 use crate::backend::showing::{self, Facts, Said};
+use crate::backend::stages::Stages;
 use crate::backend::switching::{Back, Switching};
 use crate::backend::timelines::Timelines;
 use crate::backend::trial;
@@ -439,6 +440,7 @@ struct Screen {
     awaited: Option<wayland::Awaited>,
     rest: Resting<Rc<Scenery>>,
     sent: Option<u64>,
+    stages: Stages,
 }
 
 #[derive(Debug, PartialEq)]
@@ -566,6 +568,7 @@ impl Screen {
             sight: flip::Sight::default(),
             rest: Resting::default(),
             sent: None,
+            stages: Stages::default(),
         }
     }
 
@@ -1602,6 +1605,8 @@ impl Card {
         let Some(screen) = self.screens.get_mut(index) else {
             return Ok(());
         };
+        let since = Instant::now();
+        screen.stages.is_drawn(since);
         let taken = match &mut screen.surface {
             Buffers::CarriedFromTheCard(carried) => {
                 let gl = self.gpu.as_mut().and_then(|gpu| gpu.gl.as_mut());
@@ -1615,6 +1620,7 @@ impl Card {
             Buffers::Rows(_) | Buffers::Gbm(_) => return Ok(()),
         };
         let (rows, changed) = taken?;
+        screen.stages.is_read(since, Instant::now());
         let mut besides = self.besides.iter();
         let beside = besides
             .find(|beside| beside.id == screen.card)
@@ -4244,6 +4250,9 @@ impl State {
                 if let Some(index) = self.card.screens.iter().position(shown) {
                     if let Some(screen) = self.card.screens.get_mut(index) {
                         screen.sent = None;
+                        if let Some(at) = at {
+                            screen.stages.is_heard(at, monotonic());
+                        }
                     }
                     self.card.seen(index, sequence, at);
                     self.tells_presented();
@@ -4270,6 +4279,8 @@ impl State {
             }
             Said::Back { crtc, rows } => {
                 if let Some(screen) = self.card.screens.iter_mut().find(|screen| on(crtc)(screen)) {
+                    let refresh = resting::one_refresh(screen.refresh);
+                    screen.stages.is_carried(now, refresh);
                     screen.surface.back(rows);
                 }
             }
@@ -4794,6 +4805,7 @@ impl State {
         };
         let timed = matches!(screen.surface, Buffers::Gbm(_)) && screen.surface.flips();
         screen.begun = timed.then_some(strain::Begun::at(now));
+        screen.stages.begins(now);
         let mut drawn = draw(
             screen,
             cpu,
@@ -5972,6 +5984,7 @@ impl State {
                     shows_locked: screen.shows_locked,
                     bared_frames: screen.bared_frames,
                     mark: screen.sight.mark(),
+                    stages: screen.stages.told(),
                     captured: self
                         .card
                         .place(screen)
