@@ -1,6 +1,6 @@
 use bach_model::{
-    Contract, Failure, GuardLook, LockAct, LockCommand, LockRules, LockStanding, LockStart, Locker,
-    NotTaken, Run, Time, Who, Yes,
+    Failure, GuardLook, LockAct, LockCommand, LockRules, LockStanding, LockStart, Locker, NotTaken,
+    Run, Time, Who, Yes,
 };
 use proptest::prelude::*;
 
@@ -28,7 +28,7 @@ pub enum Turn {
     Leaves,
     Key,
     Emergency,
-    Take(Option<Contract>),
+    Take(bool),
     Sleeps,
     Woke,
     Away(bool),
@@ -43,26 +43,17 @@ pub enum Turn {
     StarterGone,
 }
 
-fn contract() -> impl Strategy<Value = Contract> {
-    prop_oneof![Just(Contract::Guarded), Just(Contract::Plain)]
-}
-
 fn command() -> impl Strategy<Value = LockCommand> {
     let name = prop_oneof![Just("one"), Just("two")];
-    (name, contract()).prop_map(|(name, contract)| LockCommand {
+    name.prop_map(|name| LockCommand {
         command: vec![name.to_string()],
-        contract,
     })
 }
 
 pub fn rules() -> impl Strategy<Value = LockRules> {
     let restarts = prop_oneof![9 => 0..7usize, 1 => Just(20)];
     let program = proptest::option::weighted(0.75, command());
-    (program, any::<bool>(), restarts).prop_map(|(program, fallback, restarts)| LockRules {
-        program,
-        fallback,
-        restarts,
-    })
+    (program, restarts).prop_map(|(program, restarts)| LockRules { program, restarts })
 }
 
 pub fn turn() -> impl Strategy<Value = Turn> {
@@ -93,7 +84,7 @@ pub fn turn() -> impl Strategy<Value = Turn> {
         1 => Just(Turn::Leaves),
         3 => Just(Turn::Key),
         2 => Just(Turn::Emergency),
-        2 => proptest::option::of(contract()).prop_map(Turn::Take),
+        2 => any::<bool>().prop_map(Turn::Take),
         3 => Just(Turn::Sleeps),
         4 => Just(Turn::Woke),
         2 => any::<bool>().prop_map(Turn::Away),
@@ -137,7 +128,7 @@ pub struct World {
     gone: Vec<Run>,
     opens: Option<Opens>,
     start: LockStart,
-    taken: Option<Contract>,
+    taken: bool,
     used: usize,
     fails: usize,
     blames: Option<Failure>,
@@ -166,7 +157,7 @@ impl World {
             gone: Vec::new(),
             opens: None,
             start: LockStart::First,
-            taken: None,
+            taken: false,
             used: 0,
             fails: 0,
             blames: None,
@@ -289,7 +280,7 @@ impl World {
         if !self.locked {
             return;
         }
-        for by_hand in [None, Some(Contract::Guarded), Some(Contract::Plain)] {
+        for by_hand in [false, true] {
             let mut world = self.clone();
             let before = world.program.map(|(run, _)| run);
             if world.take(by_hand) {
@@ -298,7 +289,7 @@ impl World {
                     Some((run, _)) if Some(run) != before => world.the_program_opens(),
                     program => world.fault(format!("take {by_hand:?} left {program:?}")),
                 }
-            } else if by_hand == Some(Contract::Plain) {
+            } else if by_hand {
                 world.fault("no way back in".to_string());
             }
             self.faults.extend(world.faults);
@@ -314,7 +305,7 @@ impl World {
     fn the_program_opens(&mut self) {
         self.asks();
         match self.program {
-            Some((_, who)) if who.contract() == Contract::Plain => self.yes(Said::Program, false),
+            Some((_, Who::ByHand)) => self.yes(Said::Program, false),
             _ => self.yes(Said::Right, false),
         }
         self.check();
@@ -356,7 +347,7 @@ impl World {
         let was = self.locked;
         if !was && self.settings.is_some() {
             self.locked = true;
-            self.anew(LockStart::First, None);
+            self.anew(LockStart::First, false);
         }
         let acts = self.locker.lock(self.now);
         if was && !acts.is_empty() {
@@ -365,7 +356,7 @@ impl World {
         self.carry_out(acts);
     }
 
-    fn anew(&mut self, start: LockStart, taken: Option<Contract>) {
+    fn anew(&mut self, start: LockStart, taken: bool) {
         self.under = self.settings.clone();
         self.forget_who_is_not_named();
         self.start = start;
@@ -380,9 +371,9 @@ impl World {
             && self.locker.asks(run, self.now)
         {
             match who {
-                Who::Named(_) => self.note(program_of(self.under.as_ref()).as_ref(), false),
+                Who::Named => self.note(program_of(self.under.as_ref()).as_ref(), false),
                 Who::Own => self.own = true,
-                Who::ByHand(_) => {}
+                Who::ByHand => {}
             }
         }
     }
@@ -408,7 +399,7 @@ impl World {
         }
     }
 
-    fn take(&mut self, by_hand: Option<Contract>) -> bool {
+    fn take(&mut self, by_hand: bool) -> bool {
         let before = self.locker.clone();
         match self.locker.take(by_hand, self.now) {
             Ok(acts) => {
@@ -423,12 +414,11 @@ impl World {
                 if self.locker != before {
                     self.fault(format!("a refused take changed something: {refused:?}"));
                 }
-                let plain = by_hand == Some(Contract::Plain);
                 let right = match refused {
                     NotTaken::Open => !self.locked,
-                    NotTaken::NoStarter => !self.starter && !plain,
+                    NotTaken::NoStarter => !self.starter && !by_hand,
                     NotTaken::NobodyToStart => {
-                        by_hand.is_none() && self.settings.is_none() && !self.own_works()
+                        !by_hand && self.settings.is_none() && !self.own_works()
                     }
                 };
                 if !right {
@@ -441,7 +431,7 @@ impl World {
 
     fn sleep(&mut self, begins: bool) {
         let was = self.program;
-        let goes = was.is_some_and(|(_, who)| who.contract() == Contract::Plain || self.keyed)
+        let goes = was.is_some_and(|(_, who)| who == Who::ByHand || self.keyed)
             || matches!(self.opens, Some(Opens::Program(..)));
         if goes {
             self.start = LockStart::AfterSleep;
@@ -492,7 +482,10 @@ impl World {
         let here = self.locked && !self.asleep && !self.away;
         let holds = matches!(
             self.locker.standing(),
-            LockStanding::Held { who, .. } if who.contract() == Contract::Plain
+            LockStanding::Held {
+                who: Who::ByHand,
+                ..
+            }
         );
         let opens = match said {
             Said::Right if here => self.guard.map(|_| Opens::Guard),
@@ -569,8 +562,8 @@ impl World {
 
     fn failed(&mut self, who: Who, failure: Failure) {
         match (who, failure) {
-            (Who::Named(_), Failure::Gone) => self.fails += 1,
-            (Who::Named(_), Failure::Misfit) => {
+            (Who::Named, Failure::Gone) => self.fails += 1,
+            (Who::Named, Failure::Misfit) => {
                 self.note(program_of(self.under.as_ref()).as_ref(), true);
             }
             (Who::Own, Failure::Misfit) => self.own = false,
@@ -601,11 +594,10 @@ impl World {
         if !self.locked {
             self.fault(format!("{who:?} started for an open session"));
         }
-        if !self.starter && who != Who::ByHand(Contract::Plain) {
+        if !self.starter && who != Who::ByHand {
             self.fault(format!("{who:?} started without the starter"));
         }
-        let guarded = who.contract() == Contract::Guarded;
-        if self.asleep && !(guarded && self.start == LockStart::First) {
+        if self.asleep && self.start != LockStart::First {
             self.fault(format!("{who:?} started before the wake-up"));
         }
         self.choice(who);
@@ -617,7 +609,7 @@ impl World {
         }
         self.start = LockStart::Again;
         self.keyed = false;
-        if guarded && self.guard.is_none() {
+        if who != Who::ByHand && self.guard.is_none() {
             self.fault("a guarded program without a guard".to_string());
         }
     }
@@ -628,19 +620,17 @@ impl World {
 
     fn choice(&mut self, who: Who) {
         let under = self.under.as_ref();
-        let named = program_of(under).map(|program| program.contract);
-        let ours_may = self.own_works()
-            && under.is_none_or(|under| named != Some(Contract::Plain) || under.fallback);
-        let ours_is_named = under.is_some() && named.is_none();
+        let named = program_of(under).is_some();
+        let ours_is_named = under.is_some() && !named;
         let used_after_it = self.used + usize::from(self.start == LockStart::Again);
         let last = used_after_it > 0 && used_after_it == self.restarts();
         let its_turn = last || self.fails >= 2 || under.is_none() || !self.fits(under);
-        let by_hand = self.taken.filter(|_| self.start == LockStart::Taken);
+        let by_hand = self.taken && self.start == LockStart::Taken;
         let right = match who {
-            Who::ByHand(contract) => by_hand == Some(contract),
-            _ if by_hand.is_some() => false,
-            Who::Own => ours_is_named || ours_may && its_turn,
-            Who::Named(contract) => named == Some(contract) && !(ours_may && its_turn),
+            Who::ByHand => by_hand,
+            _ if by_hand => false,
+            Who::Own => ours_is_named || self.own_works() && its_turn,
+            Who::Named => named && !(self.own_works() && its_turn),
         };
         if !right {
             self.fault(format!(
@@ -685,8 +675,6 @@ impl World {
         self.guard_starts = true;
         self.guard_checks = true;
         self.under = None;
-        self.misfits
-            .retain(|known| known.contract != Contract::Plain);
         self.forget_who_is_not_named();
     }
 

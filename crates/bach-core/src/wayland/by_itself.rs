@@ -67,7 +67,11 @@ fn the_session_locks_after_five_minutes_without_use_or_as_many_as_the_settings_s
             1
         );
         bench.is_unused(10 * last, 30);
-        assert_eq!(bench.started(), 1, "a locked session is not locked again");
+        assert_eq!(
+            bench.came().len(),
+            1,
+            "a locked session is not locked again"
+        );
     }
 }
 
@@ -92,7 +96,7 @@ fn the_session_locks_before_the_screens_go_dark() {
     assert!(!bench.app_hears_keys());
     assert_eq!(bench.says("the session is locked: the screens go off"), 1);
     bench.goes_dark(20);
-    assert_eq!(bench.started(), 1);
+    assert_eq!(bench.came().len(), 1);
 }
 
 #[test]
@@ -168,9 +172,9 @@ fn bach_holds_the_lock_from_its_start_until_the_opening() {
     assert!(!bench.life.holds_the_lock());
     bench.is_unused(5 * MINUTE, 10);
     assert!(bench.life.holds_the_lock());
-    let locker = bench.holds(0, 20);
+    let _locker = bench.holds(0, 20);
     assert!(bench.life.holds_the_lock());
-    bench.opened_by(locker, 30);
+    bench.opened(30);
     assert!(!bench.life.holds_the_lock());
 }
 
@@ -213,7 +217,7 @@ fn loginds_word_locks_and_its_other_word_opens_nothing() {
     assert_eq!(bench.server.locked_by(), Some(LockedBy::Bach));
     assert_eq!(bench.says("the session is locked: logind asked for it"), 1);
     bench.logind_says(Word::Lock, 20);
-    assert_eq!(bench.started(), 1);
+    assert_eq!(bench.came().len(), 1);
     for ms in [30, 40, 50] {
         bench.logind_says(Word::Unlock, ms);
         assert!(bench.server.locked());

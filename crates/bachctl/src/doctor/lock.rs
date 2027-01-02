@@ -1,7 +1,7 @@
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 
-use bach_config::{Command, Lock, LockContract, Locking};
+use bach_config::{Command, Lock, Locking};
 use bach_status::{
     About, Line, LockProgram, LockState, LockStatus, NO_LOCK_LINE, NoLock, OWN_LOCK, OfTheLock,
     Prepared, Status, Unheard, WayBack,
@@ -16,7 +16,6 @@ const SERVICES: [&str; 2] = ["/etc/pam.d", "/usr/lib/pam.d"];
 pub const SERVICE: &str = "bach-lock";
 const GUARD: &str = "bach-guard";
 const OUR_LOCK: &str = "bach-lock";
-const NEED_A_SERVICE: [&str; 2] = ["swaylock", "gtklock"];
 const HYPRLOCK: &str = "hyprlock";
 const LOCK_PROGRAMS: [&str; 3] = [HYPRLOCK, "swaylock", "gtklock"];
 const HYPRIDLE: &str = "hypridle";
@@ -34,10 +33,8 @@ const READ_AGAIN: &str = "run bachctl config reload and then this check again; t
 const FILE_IS_BROKEN: &str = "config.kdl cannot be used, so Bach goes by the settings for the lock that it had before; bachctl status shows them, and this check is about those";
 const NO_APP_HOLDS: &str = "no app can hold it off";
 const TAKE_IT_OUT: &str = "take that program out of your session if Bach shall hear them";
-const HYPRLOCK_MAY_CRASH: &str = "whether hyprlock works with its settings: in Bach it can crash before it locks when `path = screenshot` or one of its fades is on";
 pub const LOOKS_AGAIN: &str = "repair that, then run bachctl lock check, and Bach looks again; a file of its own that it could not use when it started counts only after you log out and in again";
 const MAY_BE_OLD: &str = "what Bach found when it last asked, which may be repaired by now";
-const NOT_LOOKED_AT: &str = "its lock program checks the password by itself, so Bach cannot ask it, and nobody looked whether it is installed";
 const LOG_IN_ANEW: &str = "log out and in again, because Bach takes this file only when it starts";
 
 pub struct Lack {
@@ -148,13 +145,6 @@ fn lack_in(machine: &Machine, folder: &Path, what: &str, name: &str) -> Option<L
     })
 }
 
-fn ours_may_come(lock: &Lock) -> bool {
-    match lock.contract {
-        LockContract::Guarded => true,
-        LockContract::Plain => lock.fallback && lock.restarts != Some(0),
-    }
-}
-
 #[derive(Clone, Copy)]
 enum Basis {
     Bach { saved_too: bool },
@@ -177,7 +167,7 @@ struct Ours {
 }
 
 impl Ours {
-    fn on(machine: &Machine, lock: &Lock, basis: Basis) -> Ours {
+    fn on(machine: &Machine, basis: Basis) -> Ours {
         let folder = folder_of_bach(machine, basis);
         let beside = |what, name| lack_in(machine, folder.as_ref()?, what, name);
         let service = (!has_service(machine, SERVICE)).then(|| Lack {
@@ -185,8 +175,7 @@ impl Ours {
             fix: machine.mends("sudo install -Dm644 share/pam.d/bach-lock /etc/pam.d/bach-lock"),
         });
         let guard = beside("Bach's password guard", GUARD);
-        let asked = ours_may_come(lock).then(|| account::lack_of(machine));
-        let (account, unknown) = match asked.unwrap_or(Ok(None)) {
+        let (account, unknown) = match account::lack_of(machine) {
             Ok(lack) => (lack, None),
             Err(why) => (None, Some(why)),
         };
@@ -206,24 +195,16 @@ impl Ours {
         lacks.next().or(self.lack_of_the_lock)
     }
 
-    fn takes_the_place(&self, lock: &Lock) -> bool {
-        ours_may_come(lock)
-            && !self.unseen
+    fn takes_the_place(&self) -> bool {
+        !self.unseen
             && !self.failed
             && self.lacks_of_the_guard.is_empty()
             && self.lack_of_the_lock.is_none()
     }
 
     fn left_out(self, lock: &Lock) -> Vec<Finding> {
-        if !ours_may_come(lock) {
-            return Vec::new();
-        }
-        let mut needed = Vec::new();
+        let mut needed = self.lacks_of_the_guard;
         let mut to_stand_in = Vec::new();
-        match lock.contract {
-            LockContract::Guarded => needed.extend(self.lacks_of_the_guard),
-            LockContract::Plain => to_stand_in.extend(self.lacks_of_the_guard),
-        }
         match &lock.program {
             None => needed.extend(self.lack_of_the_lock),
             Some(_) => to_stand_in.extend(self.lack_of_the_lock),
@@ -256,28 +237,19 @@ impl Ours {
     }
 }
 
-fn of_the_program(machine: &Machine, lock: &Lock, program: &str, ours: &Ours) -> Option<Finding> {
-    if machine.program(program).is_none() {
-        let missing = format!("the lock program `{program}` is not installed");
-        let finding = match ours.takes_the_place(lock) {
-            true if ours.unasked => Finding::warning(told!(
-                "{missing}, and whether Bach's own lock can take its place is not known"
-            )),
-            true => Finding::warning(told!("{missing}, so Bach's own lock takes its place")),
-            false => Finding::problem(told!("{missing}, so a locked session could not be opened")),
-        };
-        return Some(finding.fixed_by("install it, or name another one in the `lock` block"));
+fn of_the_program(machine: &Machine, program: &str, ours: &Ours) -> Option<Finding> {
+    if machine.program(program).is_some() {
+        return None;
     }
-    let name = last_part(program);
-    let lacks_its_service = lock.contract == LockContract::Plain
-        && NEED_A_SERVICE.contains(&name)
-        && !has_service(machine, name);
-    lacks_its_service.then(|| {
-        Finding::problem(told!(
-            "{name} cannot check a password: there is no /etc/pam.d/{name}, so a locked session could not be opened"
-        ))
-        .fixed_by(format!("install the package `{name}` anew, which brings the file"))
-    })
+    let missing = format!("the lock program `{program}` is not installed");
+    let finding = match ours.takes_the_place() {
+        true if ours.unasked => Finding::warning(told!(
+            "{missing}, and whether Bach's own lock can take its place is not known"
+        )),
+        true => Finding::warning(told!("{missing}, so Bach's own lock takes its place")),
+        false => Finding::problem(told!("{missing}, so a locked session could not be opened")),
+    };
+    Some(finding.fixed_by("install it, or name another one in the `lock` block"))
 }
 
 fn when(lock: &Lock) -> String {
@@ -366,7 +338,7 @@ impl By {
             Locking::Unsaid if basis.is_bach() => {
                 why_no_lock(machine).map_or(By::Unasked, |why| By::NotByItself(why.clone()))
             }
-            Locking::Unsaid => Ours::on(machine, &Lock::default(), basis)
+            Locking::Unsaid => Ours::on(machine, basis)
                 .first_lack()
                 .map_or(By::Unasked, |lack| {
                     By::NotByItself(NoLock::Because(lack.what))
@@ -413,8 +385,8 @@ fn name_of(command: &str) -> &str {
 
 fn named(machine: &Machine, lock: &Lock, basis: Basis) -> Vec<Finding> {
     let program = lock.program.as_ref().map(|named| named.program.as_str());
-    let ours = Ours::on(machine, lock, basis);
-    let lacks = program.and_then(|program| of_the_program(machine, lock, program, &ours));
+    let ours = Ours::on(machine, basis);
+    let lacks = program.and_then(|program| of_the_program(machine, program, &ours));
     let is_used = lacks.is_none();
     let mut findings: Vec<Finding> = lacks.into_iter().chain(ours.left_out(lock)).collect();
     let sure = |finding: &Finding| [Verdict::Fine, Verdict::Warning].contains(&finding.verdict);
@@ -422,9 +394,6 @@ fn named(machine: &Machine, lock: &Lock, basis: Basis) -> Vec<Finding> {
     let told = basis.is_bach() && speaks_for_itself(machine);
     if !told && is_used && findings.iter().all(sure) {
         findings.insert(0, used.finding());
-    }
-    if is_used && program.is_some_and(|program| last_part(program) == HYPRLOCK) {
-        findings.push(Finding::not_checked(HYPRLOCK_MAY_CRASH));
     }
     findings
 }
@@ -500,7 +469,7 @@ fn not_ours(machine: &Machine, files: &Files, why: &NoLock, basis: Basis) -> Fin
     if *why == NoLock::NotDecided {
         return Finding::not_checked(says);
     }
-    let lack = Ours::on(machine, &Lock::default(), basis).first_lack();
+    let lack = Ours::on(machine, basis).first_lack();
     Finding::warning(says).fixed_by(lack.map_or_else(|| LOOKS_AGAIN.to_string(), |lack| lack.fix))
 }
 
@@ -609,11 +578,6 @@ pub enum NoCheck {
 pub fn asked(machine: &Machine) -> Result<String, NoCheck> {
     let who = machine.lock_asked().map_err(NoCheck::NotKnown)?;
     match Told::by(machine) {
-        Told::Says(Locking::With(lock))
-            if lock.contract == LockContract::Plain && machine.hidden().is_some() =>
-        {
-            Err(NoCheck::NotKnown(NOT_LOOKED_AT.to_string()))
-        }
         Told::NotRead(why) => Err(NoCheck::NotKnown(why)),
         Told::Says(_) | Told::Nothing => match why_no_lock(machine) {
             Some(why) => Err(NoCheck::NoLock(why.says())),

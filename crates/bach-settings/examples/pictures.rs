@@ -10,7 +10,7 @@ use bach_settings::page::{Key, List, Page, Spot, Tab, Worn, scrolling};
 use bach_settings::painter::Painter;
 use bach_settings::plan::{Fitted, plan};
 use bach_settings::power::{BUTTON, ON_BATTERY, Power, works};
-use bach_settings::told::{Refused, State};
+use bach_settings::told::{Refused, State, Turn};
 use bach_settings::words::Speech;
 use bach_theme::Followed;
 use serde_json::{Value, json};
@@ -162,6 +162,12 @@ fn main() -> Result<(), Box<dyn error::Error>> {
     dragged.press(Spot::Screen(3), now);
     dragged.grabs(3, (900.0, 150.0), now);
     dragged.drags((470.0, 262.0));
+    let mut drafted = page(&three(), now)?;
+    drafted.press(Spot::Screen(3), now);
+    drafted.grabs(3, (900.0, 150.0), now);
+    drafted.drags((470.0, 262.0));
+    drafted.drops(0.06, now);
+    drafted.press(Spot::Turn(Turn::Right), now);
     let mut told = three();
     put(
         &mut told,
@@ -324,6 +330,8 @@ fn main() -> Result<(), Box<dyn error::Error>> {
         ("plain", &plain, WINDOW),
         ("list", &list, WINDOW),
         ("dragged", &dragged, WINDOW),
+        ("draft", &drafted, WINDOW),
+        ("draft-narrow", &drafted, NARROW),
         ("asked", &asked, WINDOW),
         ("aside", &aside, WINDOW),
         ("lost", &lost, WINDOW),

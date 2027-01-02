@@ -2,7 +2,7 @@ use bach_config::{Lock, Locking};
 
 use super::LockedBy;
 use super::guards::{Pair, guard, guarded, joins, locked, program};
-use super::lockers::{Bench, block, says};
+use super::lockers::{Bench, Hired, block, says};
 use super::locking::{Locker, keys_heard};
 use crate::control::{self, BARED, LockState};
 
@@ -48,7 +48,7 @@ impl Bench {
 }
 
 #[test]
-fn bach_locks_before_a_sleep_and_a_plain_program_starts_only_after_the_wake_up() {
+fn bach_locks_before_a_sleep() {
     let mut bench = Bench::new(never_by_time(block("my-lock", None)));
     bench.goes_to_sleep(10);
     assert_eq!(bench.server.locked_by(), Some(LockedBy::Bach));
@@ -57,13 +57,12 @@ fn bach_locks_before_a_sleep_and_a_plain_program_starts_only_after_the_wake_up()
         bench.says("the session is locked: the machine goes to sleep"),
         1
     );
-    bench.tick(60_000);
-    assert_eq!(bench.started(), 0);
-    bench.woke(60_010);
-    assert_eq!(bench.started(), 1);
+    bench.tick(5_000);
+    assert_eq!(bench.came().len(), 1);
+    bench.woke(5_010);
     assert_eq!(bench.server.locked_by(), Some(LockedBy::Bach));
-    let locker = bench.holds(0, 60_020);
-    bench.opened_by(locker, 60_030);
+    let _locker = bench.holds(0, 5_020);
+    bench.opened(5_030);
 }
 
 #[test]
@@ -89,9 +88,9 @@ fn a_sleep_that_nobody_announced_locks_as_soon_as_it_is_found() {
     assert_eq!(bench.server.locked_by(), Some(LockedBy::Bach));
     assert!(!bench.app_hears_keys());
     assert_eq!(bench.says("the session is locked: the machine slept"), 1);
-    assert_eq!(bench.started(), 1);
-    let locker = bench.holds(0, 20);
-    bench.opened_by(locker, 30);
+    assert_eq!(bench.came().len(), 1);
+    let _locker = bench.holds(0, 20);
+    bench.opened(30);
 }
 
 #[test]
@@ -125,26 +124,27 @@ fn nothing_locks_at_a_sleep_without_a_lock_block() {
 }
 
 #[test]
-fn a_plain_program_from_before_a_sleep_is_ended_and_another_one_follows_without_a_restart() {
+fn a_program_run_by_hand_from_before_a_sleep_is_ended_and_the_one_of_the_settings_follows() {
     for announced in [true, false] {
         let mut bench = Bench::new(Some(block("my-lock", Some(0))));
         bench.asks(0).unwrap();
-        let _before = bench.holds(0, 10);
+        bench.by_hand(5).unwrap();
+        let hired = Hired::default();
+        let _before = bench.holds_as(hired.clone(), 10);
         if announced {
             bench.goes_to_sleep(20);
-            bench.tick(1_000);
-            assert_eq!(bench.started(), 1);
-            bench.woke(1_100);
         } else {
             bench.slept(20);
         }
+        bench.tick(1_000);
+        bench.woke(1_100);
+        assert_eq!(hired.heard(), ["TERM"], "{announced}");
+        hired.ends();
         bench.tick(1_100);
         assert!(bench.server.locked(), "{announced}");
-        assert_eq!(bench.ended(), [1], "{announced}");
-        assert_eq!(bench.started(), 2, "{announced}");
-        assert_eq!(bench.stands(1_100).left, 0, "{announced}");
-        let after = bench.holds(1, 1_200);
-        bench.opened_by(after, 1_300);
+        assert_eq!(bench.came().len(), 2, "{announced}");
+        let _after = bench.holds(1, 1_200);
+        bench.opened(1_300);
     }
 }
 
@@ -164,7 +164,7 @@ fn a_program_asked_for_by_hand_between_the_notices_gets_the_lock_after_the_wake_
     assert!(bench.waits_for_the_lock());
     bench.woke(5_010);
     let locker = bench.holds_by_hand(5_020);
-    assert_eq!(bench.started(), 0);
+    assert_eq!((bench.came().len(), bench.gone()), (1, vec![0]));
     bench.opened_by(locker, 5_030);
 }
 
@@ -180,12 +180,12 @@ fn a_program_of_the_settings_asked_for_between_the_notices_starts_once_after_the
         assert!(line.contains(says), "{line}");
     }
     bench.tick(5_000);
-    assert_eq!(bench.started(), 0);
+    assert_eq!(bench.came().len(), 1);
     assert!(bench.gives_nothing());
     bench.woke(5_010);
-    assert_eq!(bench.started(), 1);
-    let locker = bench.holds(0, 5_020);
-    bench.opened_by(locker, 5_030);
+    assert_eq!(bench.came().len(), 2);
+    let _locker = bench.holds(1, 5_020);
+    bench.opened(5_030);
 }
 
 #[test]
@@ -201,13 +201,13 @@ fn a_pause_before_a_restart_goes_on_when_a_sleep_is_called_off() {
     assert_eq!(bench.state(100), LockState::Waiting { in_ms: 940 });
     bench.woke(200);
     assert_eq!(bench.state(200), LockState::Waiting { in_ms: 840 });
-    assert_eq!(bench.started(), 2);
+    assert_eq!(bench.came().len(), 2);
     bench.goes_to_sleep(300);
     bench.tick(1_100);
     assert_eq!(bench.state(1_100), LockState::AfterTheSleep);
-    assert_eq!(bench.started(), 2);
+    assert_eq!(bench.came().len(), 2);
     bench.woke(1_200);
-    assert_eq!(bench.started(), 3);
+    assert_eq!(bench.came().len(), 3);
 }
 
 #[test]
@@ -215,8 +215,8 @@ fn a_session_that_was_opened_just_before_a_sleep_is_locked_again_for_it() {
     for announced in [true, false] {
         let mut bench = Bench::new(Some(block("my-lock", None)));
         bench.asks(0).unwrap();
-        let mut locker = bench.holds(0, 10);
-        locker.unlocks(&mut bench.server);
+        let _locker = bench.holds(0, 10);
+        bench.guard_says_yes(0);
         if announced {
             bench.goes_to_sleep(20);
         } else {
@@ -336,8 +336,8 @@ fn a_sleep_that_began_with_the_open_session_on_the_screens_is_said_until_the_nex
     bench.woke(20);
     assert!(bench.bared());
     assert_eq!((bench.says(BARED), bench.notes(BARED)), (1, 1));
-    let locker = bench.holds(0, 30);
-    bench.opened_by(locker, 40);
+    let _locker = bench.holds(0, 30);
+    bench.opened(40);
     assert!(bench.bared());
     bench.goes_to_sleep(20_000);
     assert!(!bench.bared());
@@ -357,8 +357,8 @@ fn a_notice_that_comes_only_after_its_sleep_keeps_what_was_said_about_that_sleep
     bench.woke(20);
     assert!(bench.bared());
     assert_eq!((bench.says(BARED), bench.notes(BARED)), (1, 1));
-    let locker = bench.holds(bench.started() - 1, 30);
-    bench.opened_by(locker, 40);
+    let _locker = bench.holds(bench.came().len() - 1, 30);
+    bench.opened(40);
 }
 
 #[test]

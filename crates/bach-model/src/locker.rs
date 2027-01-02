@@ -9,48 +9,27 @@ pub const RESTARTS: usize = 5;
 pub const RESTARTS_MOST: usize = 100;
 const FAILS_BEFORE_ANOTHER: usize = 2;
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Contract {
-    Guarded,
-    Plain,
-}
-
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Program {
     pub command: Vec<String>,
-    pub contract: Contract,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Rules {
     pub program: Option<Program>,
-    pub fallback: bool,
     pub restarts: usize,
-}
-
-impl Rules {
-    pub fn contract(&self) -> Option<Contract> {
-        self.program.as_ref().map(|program| program.contract)
-    }
-
-    fn allow_ours(&self) -> bool {
-        self.contract() != Some(Contract::Plain) || self.fallback
-    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Who {
-    Named(Contract),
+    Named,
     Own,
-    ByHand(Contract),
+    ByHand,
 }
 
 impl Who {
-    pub fn contract(self) -> Contract {
-        match self {
-            Who::Named(contract) | Who::ByHand(contract) => contract,
-            Who::Own => Contract::Guarded,
-        }
+    pub fn has_a_guard(self) -> bool {
+        self != Who::ByHand
     }
 }
 
@@ -110,7 +89,6 @@ pub enum NotTaken {
 pub enum Flaw {
     Restarts,
     Guard,
-    StandIn,
     Choice,
     Opening,
     Run,
@@ -184,7 +162,7 @@ impl Locker {
 
     pub fn starts_after_the_sleep(&self) -> Option<Who> {
         match self.standing {
-            Standing::Waiting { who, start, .. } if self.held_back(who, start) => Some(who),
+            Standing::Waiting { who, start, .. } if self.held_back(start) => Some(who),
             _ => None,
         }
     }
@@ -292,7 +270,7 @@ impl Locker {
             return Vec::new();
         }
         self.locks = self.locks.wrapping_add(1);
-        self.begin(None, Start::First, now)
+        self.begin(false, Start::First, now)
     }
 
     pub fn others_locked(&mut self) -> Vec<Act> {
@@ -413,14 +391,14 @@ impl Locker {
         }
     }
 
-    pub fn take(&mut self, by_hand: Option<Contract>, now: Time) -> Result<Vec<Act>, NotTaken> {
+    pub fn take(&mut self, by_hand: bool, now: Time) -> Result<Vec<Act>, NotTaken> {
         if !self.is_locked() {
             return Err(NotTaken::Open);
         }
-        if !self.starts && by_hand != Some(Contract::Plain) {
+        if !self.starts && !by_hand {
             return Err(NotTaken::NoStarter);
         }
-        if by_hand.is_none() && self.configured.is_none() && !self.own_works() {
+        if !by_hand && self.configured.is_none() && !self.own_works() {
             return Err(NotTaken::NobodyToStart);
         }
         Ok(self.begin(by_hand, Start::Taken, now))
@@ -469,7 +447,7 @@ impl Locker {
 
     pub fn due(&self) -> Option<Time> {
         let standing = match self.standing {
-            Standing::Waiting { at, who, start } if !self.held_back(who, start) => Some(at),
+            Standing::Waiting { at, start, .. } if !self.held_back(start) => Some(at),
             Standing::Starting { since, .. } => Some(since.after(ASKS_WITHIN_MS)),
             _ => None,
         };
@@ -492,7 +470,7 @@ impl Locker {
             acts.extend(self.keys_up(now));
         }
         match self.standing {
-            Standing::Waiting { at, who, start } if now >= at && !self.held_back(who, start) => {
+            Standing::Waiting { at, who, start } if now >= at && !self.held_back(start) => {
                 acts.extend(self.start(who, start, now));
             }
             Standing::Starting { run, since, .. } if now >= since.after(ASKS_WITHIN_MS) => {
@@ -510,19 +488,15 @@ impl Locker {
             _ => None,
         };
         let who = alive.map(|(_, who)| who).or(waits.map(|(who, _)| who));
-        let guarded = who.is_some_and(|who| who.contract() == Contract::Guarded);
+        let guarded = who.is_some_and(Who::has_a_guard);
         if self.used > self.restarts() {
             return Some(Flaw::Restarts);
         }
         if self.guard.is_some() && !guarded || self.guard.is_none() && guarded && alive.is_some() {
             return Some(Flaw::Guard);
         }
-        if who == Some(Who::Own) && !self.ours_may_come() {
-            return Some(Flaw::StandIn);
-        }
         if waits.is_some_and(|(who, start)| {
-            !self.can_start(who)
-                || !matches!(who, Who::ByHand(_)) && self.choice(start) != Some(who)
+            !self.can_start(who) || who != Who::ByHand && self.choice(start) != Some(who)
         }) {
             return Some(Flaw::Choice);
         }
@@ -556,17 +530,8 @@ impl Locker {
         kept.map_or(RESTARTS, |kept| kept.rules.restarts.min(RESTARTS_MOST))
     }
 
-    fn held_back(&self, who: Who, start: Start) -> bool {
-        self.asleep && (start != Start::First || who.contract() == Contract::Plain)
-    }
-
-    fn ours_may_come(&self) -> bool {
-        let kept = self.kept.as_ref();
-        kept.is_none_or(|kept| kept.rules.allow_ours())
-    }
-
-    fn ours_stands_in(&self) -> bool {
-        self.own_works() && self.ours_may_come()
+    fn held_back(&self, start: Start) -> bool {
+        self.asleep && start != Start::First
     }
 
     fn nothing_follows(&self, start: Start) -> bool {
@@ -585,10 +550,13 @@ impl Locker {
         let ours_is_next = self.failures >= FAILS_BEFORE_ANOTHER
             || self.nothing_follows(start)
             || kept.is_none_or(|kept| !kept.fits);
-        if ours_is_next && self.ours_stands_in() {
+        if ours_is_next && self.own_works() {
             return Some(Who::Own);
         }
-        kept.map(|kept| kept.rules.contract().map_or(Who::Own, Who::Named))
+        kept.map(|kept| match kept.rules.program {
+            Some(_) => Who::Named,
+            None => Who::Own,
+        })
     }
 
     fn note(&mut self, program: &Program, fits: bool) {
@@ -610,19 +578,23 @@ impl Locker {
         match self.standing {
             Standing::Waiting {
                 at,
-                who: Who::Named(_) | Who::Own,
+                who: Who::Named | Who::Own,
                 start,
             } => self.wait(self.choice(start), start, at),
             _ => Vec::new(),
         }
     }
 
-    fn begin(&mut self, by_hand: Option<Contract>, start: Start, now: Time) -> Vec<Act> {
+    fn begin(&mut self, by_hand: bool, start: Start, now: Time) -> Vec<Act> {
         let mut acts = self.end_program();
         acts.extend(self.end_guard());
         acts.extend(self.end_leaving());
         self.starts_afresh();
-        let who = by_hand.map(Who::ByHand).or_else(|| self.choice(start));
+        let who = if by_hand {
+            Some(Who::ByHand)
+        } else {
+            self.choice(start)
+        };
         acts.extend(self.wait(who, start, now));
         acts.extend(self.tick(now));
         acts
@@ -635,7 +607,7 @@ impl Locker {
     }
 
     fn can_start(&self, who: Who) -> bool {
-        self.starts || who == Who::ByHand(Contract::Plain)
+        self.starts || who == Who::ByHand
     }
 
     fn wait(&mut self, who: Option<Who>, start: Start, at: Time) -> Vec<Act> {
@@ -643,16 +615,13 @@ impl Locker {
             return self.give_up();
         };
         self.standing = Standing::Waiting { at, who, start };
-        match who.contract() {
-            Contract::Plain => self.end_guard(),
-            Contract::Guarded => Vec::new(),
-        }
+        Vec::new()
     }
 
     fn failed(&mut self, who: Who, failure: Failure, now: Time) -> Vec<Act> {
         let mut acts = self.end_program();
         self.blame(who, failure);
-        let at_once = failure == Failure::Misfit && self.ours_stands_in();
+        let at_once = failure == Failure::Misfit && self.own_works();
         acts.extend(self.follow(at_once, now));
         acts
     }
@@ -662,7 +631,7 @@ impl Locker {
             self.used = self.used.saturating_add(1);
         }
         let mut acts = Vec::new();
-        if who.contract() == Contract::Guarded && self.guard.is_none() {
+        if who.has_a_guard() && self.guard.is_none() {
             let guard = self.next_run();
             self.guard = Some(guard);
             acts.push(Act::StartGuard(guard));
@@ -693,16 +662,16 @@ impl Locker {
 
     fn works(&mut self, who: Who) {
         match who {
-            Who::Named(_) => self.note_the_kept(true),
+            Who::Named => self.note_the_kept(true),
             Who::Own => self.own = true,
-            Who::ByHand(_) => {}
+            Who::ByHand => {}
         }
     }
 
     fn blame(&mut self, who: Who, failure: Failure) {
         match (who, failure) {
-            (Who::Named(_), Failure::Misfit) => self.note_the_kept(false),
-            (Who::Named(_), Failure::Gone) => self.failures = self.failures.saturating_add(1),
+            (Who::Named, Failure::Misfit) => self.note_the_kept(false),
+            (Who::Named, Failure::Gone) => self.failures = self.failures.saturating_add(1),
             (Who::Own, Failure::Misfit) => self.own = false,
             _ => {}
         }
@@ -714,7 +683,7 @@ impl Locker {
         let Some((_, who)) = self.alive() else {
             return Vec::new();
         };
-        if who.contract() == Contract::Guarded && !self.heard {
+        if who.has_a_guard() && !self.heard {
             return Vec::new();
         }
         let mut acts = self.end_program();
@@ -729,8 +698,7 @@ impl Locker {
         match yes {
             Yes::Program(run) => matches!(
                 self.standing,
-                Standing::Held { run: alive, who }
-                    if alive == run && who.contract() == Contract::Plain
+                Standing::Held { run: alive, who } if alive == run && !who.has_a_guard()
             ),
             Yes::Guard { run, lock, sleep } => {
                 self.guard == Some(run) && lock == self.locks && sleep == self.sleeps
@@ -753,10 +721,6 @@ impl Locker {
         self.guard_starts = true;
         self.guard_checks = true;
         self.kept = None;
-        let plain = self.configured.as_mut();
-        if let Some(plain) = plain.filter(|named| named.rules.contract() == Some(Contract::Plain)) {
-            plain.fits = true;
-        }
         acts
     }
 

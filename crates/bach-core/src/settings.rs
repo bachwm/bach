@@ -146,6 +146,7 @@ pub struct Loaded {
     pub trouble: Option<Trouble>,
     pub seen: Option<Seen>,
     pub accepted: Option<Vec<u8>>,
+    pub no_session: Option<String>,
 }
 
 #[derive(Debug)]
@@ -304,6 +305,7 @@ impl Loaded {
             trouble: None,
             seen: Some(Ok(None)),
             accepted: None,
+            no_session: None,
         }
     }
 
@@ -354,51 +356,40 @@ fn mistakes(shown: &str, errors: &[bach_config::Error]) -> Vec<String> {
     notes
 }
 
-fn fall_back(
-    paths: &Paths,
-    trouble: Trouble,
-    seen: Option<Seen>,
-    mut notes: Vec<String>,
-) -> Loaded {
-    let worked = kept(paths).and_then(|bytes| bach_config::read(&bytes).ok());
-    match worked {
-        Some(settings) => {
-            notes.push("using the last settings that worked".to_string());
-            Loaded {
-                settings,
-                source: Source::Kept,
-                notes,
-                layouts: None,
-                changes: None,
-                trouble: Some(trouble),
-                seen,
-                accepted: None,
-            }
+fn names_a_plain_lock(shown: &str, settings: &[u8]) -> Option<String> {
+    bach_config::plain_lock(settings).map(|error| format!("{shown}:{error}"))
+}
+
+fn fall_back(paths: &Paths, trouble: Trouble, seen: Seen, notes: Vec<String>) -> Loaded {
+    let mut loaded = Loaded {
+        trouble: Some(trouble),
+        seen: Some(seen),
+        notes,
+        ..Loaded::built_in(String::new())
+    };
+    let note = match kept(paths).map(|bytes| bach_config::read(&bytes).map_err(|_| bytes)) {
+        Some(Ok(settings)) => {
+            loaded.settings = settings;
+            loaded.source = Source::Kept;
+            "using the last settings that worked"
         }
-        None => {
-            let why = if paths.kept.as_deref().is_some_and(is_link) {
-                "a link sits where the copy of the last settings that worked belongs, and Bach does not follow it; using the built-in settings"
-            } else {
-                "no earlier settings that worked are kept; using the built-in settings"
-            };
-            notes.push(why.to_string());
-            Loaded {
-                settings: Settings::default(),
-                source: Source::BuiltIn,
-                notes,
-                layouts: None,
-                changes: None,
-                trouble: Some(trouble),
-                seen,
-                accepted: None,
-            }
+        Some(Err(bytes)) if bach_config::plain_lock(&bytes).is_some() => {
+            loaded.no_session =
+                names_a_plain_lock("the copy of the last settings that worked", &bytes);
+            return loaded;
         }
-    }
+        _ if paths.kept.as_deref().is_some_and(is_link) => {
+            "a link sits where the copy of the last settings that worked belongs, and Bach does not follow it; using the built-in settings"
+        }
+        _ => "no earlier settings that worked are kept; using the built-in settings",
+    };
+    loaded.notes.push(note.to_string());
+    loaded
 }
 
 pub fn load(paths: &Paths, safe_mode: bool) -> Loaded {
     let mut loaded = load_settings(paths, safe_mode);
-    if safe_mode {
+    if safe_mode || loaded.no_session.is_some() {
         return loaded;
     }
     match paths.layouts.as_deref().map(remembered::read) {
@@ -446,7 +437,7 @@ fn load_settings(paths: &Paths, safe_mode: bool) -> Loaded {
         }
         Err(error) => {
             let notes = vec![error.clone()];
-            return fall_back(paths, Trouble::Unreadable, Some(seen), notes);
+            return fall_back(paths, Trouble::Unreadable, seen, notes);
         }
     };
     match bach_config::read(bytes) {
@@ -458,11 +449,23 @@ fn load_settings(paths: &Paths, safe_mode: bool) -> Loaded {
             changes: None,
             trouble: None,
             accepted: Some(bytes.clone()),
+            no_session: None,
             seen: Some(seen),
         },
         Err(errors) => {
-            let notes = mistakes(&shown.to_string(), &errors);
-            fall_back(paths, Trouble::Mistakes(errors.len()), Some(seen), notes)
+            let shown = shown.to_string();
+            let notes = mistakes(&shown, &errors);
+            let trouble = Trouble::Mistakes(errors.len());
+            match names_a_plain_lock(&shown, bytes) {
+                None => fall_back(paths, trouble, seen, notes),
+                refused => Loaded {
+                    trouble: Some(trouble),
+                    seen: Some(seen),
+                    notes,
+                    no_session: refused,
+                    ..Loaded::built_in(String::new())
+                },
+            }
         }
     }
 }

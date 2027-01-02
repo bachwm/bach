@@ -659,10 +659,9 @@ pub(crate) fn after_the_value(text: &str, at: usize) -> usize {
     lexer.pos
 }
 
-pub(crate) fn parse(text: &str) -> Result<Vec<Node>, Fault> {
+fn walk(text: &str, frames: &mut Vec<Frame>) -> Result<(), Fault> {
     check_characters(text)?;
     let mut lexer = Lexer::new(text);
-    let mut frames = vec![Frame::new(false, 0)];
     let mut started = false;
     loop {
         let token = lexer.next()?;
@@ -672,9 +671,9 @@ pub(crate) fn parse(text: &str) -> Result<Vec<Node>, Fault> {
         let Some(mut pending) = frame.current.take() else {
             let (name, off) = match token.kind {
                 Kind::Newline => continue,
-                Kind::End => return end(frames),
+                Kind::End => return Ok(()),
                 Kind::Close => {
-                    close(&mut frames, token.at)?;
+                    close(frames, token.at)?;
                     continue;
                 }
                 Kind::Off => {
@@ -740,11 +739,11 @@ pub(crate) fn parse(text: &str) -> Result<Vec<Node>, Fault> {
             Kind::Newline | Kind::Semi => frame.finish(pending)?,
             Kind::End => {
                 frame.finish(pending)?;
-                return end(frames);
+                return Ok(());
             }
             Kind::Close => {
                 frame.finish(pending)?;
-                close(&mut frames, token.at)?;
+                close(frames, token.at)?;
             }
             Kind::Off => {
                 if !token.spaced {
@@ -756,11 +755,12 @@ pub(crate) fn parse(text: &str) -> Result<Vec<Node>, Fault> {
                     Kind::Open => {
                         pending.blocks = true;
                         frame.current = Some(pending);
-                        open(&mut frames, true, target.at)?;
+                        open(frames, true, target.at)?;
                     }
                     Kind::Word(_) | Kind::Text(_) | Kind::Number(_) if !pending.blocks => {
-                        entry(&mut lexer, target)?;
+                        let read = entry(&mut lexer, target);
                         frame.current = Some(pending);
+                        read?;
                     }
                     _ => {
                         return Err(Fault::new(
@@ -780,7 +780,7 @@ pub(crate) fn parse(text: &str) -> Result<Vec<Node>, Fault> {
                 pending.blocks = true;
                 pending.node.children = Some(Vec::new());
                 frame.current = Some(pending);
-                open(&mut frames, false, token.at)?;
+                open(frames, false, token.at)?;
             }
             Kind::Word(_) | Kind::Text(_) | Kind::Number(_) => {
                 if pending.blocks {
@@ -795,9 +795,10 @@ pub(crate) fn parse(text: &str) -> Result<Vec<Node>, Fault> {
                 if !token.spaced {
                     return Err(Fault::new(token.at, "a space is missing before this value"));
                 }
-                let entry = entry(&mut lexer, token)?;
-                pending.node.entries.push(entry);
+                let read = entry(&mut lexer, token);
+                let read = read.map(|entry| pending.node.entries.push(entry));
                 frame.current = Some(pending);
+                read?;
             }
             Kind::Equals => {
                 return Err(Fault::new(
@@ -807,6 +808,32 @@ pub(crate) fn parse(text: &str) -> Result<Vec<Node>, Fault> {
             }
         }
     }
+}
+
+pub(crate) fn parse(text: &str) -> Result<Vec<Node>, Fault> {
+    let mut frames = vec![Frame::new(false, 0)];
+    walk(text, &mut frames)?;
+    end(frames)
+}
+
+pub(crate) fn nodes_before_a_fault(mut text: &str) -> Vec<Node> {
+    let mut frames = vec![Frame::new(false, 0)];
+    while let Err(fault) = walk(text, &mut frames)
+        && fault.at < text.len()
+    {
+        text = text.get(..fault.at).unwrap_or("");
+        frames = vec![Frame::new(false, 0)];
+    }
+    let mut inner = None;
+    for frame in frames.into_iter().rev() {
+        let mut nodes = frame.nodes;
+        if let Some(Pending { mut node, .. }) = frame.current.filter(|pending| !pending.off) {
+            node.children = inner.or(node.children);
+            nodes.push(node);
+        }
+        inner = (!frame.off).then_some(nodes);
+    }
+    inner.unwrap_or_default()
 }
 
 #[cfg(test)]

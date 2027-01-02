@@ -21,14 +21,14 @@ Bach hides the desktop and stops sending keys to apps immediately. It reports th
 
 - Press `Ctrl+Alt+Shift+L` to lock. Bach handles this shortcut even when the window manager is down. You can choose a different shortcut.
 - The lock program crashes: you see a small padlock for a moment, then the lock again. Bach starts it anew.
-- It hangs: Bach notices within 15 seconds and starts a new one. `Ctrl+Alt+Shift+Return` does it at once. With `hyprlock` Bach cannot notice, so there only the key helps. When you allow no more restarts, the key does nothing either. Then log in on another console and run `bachctl lock take`, also while the frozen picture is still there.
-- `hyprlock` crashes twice: Bach's own lock takes its place until you are back in, if you allowed that with `fallback yes`. Bach never puts a lock that may ask for less in the place of another one without your word.
+- It hangs: Bach notices within 15 seconds and starts a new one. `Ctrl+Alt+Shift+Return` does it at once. When you allow no more restarts, the key does nothing either. Then log in on another console and run `bachctl lock take`, also while the frozen picture is still there.
+- You use another lock screen made for Bach, and it crashes twice: Bach's own lock takes its place until you are back in.
 - Nothing works, or it crashed more often than you allow: the machine stays locked, and the screen tells you what to do. You log in on another console and run `bachctl lock take`. Your apps are all still there.
 - You close the lid: Bach locks before the machine sleeps, so your desktop does not flash up when it wakes. One rare case remains: if the graphics card refuses to go dark in time, the old picture can show for a moment. Nobody can type into it.
 - With automatic locking enabled and a nonzero `after-minutes`, Bach locks before switching the screens off. A dark screen alone does not tell you whether the session is locked.
 - You go to another console for an hour: when you come back, Bach is locked.
 
-Bach’s own lock requires a password. A replacement using the `plain` contract decides for itself when to unlock.
+Bach’s own lock requires a password. So does every other one that Bach starts. With `lock none` you can use a lock such as `hyprlock`, which you start yourself and which decides for itself when to unlock.
 
 ## Who decides that a password is right
 

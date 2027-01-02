@@ -31,7 +31,7 @@ use std::time::Duration;
 
 use adapter::driver::{scale_as_written, turn_as_written};
 use adapter::{Look, PLACES_TOLD};
-use bach_config::{Command, LockContract};
+use bach_config::Command;
 use bach_model::{LoginEnd, PlaceId, Scale, Shows, Spot};
 use backend::gpu::Wish;
 use backend::tty::{Asked, Reason, Report, Serves};
@@ -43,7 +43,7 @@ const LOGIN_GIVEN_UP: u8 = 10;
 const SAID_WITHIN: Duration = Duration::from_secs(1);
 const USAGE: &str =
     "usage: bach [--tty [--for SECONDS] [--safe-mode] [--draw auto|cpu|gpu] | --login | --version]";
-const STAGE_USAGE: &str = "usage: lock-stage [--plain] [PROGRAM ARGS]";
+const STAGE_USAGE: &str = "usage: lock-stage [PROGRAM ARGS]";
 const KEY_LOG: &str = "WAYLAND_DEBUG";
 const NO_KEY_LOG: &str = "WAYLAND_DEBUG would write each key into the log, those of your password too: Bach goes on without it";
 const LOGIN_STAGE_USAGE: &str = "usage: login-stage [PROGRAM ARGS]";
@@ -184,8 +184,8 @@ pub fn lock_stage(guard: &str, own_program: &str) -> ExitCode {
         return ended;
     }
     let played = text_args(std::env::args_os().skip(1), STAGE_USAGE)
-        .and_then(|words| staged(&words))
-        .and_then(|(program, contract)| stage(program, contract));
+        .and_then(|words| named(&words, STAGE_USAGE))
+        .and_then(stage);
     ended_with(played.map(|frames| format!("the stage ended after {frames} frames")))
 }
 
@@ -204,17 +204,6 @@ pub fn login_stage(guard: &str, own_program: &str) -> ExitCode {
     ended_with(played.map(|frames| format!("the stage ended after {frames} frames")))
 }
 
-fn staged(words: &[String]) -> Result<(Option<Command>, LockContract), String> {
-    let (words, contract) = match words {
-        [flag, words @ ..] if flag == "--plain" => (words, LockContract::Plain),
-        _ => (words, LockContract::Guarded),
-    };
-    match named(words, STAGE_USAGE)? {
-        None if contract == LockContract::Plain => Err(STAGE_USAGE.to_string()),
-        program => Ok((program, contract)),
-    }
-}
-
 fn named(words: &[String], usage: &str) -> Result<Option<Command>, String> {
     match words {
         [] => Ok(None),
@@ -226,7 +215,7 @@ fn named(words: &[String], usage: &str) -> Result<Option<Command>, String> {
     }
 }
 
-fn stage(program: Option<Command>, contract: LockContract) -> Result<u64, String> {
+fn stage(program: Option<Command>) -> Result<u64, String> {
     let (folder, own) = (stage_folder()?, starter::this_program()?);
     let starter = starter::Starter::launch_apart(&own, folder.path())?;
     let stop = backend::stage::stop_signals()?;
@@ -234,7 +223,7 @@ fn stage(program: Option<Command>, contract: LockContract) -> Result<u64, String
     let paths = settings::paths(|name| std::env::var_os(name));
     let read = settings::only_read(paths, settings::PATIENCE);
     let keyboard = read.settings.keyboard;
-    backend::stage::locks(starter, program, contract, keyboard.as_ref(), stop)
+    backend::stage::locks(starter, program, keyboard.as_ref(), stop)
 }
 
 fn stage_of_a_login(program: Option<Command>, guard: &str) -> Result<u64, String> {
@@ -308,6 +297,9 @@ fn tty(limit: Option<Duration>, safe_mode: bool, draw: Wish) -> Result<String, S
     for note in &loaded.notes {
         says::line(note);
     }
+    if let Some(why) = loaded.no_session {
+        return Err(no_session(&why));
+    }
     let login = backend::tty::SinceTheLogin {
         slept: slept_at_the_login(std::env::var(starter::SLEPT).ok().as_deref()),
         knows_whether_to_lock: loaded.knows_whether_to_lock(),
@@ -346,6 +338,12 @@ fn tty(limit: Option<Duration>, safe_mode: bool, draw: Wish) -> Result<String, S
         standing,
     )
     .and_then(|report| ended(&report))
+}
+
+fn no_session(why: &str) -> String {
+    format!(
+        "{why}\nBach starts no session before that is changed. `bach --tty --safe-mode` starts one without the settings"
+    )
 }
 
 fn login() -> ExitCode {
@@ -702,38 +700,6 @@ mod tests {
             ))
         );
         assert!(parse(&args(&["--tty", "--for", "soon"])).is_err());
-    }
-
-    #[test]
-    fn the_stage_plays_with_its_own_lock_program_or_with_the_one_that_is_named() {
-        let staged = |words: &[&str]| {
-            let words: Vec<String> = words.iter().map(ToString::to_string).collect();
-            staged(&words)
-        };
-        let lock = |program: &str, args: &[&str]| {
-            let args = args.iter().map(ToString::to_string).collect();
-            let program = program.to_string();
-            Some(Command { program, args })
-        };
-        let (guarded, plain) = (LockContract::Guarded, LockContract::Plain);
-        assert_eq!(staged(&[]), Ok((None, guarded)));
-        assert_eq!(
-            staged(&["mine", "--plain", "a b"]),
-            Ok((lock("mine", &["--plain", "a b"]), guarded))
-        );
-        assert_eq!(
-            staged(&["--plain", "swaylock", "-f"]),
-            Ok((lock("swaylock", &["-f"]), plain))
-        );
-        for wrong in [
-            &["--plain"][..],
-            &["--plain", ""],
-            &[""],
-            &["--help"],
-            &["-p", "x"],
-        ] {
-            assert_eq!(staged(wrong), Err(STAGE_USAGE.to_string()), "{wrong:?}");
-        }
     }
 
     #[test]

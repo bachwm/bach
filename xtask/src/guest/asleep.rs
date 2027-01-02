@@ -5,9 +5,10 @@ use std::thread::sleep;
 use std::time::{Duration, Instant};
 
 use super::guarded::found_well;
+use super::keyboard::Keyboard;
 use super::lid;
 use super::locked::{
-    FOLDER, RESTARTS, gone, held, lock_line, locks, misrecorded, opened, unlocks,
+    FOLDER, RESTARTS, gone, hears_keys, held, lock_line, locks, misrecorded, opened, unlocks,
     with_the_test_program,
 };
 use super::unused::only_the_lock;
@@ -34,7 +35,7 @@ const LOOKED_WITHIN: Duration = Duration::from_secs(10);
 const TOLD_AT_THE_LOGIN: &str = "BACH_LOGIN_SLEPT";
 const NOBODY_KNOWS: &str = "nobody knows whether the session has to be locked now";
 const BARED: &str = "may have shown the open session for a moment when it woke up";
-const ASKED_NOBODY: &str = "Bach asked nobody whether the next lock would work; the lock program checks the password by itself";
+const ASKED_ALL: &str = "Bach asked its password guard, the lock program and its own lock whether the next lock would work";
 
 pub fn settings() -> Result<String, String> {
     let settings = with_the_test_program()?;
@@ -176,13 +177,18 @@ fn lives(bach: &Path, child: &mut Child, logind: &StandIn) -> Result<(), String>
     opened(bach, NEVER_BY_TIME)?;
     let lock = waiting_at_start(logind, SETTLE, STEADY)?;
     logind.told(&[Told::Hint(false)], SETTLE, "bach started")?;
-    found_well(bach, ASKED_NOBODY, "nothing was wrong with the lock")?;
+    found_well(bach, ASKED_ALL, "nothing was wrong with the lock")?;
 
     let when = "a sleep was announced twice while the session was open";
     dark_and_let_go(announced_twice(logind, child.id())?, &lock, when)?;
-    locked_while_it_sleeps(bach, when)?;
+    let first = held(bach, None, RESTARTS, when)?;
     logind.announce(false)?;
-    let first = locked_after(bach, None, false, when)?;
+    sleep(A_NEXT_ONE_WOULD_HAVE_IT);
+    if locked_after(bach, None, false, when)? != first {
+        return Err(format!(
+            "{when}: lock program {first}, which had heard no key, was replaced"
+        ));
+    }
     locks_told(logind, when)?;
     names_the_open_login(bach, when)?;
     let lock = waiting_after_wake(logind, SETTLE, STEADY)?;
@@ -192,9 +198,10 @@ fn lives(bach: &Path, child: &mut Child, logind: &StandIn) -> Result<(), String>
     app.answered("the session was locked for a sleep")?;
     logind.told(&[Told::Hint(false)], SETTLE, "the session was opened")?;
 
-    let when = "a sleep was announced while a lock program held the lock";
+    let when = "a sleep was announced while a lock program that had heard a key held the lock";
     locks(bach)?;
     let before = held(bach, Some(first), RESTARTS, "`bachctl lock` asked for it")?;
+    drop(Keyboard::heard_by(|| hears_keys(before))?);
     dark_and_let_go(logind.announce(true)?, &lock, when)?;
     locked_while_it_sleeps(bach, when)?;
     gone(before).map_err(|_| format!("{when}: lock program {before} still runs"))?;
@@ -219,7 +226,7 @@ fn lives(bach: &Path, child: &mut Child, logind: &StandIn) -> Result<(), String>
     )?;
     logind_locks_and_cannot_unlock(bach, logind, after)?;
     say(
-        "vm-guest: Bach locked the session before a sleep, ended the lock program from before one and started another after the wake-up",
+        "vm-guest: Bach locked the session before a sleep, ended a lock program that had heard a key before one and started another after the wake-up",
     );
     lid::closed_beside_a_monitor(bach, logind, &settings()?, woke)?;
     app.answered("the lid was closed, its monitor pulled out and put back")?;

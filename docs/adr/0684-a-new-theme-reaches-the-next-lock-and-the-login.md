@@ -1,6 +1,6 @@
 # 0684: A new theme reaches the next lock and the login
 
-Status: Accepted
+Status: Accepted; what it says about a `plain` lock program under "Consequences" is superseded by 0660
 
 ## Context
 

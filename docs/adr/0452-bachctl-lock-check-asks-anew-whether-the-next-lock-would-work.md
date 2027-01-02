@@ -1,6 +1,6 @@
 # 0452: bachctl lock check asks anew whether the next lock would work
 
-Status: Accepted; adds to 0392 and 0451, and replaces parts of 0420 (points 3, 6 and 7, for the lock) and of 0454 (the first rule under point 8); its points 9 and 10, and of point 8 the exception for a file that could not be used when Bach started, are superseded by 0653; since 0461 the status says `no line` where it said `none` (point 6)
+Status: Accepted; adds to 0392 and 0451, and replaces parts of 0420 (points 3, 6 and 7, for the lock) and of 0454 (the first rule under point 8); its points 9 and 10, and of point 8 the exception for a file that could not be used when Bach started, are superseded by 0653; since 0461 the status says `no line` where it said `none` (point 6); what it says about a `plain` program is superseded by 0660
 
 ## Context
 

@@ -289,3 +289,17 @@ fn saves_are_taken_while_nobody_reads_what_bach_says() {
     assert_eq!(lines[0], "the reader stops here");
     assert!(lines[1].ends_with("was not read in time"), "{lines:?}");
 }
+
+#[test]
+fn a_save_with_a_plain_lock_program_is_not_taken_and_says_which_line_to_change() {
+    let path = Path::new("/a/config.kdl");
+    for fallback in ["", "    fallback yes\n"] {
+        let text = format!(
+            "version 1\nlock {{\n    program \"my-lock\"\n    contract \"plain\"\n{fallback}}}\n"
+        );
+        let (notes, taken) = news(path, &holds(&text), "read again from");
+        let mistakes = 1 + usize::from(!fallback.is_empty());
+        assert_eq!(why(taken), Trouble::Mistakes(mistakes), "{notes:?}");
+        assert!(notes[0].starts_with("/a/config.kdl:4:"), "{notes:?}");
+    }
+}
