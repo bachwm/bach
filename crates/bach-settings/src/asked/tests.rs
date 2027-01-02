@@ -154,6 +154,10 @@ fn a_draft_forgets_what_the_later_wishes_undid() {
     let moves = [Way::Left, Way::Right].map(|way| (5, Wish::Move(way)));
     let (draft, _) = drafted(&told, &[(5, Wish::Main), moves[0], moves[1]]);
     assert_eq!(draft.unwrap().lines, ["monitor 5 main yes"]);
+    let two = self::told(vec![big(), side()]);
+    let wishes = [(5, Wish::Percent(125)), moves[0], moves[1]];
+    let (draft, _) = drafted(&two, &wishes);
+    assert_eq!(draft.unwrap().lines, ["monitor 5 scale 1.25"]);
     let mut dark = off(side());
     dark["settings"] = json!([{"setting": "turned", "value": "upright", "from": "file"}]);
     let dark = self::told(vec![big(), dark]);

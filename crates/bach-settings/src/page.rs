@@ -231,9 +231,11 @@ impl Page {
         let set = self.set();
         self.line = Line::Waiting;
         let stood = self.told.as_ref().map(asked::desk).unwrap_or_default();
-        let moved = asked::desk(&state).iter().any(|one| {
-            let mut before = stood.iter();
-            before.any(|other| other.id == one.id && other != one)
+        let desk = asked::desk(&state);
+        let moved = stood.iter().any(|one| {
+            let monitor = state.monitor(one.id);
+            let left = monitor.is_some_and(|monitor| monitor.is_off() || monitor.shows.is_some());
+            left && !desk.contains(one)
         });
         self.told = Some(state);
         self.heard = Some(now);

@@ -83,7 +83,11 @@ impl Draft {
             lines,
             desk: step.desk,
         };
-        if desk(&draft.over(told)) == desk(told) {
+        let corners = |state: &State| -> Vec<(u64, i64, i64)> {
+            let desk = desk(state);
+            desk.iter().map(|one| (one.id, one.x, one.y)).collect()
+        };
+        if corners(&draft.over(told)) == corners(told) {
             let moves = |line: &String| parts(line).is_some_and(|(_, kind, _)| kind == "position");
             draft.lines.retain(|line| !moves(line));
         }
