@@ -239,6 +239,14 @@ impl Buffers {
         }
     }
 
+    fn sends(&mut self) -> Option<(Vec<u8>, showing::Part)> {
+        match self {
+            Buffers::Rows(_) | Buffers::Gbm(_) => None,
+            Buffers::CarriedFromTheCard(carried) => carried.sends(),
+            Buffers::CarriedFromTheCpu(carried) => carried.sends(),
+        }
+    }
+
     fn back(&mut self, rows: Vec<u8>) {
         match self {
             Buffers::Rows(_) | Buffers::Gbm(_) => {}
@@ -514,6 +522,7 @@ struct Unfinished {
     done: SyncPoint,
     since: Instant,
     awaited: Option<wayland::Awaited>,
+    taken: bool,
 }
 
 type Captured = (u64, Result<Option<capture::Drawing>, String>);
@@ -581,6 +590,14 @@ impl Screen {
 
     fn is_on(&self, card: CardId, crtc: crtc::Handle) -> bool {
         self.card == card && self.crtc == crtc
+    }
+
+    fn goes_ahead(&self, now: Instant) -> bool {
+        self.sent.is_some()
+            && self.pacer.waits_for_a_frame()
+            && !self.pacer.lost()
+            && !self.pacer.overdue(now)
+            && self.stages.goes_ahead(resting::one_refresh(self.refresh))
     }
 
     fn drew(&mut self, cover: Cover, bared: bool) {
@@ -1601,7 +1618,7 @@ impl Card {
         Ok(())
     }
 
-    fn hands_over(&mut self, index: usize, lock: Option<u64>) -> Result<(), Unshown> {
+    fn takes(&mut self, index: usize) -> Result<(), Unshown> {
         let Some(screen) = self.screens.get_mut(index) else {
             return Ok(());
         };
@@ -1610,17 +1627,27 @@ impl Card {
         let taken = match &mut screen.surface {
             Buffers::CarriedFromTheCard(carried) => {
                 let gl = self.gpu.as_mut().and_then(|gpu| gpu.gl.as_mut());
-                carried.taken(
+                carried.takes(
                     gl.ok_or_else(|| GPU_DRAWING_GONE.to_string())?
                         .drawing
                         .renderer(),
                 )
             }
-            Buffers::CarriedFromTheCpu(carried) => carried.taken(&mut self.renderer),
+            Buffers::CarriedFromTheCpu(carried) => carried.takes(&mut self.renderer),
             Buffers::Rows(_) | Buffers::Gbm(_) => return Ok(()),
         };
-        let (rows, changed) = taken?;
+        taken?;
         screen.stages.is_read(since, Instant::now());
+        Ok(())
+    }
+
+    fn sends(&mut self, index: usize, lock: Option<u64>) -> Result<(), Unshown> {
+        let Some(screen) = self.screens.get_mut(index) else {
+            return Ok(());
+        };
+        let sends = screen.surface.sends();
+        let (rows, changed) = sends.ok_or_else(|| "no picture was taken in".to_string())?;
+        screen.stages.is_sent(Instant::now());
         let mut besides = self.besides.iter();
         let beside = besides
             .find(|beside| beside.id == screen.card)
@@ -3684,6 +3711,7 @@ impl State {
             beside.hides(false);
             let on = |screen: &&mut Screen| screen.card == beside.id;
             for screen in self.card.screens.iter_mut().filter(on) {
+                screen.drawn = None;
                 screen.rest.forget();
                 screen.surface.forgets();
             }
@@ -4257,6 +4285,7 @@ impl State {
                     self.card.seen(index, sequence, at);
                     self.tells_presented();
                     self.lock_follows();
+                    self.hand_over_drawn(Instant::now());
                     self.render(index);
                 }
             }
@@ -4266,6 +4295,7 @@ impl State {
                     if let Some(screen) = self.card.screens.get_mut(index) {
                         screen.sent = None;
                         screen.awaited = None;
+                        screen.drawn = None;
                         screen.pacer.not_taken();
                         screen.surface.forgets();
                     }
@@ -4639,6 +4669,9 @@ impl State {
                     }
                     self.motion_ends();
                     if let Some(screen) = self.card.screens.get_mut(index) {
+                        if screen.card != ONLY_CARD {
+                            screen.drawn = None;
+                        }
                         screen.rest.forget();
                         screen.surface.forgets();
                     }
@@ -4673,7 +4706,13 @@ impl State {
                         }
                     }
                 }
-                Some((Tick::Wait, _, _)) | None => {}
+                Some((Tick::Wait, _, _)) => {
+                    let screen = self.card.screens.get(index);
+                    if screen.is_some_and(|screen| screen.goes_ahead(now)) {
+                        self.render(index);
+                    }
+                }
+                None => {}
             }
         }
         self.captures_windows();
@@ -4694,7 +4733,9 @@ impl State {
         if waits || !self.driver.draws(ONLY_CARD) || !self.card.active() {
             return;
         }
-        if !ready.is_some_and(|screen| screen.pacer.can_draw() && screen.drawn.is_none()) {
+        let ahead = ready.is_some_and(|screen| screen.goes_ahead(now));
+        let free = |screen: &Screen| screen.pacer.can_draw() || ahead;
+        if !ready.is_some_and(|screen| free(screen) && screen.drawn.is_none()) {
             return;
         }
         let pulse = self.card.pulse.clone();
@@ -4720,7 +4761,9 @@ impl State {
         let Some(screen) = card.screens.get_mut(index) else {
             return;
         };
-        screen.awaited = None;
+        if !ahead {
+            screen.awaited = None;
+        }
         let own = windows.as_ref().and_then(|windows| windows.own);
         let wanted = self
             .server
@@ -4790,7 +4833,7 @@ impl State {
             }
             return;
         }
-        if rested {
+        if rested && !ahead {
             screen.shown.wakes(monotonic());
         }
         screen.rest.forget();
@@ -4807,7 +4850,7 @@ impl State {
         };
         let timed = matches!(screen.surface, Buffers::Gbm(_)) && screen.surface.flips();
         screen.begun = timed.then_some(strain::Begun::at(now));
-        screen.stages.begins(now);
+        screen.stages.begins(now, ahead);
         let mut drawn = draw(
             screen,
             cpu,
@@ -5240,6 +5283,28 @@ impl State {
                 gpu::Waited::Still => {}
                 gpu::Waited::TooLong => too_long = true,
                 gpu::Waited::Done => {
+                    if !own && !drawn.taken {
+                        drawn.taken = true;
+                        let pulse = card.pulse.clone();
+                        let _busy = pulse.busy(Doing::Drawing);
+                        if let Err(why) = card.takes(index) {
+                            if let Some(screen) = card.screens.get_mut(index) {
+                                screen.drawn = None;
+                                screen.surface.forgets();
+                            }
+                            self.frame_failed(index, format!("cannot show a frame: {why}"));
+                            continue;
+                        }
+                    }
+                    let Some(screen) = card.screens.get_mut(index) else {
+                        continue;
+                    };
+                    if !own && screen.pacer.waits_for_a_frame() {
+                        continue;
+                    }
+                    let Some(drawn) = &mut screen.drawn else {
+                        continue;
+                    };
                     let awaited = drawn.awaited.take();
                     screen.drawn = None;
                     let pulse = card.pulse.clone();
@@ -5251,7 +5316,7 @@ impl State {
                     });
                     let handed = match &mut screen.surface {
                         Buffers::Gbm(surface) => surface.queue_buffer(None),
-                        _ => card.hands_over(index, lock),
+                        _ => card.sends(index, lock),
                     };
                     let Some(screen) = card.screens.get_mut(index) else {
                         continue;
@@ -5260,7 +5325,7 @@ impl State {
                         Ok(()) => {
                             screen.awaited = awaited;
                             if !own {
-                                screen.pacer.sent(now);
+                                screen.pacer.sent(Instant::now());
                             } else if switching {
                                 screen.pacer.switched(now);
                             } else {
@@ -6481,6 +6546,7 @@ impl ToDraw<'_> {
                     done,
                     since: Instant::now(),
                     awaited: None,
+                    taken: false,
                 });
                 Handed::Later
             }

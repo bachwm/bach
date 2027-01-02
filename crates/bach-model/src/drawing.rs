@@ -1,3 +1,5 @@
+use std::time::Duration;
+
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct Hangs {
     pub panel: bool,
@@ -25,6 +27,12 @@ pub fn who_draws<K: Ord>(mut cards: Vec<Candidate<K>>) -> Vec<K> {
     cards.into_iter().map(|found| found.card).collect()
 }
 
+pub const BUSY_WITH_ONE: Duration = Duration::from_millis(20);
+
+pub fn draws_ahead(prepared: Duration, carried: Duration, refresh: Duration) -> bool {
+    prepared + carried > refresh * 7 / 8 && prepared <= BUSY_WITH_ONE
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -39,6 +47,15 @@ mod tests {
             named: false,
             started_with: false,
         }
+    }
+
+    #[test]
+    fn bach_draws_ahead_only_where_drawing_and_carrying_do_not_fit_into_a_refresh() {
+        let ms = Duration::from_millis;
+        assert!(!draws_ahead(ms(4), ms(10), ms(16)));
+        assert!(draws_ahead(ms(4), ms(11), ms(16)));
+        assert!(draws_ahead(BUSY_WITH_ONE, ms(1), ms(16)));
+        assert!(!draws_ahead(BUSY_WITH_ONE + ms(1), ms(1), ms(16)));
     }
 
     fn named(found: Candidate<u32>) -> Candidate<u32> {
