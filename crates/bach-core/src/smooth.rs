@@ -9,11 +9,13 @@ use crate::watchdog::{Doing, Slow};
 pub const TOLD_EVERY: Duration = Duration::from_secs(60);
 const PAUSE: u32 = 240;
 const PLACES: usize = 32;
+const NOT_COUNTED: u32 = 0;
 const NANOS_IN_A_THOUSAND_SECONDS: u128 = 1_000_000_000_000;
 
 #[derive(Clone, Copy, Debug, Default)]
 pub struct Shown {
     last: Option<u32>,
+    shown_at: Option<Duration>,
     woke: Option<Duration>,
     pub ever: Refreshes,
     pub frames: Frames,
@@ -35,10 +37,18 @@ impl Shown {
             return None;
         }
         let woke = self.woke.take();
+        let before = self.shown_at.replace(at);
         if switches || woke.is_some() {
             self.last = None;
         }
-        let since = sequence.map_or(Refreshes::default(), |sequence| self.frame(sequence));
+        let since = match sequence.filter(|sequence| *sequence != NOT_COUNTED) {
+            Some(sequence) => self.frame(sequence),
+            None if switches || woke.is_some() => Refreshes::default(),
+            None => {
+                let took = at.saturating_sub(before.unwrap_or(at));
+                self.counted(nearest_refreshes(took, refresh_mhz))
+            }
+        };
         Some(match woke.filter(|_| !switches) {
             Some(woke) => self.counted(refreshes_in(at.saturating_sub(woke), refresh_mhz)),
             None => since,
@@ -61,6 +71,12 @@ impl Shown {
         self.ever.add(more);
         more
     }
+}
+
+fn nearest_refreshes(took: Duration, refresh_mhz: i32) -> u32 {
+    let rate = u128::try_from(refresh_mhz).unwrap_or(0);
+    let refreshes = took.as_nanos().saturating_mul(rate) + NANOS_IN_A_THOUSAND_SECONDS / 2;
+    u32::try_from(refreshes / NANOS_IN_A_THOUSAND_SECONDS).unwrap_or(u32::MAX)
 }
 
 fn refreshes_in(took: Duration, refresh_mhz: i32) -> u32 {
@@ -250,6 +266,18 @@ mod tests {
         assert_eq!(desk.wakes(None, ms(5)), refreshes(1, 0));
         assert_eq!(desk.frame(Some(162), ms(0)), refreshes(0, 0));
         assert_eq!(desk.frame(Some(163), ms(0)), refreshes(1, 0));
+    }
+
+    #[test]
+    fn a_card_that_does_not_number_its_refreshes_is_counted_by_the_clock() {
+        let ms = Duration::from_millis;
+        for sequence in [Some(NOT_COUNTED), None] {
+            let mut desk = Desk::new();
+            let told = [1_000, 1_017, 1_032, 1_066, 9_000].map(|at| desk.frame(sequence, ms(at)));
+            let (none, one) = (refreshes(0, 0), refreshes(1, 0));
+            assert_eq!(told, [none, one, one, refreshes(2, 1), none]);
+            assert_eq!(desk.wakes(sequence, ms(5)), one);
+        }
     }
 
     fn minute() -> (Instant, Lately) {
