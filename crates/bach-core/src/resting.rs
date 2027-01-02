@@ -82,7 +82,7 @@ impl<T: PartialEq> Resting<T> {
     }
 }
 
-fn one_refresh(refresh_mhz: i32) -> Duration {
+pub fn one_refresh(refresh_mhz: i32) -> Duration {
     let rate = u64::try_from(refresh_mhz).ok().filter(|rate| *rate > 0);
     Duration::from_nanos(1_000_000_000_000 / rate.unwrap_or(60_000))
 }

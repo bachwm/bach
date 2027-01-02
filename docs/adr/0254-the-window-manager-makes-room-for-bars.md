@@ -1,6 +1,6 @@
 # 0254: The window manager makes room for bars
 
-Status: Accepted
+Status: Accepted; 0761 changes rule 6 for `focus click`
 
 ## Context
 

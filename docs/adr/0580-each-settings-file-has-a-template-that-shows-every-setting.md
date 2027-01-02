@@ -1,6 +1,6 @@
 # 0580: Each settings file has a template that shows every setting
 
-Status: Accepted; the exception in rule 4 superseded by 0555 (without the line it is `bach-wm`, so the copied file starts nothing else)
+Status: Accepted; the exception in rule 4 superseded by 0555 (without the line it is `bach-wm`, so the copied file starts nothing else). Rules 3 and 4 are changed for `wm.kdl` by 0763, whose command also copies the templates
 
 ## Context
 

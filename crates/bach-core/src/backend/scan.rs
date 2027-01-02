@@ -17,13 +17,14 @@ use crate::adapter::{
 use crate::backend::tty::handle;
 
 const ATTEMPTS: u32 = 3;
+const ANSWERS_QUEUED: usize = 8;
 const BETWEEN_ATTEMPTS: Duration = Duration::from_millis(100);
 
 pub fn answers() -> (
     calloop::channel::SyncSender<Answer<DrmMode>>,
     Channel<Answer<DrmMode>>,
 ) {
-    calloop::channel::sync_channel::<Answer<DrmMode>>(1)
+    calloop::channel::sync_channel::<Answer<DrmMode>>(ANSWERS_QUEUED)
 }
 
 pub fn start(
@@ -65,6 +66,7 @@ fn serve(
             },
         );
         let answer = Answer {
+            card: request.card,
             scan: request.scan,
             asked: request.asked,
             probed_all: request.probe_all,

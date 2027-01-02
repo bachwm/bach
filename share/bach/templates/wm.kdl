@@ -2,12 +2,11 @@
 //
 // HOW TO USE THIS FILE
 //
-//   Copy it to ~/.config/bach/wm.kdl and change what you like. Save it, and
-//   bach-wm reads it at once.
-//
-//   Your file counts alone. When your system has default settings in
-//   /etc/xdg/bach/wm.kdl, for example with a bar, they no longer count once
-//   you have a file. `bach-wm own-settings` begins yours as a copy of them.
+//   This is Bach's desktop, and the settings of everybody who has none of their
+//   own. An update brings it anew, so do not change it in /etc/xdg/bach or in
+//   /usr/share. `bachctl config init` puts a copy into ~/.config/bach. Change
+//   what you like in yours and save it, and bach-wm reads it at once. From then
+//   on only your file counts.
 //
 //   Lines that begin with two slashes, like this one, are only text.
 //
@@ -15,12 +14,14 @@
 //   it on. In front of a block, the /- switches off all of it, down to its
 //   closing brace.
 //
+//   Switched on is what makes Bach's desktop: the bar, the wallpaper, the
+//   launcher, some of the looks and the keys. The programs of it that lie in
+//   /usr/share/bach/desktop come with the desktop, on Arch in the package
+//   bach-desktop.
+//
 //   A switched-off setting shows what bach-wm does anyway, so nothing changes
 //   until you change the value. Only where the text above it says "Example"
 //   does it show something that bach-wm does not do by itself.
-//
-//   So this file, copied as it is, changes nothing about what bach-wm does by
-//   itself.
 //
 // WHEN SOMETHING IS WRONG
 //
@@ -50,9 +51,9 @@ version 1
 
 // The program that Mod+Return opens. Each argument stands in quotes of its
 // own. Without this line it is what $TERMINAL says, else the first of kitty,
-// foot and alacritty that is installed. Example:
+// foot and alacritty that is installed.
 
-/-terminal "kitty"
+terminal "kitty" "--config" "/usr/share/bach/desktop/kitty.conf"
 
 // How the windows of a workspace share the screen.
 //
@@ -66,8 +67,10 @@ version 1
 
 // follows-mouse: the window under the mouse gets the keyboard once you move
 // the mouse onto it. click: it gets it when you click.
+// Without this line it is follows-mouse.
+// With both, launchers and new windows open on the monitor where the mouse is.
 
-/-focus follows-mouse
+focus click
 
 // yes: when a key takes you to another window, the mouse goes there too.
 
@@ -117,9 +120,9 @@ version 1
 // further down, for certain windows only.
 
 // The room between windows, and between them and the edge of the screen, 0 to
-// 200.
+// 200. Without this line it is inner=5 outer=10.
 
-/-gaps inner=5 outer=10
+gaps inner=4 outer=8
 
 // The frame around each window: its width, 0 to 32. Its colours come from your
 // theme (theme.kdl), in which the frame of the window you are in fades from one
@@ -135,15 +138,15 @@ version 1
 //
 //     border width=2 focused="#4c7899" focused-to="#88c0d0" other="#333333" other-to="#555555" angle=45
 
-// How round the corners are, 0 to 64. 0 is square.
+// How round the corners are, 0 to 64. 0 is square. Without this line it is 8.
 
-/-corners radius=8
+corners radius=10
 
 // A soft shadow under each window: how far it reaches, 0 to 100, its colour,
 // how strong it is in percent, and how far it is moved to the right and down,
-// -100 to 100. There is none without this line. Example:
+// -100 to 100. There is none without this line.
 
-/-shadow size=20 color="#000000" strength=40 x=0 y=4
+shadow size=18 color="#000000" strength=25 x=0 y=4
 
 // A glow around the window you are in. There is none without this line. Leave
 // `color` out for the colour of your theme. Example:
@@ -233,12 +236,32 @@ version 1
 // ===========================================================================
 
 // `autostart` starts a program once, when you log in. No shell reads the line.
-// For ~ or $HOME let a shell do it, as in the last one. A new line counts from
-// your next login on. Example:
+// A change of these lines counts from your next login on.
 
-/-autostart "waybar"
-/-autostart "mako"
-/-autostart "bach-power"
+// Sleep and battery, and the colours of your theme for other programs.
+
+autostart "bach-power"
+autostart "bach-theme"
+
+// The bar, the notifications and the wallpaper. `themed` starts a program with
+// the colours of your theme in the file that has @ in front.
+
+autostart "/usr/share/bach/desktop/themed" "waybar" "--config" "/usr/share/bach/desktop/bar.jsonc" "--style" "@bar.css"
+autostart "/usr/share/bach/desktop/themed" "mako" "--config" "@mako.conf"
+autostart "bach-theme" "wallpaper"
+
+// The window that asks for an administrator's password.
+
+autostart "/usr/lib/mate-polkit/polkit-mate-authentication-agent-1"
+
+// The list of the most important keys, at your first login only.
+
+autostart "/usr/share/bach/desktop/keys" "--once"
+
+// For ~ or $HOME let a shell start the program. This one shows a picture of your
+// own, in place of the line `autostart "bach-theme" "wallpaper"`: take that one
+// out when you switch this one on. Example:
+
 /-autostart "sh" "-c" "exec swaybg -m fill -i ~/pictures/lake.jpg"
 
 // `autostart-always` also starts it again when bach-wm itself starts again. It
@@ -373,14 +396,15 @@ version 1
 //  KEYS
 // ===========================================================================
 
-// Your keys come on top of the ones bach-wm has by itself.
+// All keys stand in the block `keys` below. Most of them bach-wm has by itself,
+// and yours come on top of those.
 //
 //   bind "Mod+b" run "firefox"     adds a key, or gives it another action
 //   unbind "Mod+w"                 takes a key away
 //
-// The block below holds the keys that bach-wm has by itself. Taking a line out
-// of it does not take the key away: write `unbind` for that. You need not keep
-// the lines you do not change. Each key can stand in the block once.
+// Taking out the line of a key that bach-wm has by itself does not take the key
+// away: write `unbind` for that. You need not keep the lines you do not change.
+// Each key can stand in the block once.
 //
 // A KEY is its modifiers and one key name, joined with +. The modifiers are
 // Mod, Super, Shift, Ctrl and Alt. The key names are
@@ -456,16 +480,17 @@ version 1
 // neighbours give the room. In the overview the left button alone takes a
 // window to another place or workspace. That cannot be changed yet.
 
-// This line takes all keys away that bach-wm has by itself, so that only yours
-// count. Have a key that opens a terminal before you switch it on. If you then
-// use the block below, switch on the block `mode "resize"` after it too, or
-// take out the line with Mod+r. Example:
+// This line takes all keys away that bach-wm has by itself, so that only the
+// block below counts. Switch on its line with Mod+Return too, which opens a
+// terminal, and the block `mode "resize"` after it, or take out the line with
+// Mod+r. Example:
 
 /-no-default-keys
 
-// The keys that bach-wm has by itself, and after them some ideas.
+// The keys: first those that bach-wm has by itself, then those of Bach's
+// desktop, and after them some ideas.
 
-/-keys {
+keys {
     // This one is there without a line and opens the `terminal` from the top of
     // the file. Switch the line on only to open something else.
     /-bind "Mod+Return" run "kitty"
@@ -559,29 +584,34 @@ version 1
     // The menu to lock, log out, sleep, restart or shut down.
     bind "Mod+Escape" run "bach-logout"
 
-    // From here on, nothing is there by itself. Example:
-    /-bind "Mod+d" run "fuzzel"
+    // From here on, nothing is there by itself. These keys belong to Bach's
+    // desktop: the launcher, the list of keys, and dark or light.
+    bind "Mod+d" run "/usr/share/bach/desktop/themed" "fuzzel" "--config" "@fuzzel.ini"
+    bind "Mod+F1" run "/usr/share/bach/desktop/keys"
+    bind "Mod+F2" run "bach-theme" "toggle"
+
+    // Volume, music and brightness, also while the screen is locked.
+    bind "XF86AudioRaiseVolume" run "wpctl" "set-volume" "--limit" "1" "@DEFAULT_AUDIO_SINK@" "5%+" repeat=yes while-locked=yes
+    bind "XF86AudioLowerVolume" run "wpctl" "set-volume" "@DEFAULT_AUDIO_SINK@" "5%-" repeat=yes while-locked=yes
+    bind "XF86AudioMute" run "wpctl" "set-mute" "@DEFAULT_AUDIO_SINK@" "toggle" while-locked=yes
+    bind "XF86AudioMicMute" run "wpctl" "set-mute" "@DEFAULT_AUDIO_SOURCE@" "toggle" while-locked=yes
+    bind "XF86AudioPlay" run "playerctl" "play-pause" while-locked=yes
+    bind "XF86AudioNext" run "playerctl" "next" while-locked=yes
+    bind "XF86AudioPrev" run "playerctl" "previous" while-locked=yes
+    bind "XF86MonBrightnessUp" run "brightnessctl" "set" "+5%" repeat=yes while-locked=yes
+    bind "XF86MonBrightnessDown" run "brightnessctl" "set" "5%-" repeat=yes while-locked=yes
+
+    // Ideas. Example:
     /-bind "Mod+b" run "firefox"
     /-bind "Mod+Print" run "sh" "-c" "exec bachctl screenshot ~/pictures"
     /-bind "Mod+grave" scratchpad "notes"
     /-bind "Mod+n" name-workspace "mail"
     /-bind "Mod+Ctrl+Tab" workspace next
-    /-bind "Mod+F1" focus-window 1
+    /-bind "Mod+F3" focus-window 1
 
     // Where a drawing tablet draws, and which way it lies: a frame over your
     // screens that you drag to the place. Example:
     /-bind "Mod+p" run "bach-tablet"
-
-    // Volume, music and brightness, also while the screen is locked. Example:
-    /-bind "XF86AudioRaiseVolume" run "wpctl" "set-volume" "@DEFAULT_AUDIO_SINK@" "5%+" repeat=yes while-locked=yes
-    /-bind "XF86AudioLowerVolume" run "wpctl" "set-volume" "@DEFAULT_AUDIO_SINK@" "5%-" repeat=yes while-locked=yes
-    /-bind "XF86AudioMute" run "wpctl" "set-mute" "@DEFAULT_AUDIO_SINK@" "toggle" while-locked=yes
-    /-bind "XF86AudioMicMute" run "wpctl" "set-mute" "@DEFAULT_AUDIO_SOURCE@" "toggle" while-locked=yes
-    /-bind "XF86AudioPlay" run "playerctl" "play-pause" while-locked=yes
-    /-bind "XF86AudioNext" run "playerctl" "next" while-locked=yes
-    /-bind "XF86AudioPrev" run "playerctl" "previous" while-locked=yes
-    /-bind "XF86MonBrightnessUp" run "brightnessctl" "set" "+5%" repeat=yes while-locked=yes
-    /-bind "XF86MonBrightnessDown" run "brightnessctl" "set" "5%-" repeat=yes while-locked=yes
 }
 
 // A mode has keys of its own. While it is on, only those count, so one of them

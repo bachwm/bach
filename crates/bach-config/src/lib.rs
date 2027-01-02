@@ -94,6 +94,8 @@ const SCROLLS: [(&str, Scroll); 3] = [
     ("edge", Scroll::Edge),
     ("off", Scroll::Off),
 ];
+const MAX_CARD_BYTES: usize = 64;
+const DRAWING_CARD_TAKES: &str = "`drawing-card` takes the word `auto` without quotes, or the address of a graphics card in quotes, as `bachctl status` shows it, such as \"0000:01:00.0\"";
 const X11_APPS: [(&str, X11Apps); 2] = [
     ("sharp", X11Apps::Sharp),
     ("right-size", X11Apps::RightSize),
@@ -310,6 +312,7 @@ pub struct Settings {
     pub names: Vec<Name>,
     pub outputs: Vec<Output>,
     pub main_screen: Vec<String>,
+    pub drawing_card: Option<DrawingCard>,
     pub profiles: Vec<Profile>,
     pub keyboard: Option<Keyboard>,
     pub touchpad: Option<Touchpad>,
@@ -325,6 +328,12 @@ pub struct Settings {
     pub window_manager: Manager,
     pub emergency_terminal: Option<Command>,
     pub lock: Locking,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum DrawingCard {
+    Auto,
+    At(String),
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -550,6 +559,17 @@ fn turned(value: &Value) -> Option<Turned> {
 fn monitor(value: &Value) -> Option<&str> {
     match value {
         Value::Text(name) if (1..=MAX_OUTPUT_NAME_BYTES).contains(&name.len()) => Some(name),
+        _ => None,
+    }
+}
+
+fn drawing_card(value: &Value) -> Option<DrawingCard> {
+    let plain = |b: u8| b.is_ascii_alphanumeric() || b".:-_".contains(&b);
+    match value {
+        Value::Word(word) if word == "auto" => Some(DrawingCard::Auto),
+        Value::Text(at) if (1..=MAX_CARD_BYTES).contains(&at.len()) && at.bytes().all(plain) => {
+            Some(DrawingCard::At(at.clone()))
+        }
         _ => None,
     }
 }
@@ -1370,6 +1390,9 @@ fn settings(nodes: &[Node], errors: &mut Errors<'_>) -> Settings {
             }
             "screens-off-on-battery-after-minutes" => {
                 settings.screens_off_on_battery_after_minutes = screens_off_after(node, errors);
+            }
+            "drawing-card" => {
+                settings.drawing_card = leaf(node, DRAWING_CARD_TAKES, errors, drawing_card);
             }
             "x11-apps" => settings.x11_apps = one_word(node, &X11_APPS, errors),
             "lid-closed-panel" => {

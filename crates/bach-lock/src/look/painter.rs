@@ -69,6 +69,7 @@ pub struct Field {
     pub notes: Vec<Note>,
     pub more: Vec<Note>,
     pub turn: u64,
+    pub everywhere: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -78,6 +79,16 @@ pub struct Scene {
     pub date: String,
     pub field: Option<Field>,
     pub login: Option<Login>,
+}
+
+impl Scene {
+    pub fn beside_the_pointer(&self) -> Scene {
+        Scene {
+            field: self.field.clone().filter(|field| field.everywhere),
+            login: None,
+            ..self.clone()
+        }
+    }
 }
 
 struct Part<K, V> {
@@ -661,6 +672,7 @@ pub(super) mod tests {
                 ],
                 more: vec![note("3 wrong passwords since the lock", Ink::Quiet)],
                 turn: 0,
+                everywhere: false,
             }),
         }
     }

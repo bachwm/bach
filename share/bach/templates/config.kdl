@@ -3,9 +3,10 @@
 //
 // HOW TO USE THIS FILE
 //
-//   Copy it to ~/.config/bach/config.kdl and change what you like.
-//   Save it, and Bach reads it at once. You need not log in again, except
-//   where the text says so.
+//   `bachctl config init` puts a copy of it into ~/.config/bach, beside one of
+//   each other settings file. Change what you like in yours and save it, and
+//   Bach reads it at once. You need not log in again, except where the text
+//   says so.
 //
 //   Lines that begin with two slashes, like this one, are only text.
 //
@@ -260,6 +261,20 @@ version 1
 // Example:
 
 /-main-screen "big" "BOE-0A1B"
+
+// For a computer with two graphics cards, such as a laptop with a chip from
+// Intel and one from NVIDIA: which of them draws. The monitors of the other one
+// light too and show what this one draws. If a monitor on the other card is not
+// smooth, try that card here.
+//
+//   auto              the card of the laptop's own screen, otherwise one that
+//                     has a monitor
+//   "0000:01:00.0"    the card with this address. `bachctl status` shows the
+//                     addresses. If it is not there, Bach chooses as with auto.
+//
+// It counts from your next login.
+
+/-drawing-card auto
 
 // A profile holds the settings for one set of monitors: one for the desk, one
 // for the office. Bach takes it by itself when exactly its monitors are

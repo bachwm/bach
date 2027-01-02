@@ -1,8 +1,8 @@
 use std::ffi::{OsStr, OsString};
-use std::fs::{self, DirBuilder, File, OpenOptions};
+use std::fs::{self, File, OpenOptions};
 use std::io::{self, ErrorKind, Read, Write};
 use std::os::unix::ffi::{OsStrExt, OsStringExt};
-use std::os::unix::fs::{DirBuilderExt, MetadataExt, OpenOptionsExt};
+use std::os::unix::fs::{MetadataExt, OpenOptionsExt};
 use std::path::{Path, PathBuf};
 
 use crate::config::FILE;
@@ -10,7 +10,6 @@ use crate::config::FILE;
 const FOLDERS: &str = "/etc/xdg";
 const TEMPLATE: &str = "/usr/share/bach/templates/wm.kdl";
 const LONGEST_HEAD: usize = 16 * 1024;
-const NAMES_TRIED: u32 = 16;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Usual {
@@ -136,29 +135,6 @@ pub fn for_the_session(copy: Option<&Copy>, folders: &[PathBuf]) -> (Option<Usua
     (usual, notes)
 }
 
-fn put_whole(path: &Path, bytes: &[u8]) -> io::Result<()> {
-    let (beside, mut file) = begins_beside(path)?;
-    let put = file
-        .write_all(bytes)
-        .and_then(|()| file.sync_all())
-        .and_then(|()| fs::hard_link(&beside, path));
-    let _ = fs::remove_file(&beside);
-    put
-}
-
-fn begins_beside(path: &Path) -> io::Result<(PathBuf, File)> {
-    let own = std::process::id();
-    for number in 0..NAMES_TRIED {
-        let beside = path.with_extension(format!("kdl.{own}-{number}"));
-        match File::create_new(&beside) {
-            Ok(file) => return Ok((beside, file)),
-            Err(error) if error.kind() == ErrorKind::AlreadyExists => {}
-            Err(error) => return Err(error),
-        }
-    }
-    Err(io::Error::other("every name for the copy is taken"))
-}
-
 pub fn become_own(path: Option<&Path>, usual: Option<&Usual>) -> Result<String, String> {
     let path = path
         .ok_or("no place for the file: neither XDG_CONFIG_HOME nor HOME is set to a full path")?;
@@ -178,18 +154,10 @@ pub fn become_own(path: Option<&Path>, usual: Option<&Usual>) -> Result<String, 
             usual.file.display()
         ));
     }
-    let failed = |why: io::Error| format!("{shown}: cannot be written: {why}");
-    if let Some(folder) = path.parent() {
-        DirBuilder::new()
-            .recursive(true)
-            .mode(0o700)
-            .create(folder)
-            .map_err(failed)?;
-    }
-    match put_whole(path, &usual.bytes) {
+    match bach_file::begins(path, &usual.bytes) {
         Ok(()) => {}
         Err(error) if error.kind() == ErrorKind::AlreadyExists => return Err(is_there()),
-        Err(error) => return Err(failed(error)),
+        Err(why) => return Err(format!("{shown}: cannot be written: {why}")),
     }
     Ok(format!(
         "copied {} to {shown}; from now on only this file counts, and without it the default counts again",

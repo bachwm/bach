@@ -1,6 +1,6 @@
 # 0231: Dwindle tiling and numbered workspaces in bach-wm's first build
 
-Status: Accepted; what rule 4 says about a screen that goes or comes is replaced by 0246; the screen of rules 1 and 2 is what the bars leave free of it (0254); focus follows the pointer of rule 5 only once the person moved it there (0312), and also onto a screen where no window is under it (0263); while a window is dragged rule 2 does not hold it back, and a dragged tile of rule 6 tiles again where it is dropped (0279); a tile that a direction key of rule 6 sends to the next screen stands on the side it came from (0374); the focus of rule 5 jumps over no screen on its way (0581)
+Status: Accepted; what rule 4 says about a screen that goes or comes is replaced by 0246; the screen of rules 1 and 2 is what the bars leave free of it (0254); focus follows the pointer of rule 5 only once the person moved it there (0312), and also onto a screen where no window is under it (0263); while a window is dragged rule 2 does not hold it back, and a dragged tile of rule 6 tiles again where it is dropped (0279); a tile that a direction key of rule 6 sends to the next screen stands on the side it came from (0374); the focus of rule 5 jumps over no screen on its way (0581); with `focus click` a new window of rule 1 opens where the mouse is (0761)
 
 ## Context
 

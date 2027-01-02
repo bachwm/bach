@@ -204,8 +204,11 @@ pub fn modes_running(state: &str) -> Vec<String> {
 }
 
 pub(super) fn screens(crtcs: usize) -> Result<(), String> {
-    let device = PathBuf::from(DEVICE);
-    make(&device)?;
+    a_card(Path::new(DEVICE), crtcs, &PLUGGED)
+}
+
+pub(super) fn a_card(device: &Path, crtcs: usize, plugged: &[bool]) -> Result<(), String> {
+    make(device)?;
     for index in 0..crtcs {
         let crtc = device.join(format!("crtcs/crtc{index}"));
         let plane = device.join(format!("planes/plane{index}"));
@@ -217,7 +220,7 @@ pub(super) fn screens(crtcs: usize) -> Result<(), String> {
             &plane.join("possible_crtcs").join(format!("crtc{index}")),
         )?;
     }
-    for (index, plugged) in PLUGGED.iter().enumerate() {
+    for (index, plugged) in plugged.iter().enumerate() {
         let encoder = device.join(format!("encoders/encoder{index}"));
         make(&encoder)?;
         for crtc in 0..crtcs {
@@ -226,7 +229,7 @@ pub(super) fn screens(crtcs: usize) -> Result<(), String> {
                 &encoder.join("possible_crtcs").join(format!("crtc{crtc}")),
             )?;
         }
-        let connector = connector(index);
+        let connector = device.join(format!("connectors/connector{index}"));
         make(&connector)?;
         link(
             &encoder,

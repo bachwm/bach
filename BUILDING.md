@@ -54,7 +54,7 @@ cargo xtask login-stage
 |---|---|---|
 | `cargo test --workspace --locked` | All tests that need no virtual machine | `dbus libegl1 libegl-mesa0 libgles2 libgl1-mesa-dri` on Ubuntu and Debian, `dbus mesa` on Arch |
 | `cargo xtask wlcs` | The Wayland conformance suite WLCS | `cmake libboost-dev libgtest-dev libgmock-dev libwayland-dev` on Ubuntu and Debian, `cmake boost gtest wayland` on Arch |
-| `cargo xtask vm-test` | The real compositor on imaginary screens in ten virtual machines | [its own page](docs/ci/vm-test.md) names it |
+| `cargo xtask vm-test` | The real compositor on imaginary screens in eleven virtual machines | [its own page](docs/ci/vm-test.md) names it |
 | `cargo xtask plant-bugs`, `cargo xtask plant-vm-bugs` | Break Bach on purpose and want a test to notice | the same as the tests they run |
 | `scripts/full-checks.sh` | Everything above | a strong computer |
 

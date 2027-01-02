@@ -1,6 +1,7 @@
 mod choosing;
 mod crab;
 mod doctor;
+mod init;
 mod json;
 mod leaving;
 mod login;
@@ -29,7 +30,7 @@ use rustix::event::{PollFd, PollFlags, poll};
 use rustix::net::{RecvAncillaryBuffer, RecvAncillaryMessage, RecvFlags};
 use rustix::termios::tcgetwinsize;
 
-const USAGE: &str = "usage: bachctl status [--socket PATH]\n       bachctl doctor [--all] [--socket PATH]\n       bachctl doctor report [--socket PATH]\n       bachctl state|watch [--version N] [--socket PATH]\n       bachctl output retry [--socket PATH]\n       bachctl output PLACE|NAME mode WxH[@HZ] | scale S | turned right|left|upside-down|upright\n                                 | position x=X y=Y | screen off|on | flipped yes|no\n                                 | mirror NAME|none | main yes [--socket PATH]\n       bachctl keep|revert [--socket PATH]\n       bachctl profile [--socket PATH]\n       bachctl profile use NAME|--automatic [--socket PATH]\n       bachctl profile save|show|delete NAME [--socket PATH]\n       bachctl profile rename NAME NEW-NAME [--socket PATH]\n       bachctl config check [FILE]\n       bachctl config show|reload [--socket PATH]\n       bachctl screens off|on [--socket PATH]\n       bachctl wm [restart] [--socket PATH]\n       bachctl wm take [--socket PATH] PROGRAM [ARGS...]\n       bachctl lock [check|take] [--socket PATH]\n       bachctl lock take [--contract plain] [--socket PATH] PROGRAM [ARGS...]\n       bachctl logout [--anyway] [--socket PATH]\n       bachctl screenshot [FOLDER] [--socket PATH]\n       bachctl choose [--socket PATH]\n       bachctl login setup gui|tui\n       bachctl crab\n       bachctl --version";
+const USAGE: &str = "usage: bachctl status [--socket PATH]\n       bachctl doctor [--all] [--socket PATH]\n       bachctl doctor report [--socket PATH]\n       bachctl state|watch [--version N] [--socket PATH]\n       bachctl output retry [--socket PATH]\n       bachctl output PLACE|NAME mode WxH[@HZ] | scale S | turned right|left|upside-down|upright\n                                 | position x=X y=Y | screen off|on | flipped yes|no\n                                 | mirror NAME|none | main yes [--socket PATH]\n       bachctl keep|revert [--socket PATH]\n       bachctl profile [--socket PATH]\n       bachctl profile use NAME|--automatic [--socket PATH]\n       bachctl profile save|show|delete NAME [--socket PATH]\n       bachctl profile rename NAME NEW-NAME [--socket PATH]\n       bachctl config init\n       bachctl config check [FILE]\n       bachctl config show|reload [--socket PATH]\n       bachctl screens off|on [--socket PATH]\n       bachctl wm [restart] [--socket PATH]\n       bachctl wm take [--socket PATH] PROGRAM [ARGS...]\n       bachctl lock [check|take] [--socket PATH]\n       bachctl lock take [--contract plain] [--socket PATH] PROGRAM [ARGS...]\n       bachctl logout [--anyway] [--socket PATH]\n       bachctl screenshot [FOLDER] [--socket PATH]\n       bachctl choose [--socket PATH]\n       bachctl login setup gui|tui\n       bachctl crab\n       bachctl --version";
 const WAIT: Duration = Duration::from_secs(2);
 const LOCK_WAIT: Duration = Duration::from_secs(8);
 const LONGEST: u64 = 64 * 1024;
@@ -139,6 +140,7 @@ enum Ask {
     Screenshot(PathBuf, Option<PathBuf>),
     Choose(Option<PathBuf>),
     Login(login::Kind),
+    Init,
     Crab,
     MayGo,
     Help,
@@ -163,6 +165,7 @@ impl Ask {
             | Ask::Report(_)
             | Ask::LockCheck(_)
             | Ask::Check(_)
+            | Ask::Init
             | Ask::Crab
             | Ask::MayGo
             | Ask::Login(_)
@@ -234,6 +237,9 @@ fn parse(args: &[String]) -> Result<Ask, String> {
         [first, rest @ ..] if first == "profile" => Ok(Ask::Line(profile_line(rest)?, given)),
         [first, second] if first == "config" && CONFIG_ASKED.contains(&second.as_str()) => {
             Ok(Ask::Line(format!("config {second}\n"), given))
+        }
+        [first, second] if given.is_none() && first == "config" && second == "init" => {
+            Ok(Ask::Init)
         }
         [first, second] if given.is_none() && first == "config" && second == "check" => {
             Ok(Ask::Check(None))
@@ -1210,6 +1216,7 @@ fn main() -> ExitCode {
                 return choosing::choose(at(given)).map(|text| (text, false));
             }
             Ask::Login(kind) => return login::set_up(kind).map(|()| (String::new(), false)),
+            Ask::Init => return init::begin().map(|text| (text, false)),
             Ask::Crab => return Err(crab::become_the_crab()),
             Ask::MayGo => {
                 return Places::here()
@@ -1564,8 +1571,11 @@ mod tests {
                 Some(PathBuf::from("/run/x.sock"))
             ))
         );
+        assert_eq!(parse(&words("config init")), Ok(Ask::Init));
         for wrong in [
             "config",
+            "config init a",
+            "config init --socket /run/x.sock",
             "config check a b",
             "config check --socket /run/x.sock",
             "config check a --socket /run/x.sock",

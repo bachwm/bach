@@ -78,12 +78,24 @@ impl Pacer {
     }
 
     fn handed_over(&mut self, now: Instant, patience: Duration) {
+        self.waits(now, patience);
+        self.accepted();
+    }
+
+    pub fn sent(&mut self, now: Instant) {
+        self.waits(now, DEADLINE);
+    }
+
+    fn waits(&mut self, now: Instant, patience: Duration) {
         self.phase = Phase::Waiting(now);
         self.outstanding = true;
-        self.refusals = 0;
         self.late = false;
         self.patience = patience;
         self.switches = patience == SWITCHING;
+    }
+
+    fn accepted(&mut self) {
+        self.refusals = 0;
         self.busy = None;
     }
 
@@ -122,6 +134,7 @@ impl Pacer {
         }
         self.outstanding = false;
         self.late = false;
+        self.accepted();
         if self.phase != Phase::GivenUp && !self.lost {
             self.phase = Phase::Ready;
         }
@@ -165,8 +178,13 @@ impl Pacer {
         }
     }
 
+    pub fn not_taken(&mut self) {
+        self.outstanding = false;
+        self.phase = Phase::Ready;
+    }
+
     pub fn refused(&mut self, now: Instant) -> bool {
-        self.phase = Phase::Refused(now);
+        self.rests_after_a_refusal(now);
         self.refusals = self.refusals.saturating_add(1);
         self.refusals >= REFUSALS_IN_A_ROW
     }
@@ -186,7 +204,17 @@ impl Pacer {
     }
 
     pub fn refused_by_the_seat(&mut self, now: Instant) {
-        self.phase = Phase::Refused(now);
+        self.rests_after_a_refusal(now);
+    }
+
+    fn rests_after_a_refusal(&mut self, now: Instant) {
+        if !self.outstanding {
+            self.phase = Phase::Refused(now);
+        }
+    }
+
+    pub fn was_refused(&self) -> bool {
+        self.refusals > 0
     }
 
     pub fn can_draw(&self) -> bool {
@@ -320,6 +348,41 @@ impl Leaving {
 
     pub fn is_empty(&self) -> bool {
         self.crtcs.is_empty()
+    }
+}
+
+#[derive(Debug, Default)]
+pub struct Resetting {
+    crtcs: Vec<u32>,
+}
+
+impl Resetting {
+    pub fn begins(&mut self, frames: &mut Frames, lit: Vec<u32>) -> Result<Dark, String> {
+        for crtc in &lit {
+            frames.light(*crtc)?;
+            frames.submitted(*crtc);
+            frames.switched_off(*crtc);
+        }
+        self.crtcs = lit;
+        Ok(if self.crtcs.is_empty() {
+            Dark::Now
+        } else {
+            Dark::Later
+        })
+    }
+
+    pub fn ends_with(&mut self, crtc: u32) -> bool {
+        let before = self.crtcs.len();
+        self.crtcs.retain(|other| *other != crtc);
+        self.crtcs.is_empty() && before > 0
+    }
+
+    pub fn waits_for(&self, crtc: u32) -> bool {
+        self.crtcs.contains(&crtc)
+    }
+
+    pub fn clear(&mut self) {
+        self.crtcs.clear();
     }
 }
 
@@ -485,6 +548,33 @@ mod tests {
     }
 
     #[test]
+    fn a_reset_ends_when_all_that_was_lit_has_said_that_it_is_dark() {
+        let (mut resetting, mut frames) = (Resetting::default(), Frames::default());
+        assert_eq!(resetting.begins(&mut frames, vec![]), Ok(Dark::Now));
+        assert!(!resetting.ends_with(41));
+        let lit = vec![41, 42];
+        assert_eq!(resetting.begins(&mut frames, lit), Ok(Dark::Later));
+        assert!(frames.light(41).is_err() && resetting.waits_for(41));
+        assert_eq!(frames.completed(41), Completion::Stale);
+        assert!(!resetting.ends_with(41) && !resetting.ends_with(41));
+        assert_eq!(frames.light(41), Ok(()));
+        assert_eq!(frames.completed(42), Completion::Stale);
+        assert!(resetting.ends_with(42) && !resetting.ends_with(42));
+    }
+
+    #[test]
+    fn a_picture_that_fails_while_another_is_under_way_leaves_the_wait_for_that_one() {
+        let start = Instant::now();
+        let mut pacer = Pacer::default();
+        pacer.sent(start);
+        assert!(!pacer.refused(start));
+        assert!(pacer.was_refused());
+        assert_eq!(pacer.tick(true, overdue(start)), Tick::Stall);
+        assert!(pacer.completed());
+        assert!(!pacer.was_refused() && pacer.can_draw());
+    }
+
+    #[test]
     fn the_first_completion_after_a_mode_set_is_accepted() {
         let start = Instant::now();
         let mut pacer = Pacer::default();
@@ -493,6 +583,26 @@ mod tests {
         assert!(!pacer.can_draw());
         assert!(pacer.completed());
         assert!(pacer.can_draw());
+    }
+
+    #[test]
+    fn a_frame_that_is_only_sent_clears_no_refusal_before_it_is_shown() {
+        let start = Instant::now();
+        let mut pacer = Pacer::default();
+        for refusal in 1..=REFUSALS_IN_A_ROW {
+            pacer.sent(start);
+            pacer.not_taken();
+            assert_eq!(pacer.refused(start), refusal == REFUSALS_IN_A_ROW);
+        }
+        assert_eq!(pacer.busy(start, false), Busy::Began);
+        pacer.sent(start);
+        pacer.not_taken();
+        let late = start + SWITCHING + Duration::from_millis(1);
+        assert_eq!(pacer.busy(late, false), Busy::TooLong);
+        pacer.sent(late);
+        assert!(pacer.completed());
+        assert!(!pacer.refused(late));
+        assert_eq!(pacer.busy(late, false), Busy::Began);
     }
 
     #[test]

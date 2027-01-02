@@ -3,10 +3,9 @@ use std::time::{Duration, Instant};
 
 use bach_model::{
     Arrangement, Asked, COMMANDED, Change, Chosen, Command, Commanded, Config, Connected,
-    ConnectorId, CrtcId, Drive, Event, Fit, Grace, Hold, InstanceId, Key, Kind, Layouts, Link,
-    Mode, Model, OnTrial, Outcome, Phase, PlaceId, Places, Scale, Screen, Seen, Setting, Shows,
-    Size, Snapshot, Spot, Standing, Time, Turn, Unsound, Wanted, built_in, closest, on_the_desktop,
-    shows, stays_lit,
+    ConnectorId, CrtcId, Event, Fit, Grace, Hold, InstanceId, Key, Kind, Layouts, Mode, Model,
+    OnTrial, Outcome, PlaceId, Places, Scale, Screen, Seen, Setting, Shows, Size, Snapshot, Spot,
+    Standing, Time, Turn, Unsound, Wanted, built_in, closest, on_the_desktop, shows, stays_lit,
 };
 
 use crate::blackbox::Journal;
@@ -15,21 +14,24 @@ use crate::control::changing::{self, Done, No, Tried, What};
 use crate::control::profiles::Asked as Asks;
 use crate::control::spoken::Code;
 use crate::control::state::{self, Origin};
+use crate::flip::Dark;
 use crate::kept::{Kept, Tablet};
 
-use super::repeats::{Looks, Repeats};
+use super::repeats::Looks;
 use super::{
-    Answer, Called, Clocks, Copied, Directory, Doubts, GIVEN_BACK_ASKED_EVERY, GIVEN_BACK_HELD,
-    Look, Naps, PLACES_TOLD, Picture, Probing, Profile, Request, Rereads, Unlit, WAKE_UP_OVERDUE,
-    Wish, called, clock, flip_wished, given_names, hertz, mirror_wished, mode_wished, monitors,
-    name_of, off_wished, position_wished, preferred_first, shape, since_start, stands_for,
-    turn_wished, wish_settings,
+    Answer, Called, CardId, Clocks, Copied, GIVEN_BACK_ASKED_EVERY, GIVEN_BACK_HELD, Look, Naps,
+    Order, PLACES_TOLD, Picture, Profile, Request, Rereads, Socket, Unlit, WAKE_UP_OVERDUE, Wish,
+    clock, flip_wished, given_names, hertz, mirror_wished, mode_wished, name_of, off_wished,
+    position_wished, preferred_first, shape, since_start, stands_for, turn_wished, wish_settings,
 };
 
+mod card;
 mod main_screen;
 mod profiles;
 mod saving;
 mod tablets;
+
+use card::{Card, Offer, Plugged, Under};
 
 const STALLED: &str = "a frame did not complete within a second";
 pub const FAILING: &str = "its frames keep failing";
@@ -40,33 +42,44 @@ pub const SCREENS_OFF: &str =
 pub const SCREENS_ON: &str = "the screens are asked on again";
 pub const STARTS_OVER: &str = "Bach found a fault in what it keeps of the screens and starts over; the screens go dark for a moment";
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Until {
+    Asked,
+    Dark,
+}
+
 pub trait Display {
     type Mode: Clone + PartialEq;
 
     fn describe(mode: &Self::Mode) -> Mode;
     fn look(&mut self, request: Request) -> bool;
-    fn owned(&mut self) -> bool;
-    fn reset(&mut self) -> Result<(), String>;
+    fn answers_later(&self, card: CardId) -> bool;
+    fn can_darken(&self, card: CardId) -> bool;
+    fn order(&mut self, card: CardId, order: Order<Self::Mode>);
+    fn owned(&mut self, card: CardId) -> bool;
+    fn reset(&mut self, card: CardId, until: Until) -> Result<Dark, String>;
     fn light(
         &mut self,
+        card: CardId,
         connector: ConnectorId,
         crtc: CrtcId,
         mode: &Self::Mode,
     ) -> Result<(), Unlit>;
     fn fits_beside(
         &mut self,
+        card: CardId,
         new: (ConnectorId, CrtcId, &Self::Mode),
         lowered: (ConnectorId, CrtcId, &Self::Mode),
     ) -> Result<(), Unlit>;
-    fn switch_off(&mut self, crtc: CrtcId) -> Result<(), String>;
-    fn drain(&mut self) -> bool;
-    fn blocked(&self) -> Vec<u32>;
+    fn switch_off(&mut self, card: CardId, crtc: CrtcId) -> Result<(), String>;
+    fn drain(&mut self, card: CardId) -> bool;
+    fn blocked(&self, card: CardId) -> Vec<u32>;
     fn let_sleep(&mut self);
     fn asleep_total(&mut self) -> Option<Duration>;
-    fn placed(&mut self, places: &[(ConnectorId, PlaceId)]);
-    fn turned(&mut self, turns: &[(ConnectorId, Turn)]);
-    fn flipped(&mut self, flips: &[ConnectorId]);
-    fn mirrored(&mut self, copies: &[(ConnectorId, Copied)]);
+    fn placed(&mut self, places: &[(Socket, PlaceId)]);
+    fn turned(&mut self, turns: &[(Socket, Turn)]);
+    fn flipped(&mut self, flips: &[Socket]);
+    fn mirrored(&mut self, copies: &[(Socket, Copied)]);
     fn arranged(&mut self, spots: &[Spot]);
     fn remember(&mut self, known: &[Arrangement]);
     fn changes_kept(&mut self, kept: &Kept);
@@ -87,11 +100,6 @@ struct Numbered {
     number: u64,
 }
 
-struct Offer {
-    since: Instant,
-    asked: Instant,
-}
-
 struct Darkness {
     dark: Vec<PlaceId>,
     shut: Vec<PlaceId>,
@@ -100,17 +108,11 @@ struct Darkness {
 }
 
 pub struct Driver<D: Display> {
-    model: Model,
-    directory: Directory<D::Mode>,
-    probing: Probing,
-    rereads: Rereads,
-    reread_raised: bool,
-    doubts: Doubts,
-    offer: Option<Offer>,
+    cards: Vec<Card<D::Mode>>,
     places: Places,
     given: Vec<PlaceId>,
     untold: u64,
-    seats: Vec<(ConnectorId, PlaceId)>,
+    seats: Vec<(Socket, PlaceId)>,
     desk: Vec<Screen>,
     lit: Vec<(PlaceId, Size)>,
     wishes: Vec<Wish>,
@@ -132,11 +134,11 @@ pub struct Driver<D: Display> {
     modes: Vec<(PlaceId, Vec<Mode>)>,
     run_out_untold: bool,
     written: Kept,
-    called: Vec<(ConnectorId, Called)>,
+    called: Vec<(Socket, Called)>,
     numbers: Vec<Numbered>,
     numbered: u64,
     looks: Vec<(PlaceId, String, Look, Option<String>)>,
-    mirrored: Vec<(ConnectorId, Copied)>,
+    mirrored: Vec<(Socket, Copied)>,
     names: Vec<(PlaceId, String)>,
     named: Vec<bach_config::Name>,
     aliases: Vec<(PlaceId, String)>,
@@ -153,13 +155,10 @@ pub struct Driver<D: Display> {
     grace: Grace,
     settles: Option<Time>,
     around: bool,
-    undrained: bool,
     requested: bool,
     stopped: bool,
-    away: bool,
+    places_held: bool,
     asleep: bool,
-    dark_asleep: bool,
-    current: bool,
     naps: Naps,
     unannounced: bool,
     found: bool,
@@ -168,31 +167,22 @@ pub struct Driver<D: Display> {
     deadline: Option<Time>,
     started: Instant,
     journal: Option<Journal>,
-    repeats: Repeats,
-    troubles: BTreeMap<InstanceId, String>,
-    gives: Option<(ConnectorId, Mode, InstanceId, ConnectorId)>,
-    gave_way: BTreeMap<InstanceId, InstanceId>,
-    untested: Option<String>,
-    aside: BTreeSet<InstanceId>,
     check: fn(&Model) -> Option<String>,
     mends: bool,
     fault: Option<String>,
     mended: Option<(u64, String)>,
-    untold_fault: bool,
 }
 
 impl<D: Display> Driver<D> {
-    pub fn new(config: Config, grace: Grace, layouts: Vec<Arrangement>, started: Instant) -> Self {
-        let mut probing = Probing::default();
-        probing.something_changed();
+    pub fn new(
+        config: Config,
+        cards: &[CardId],
+        grace: Grace,
+        layouts: Vec<Arrangement>,
+        started: Instant,
+    ) -> Self {
         Self {
-            model: Model::new(config, Time(0)),
-            directory: Directory::default(),
-            probing,
-            rereads: Rereads::default(),
-            reread_raised: false,
-            doubts: Doubts::default(),
-            offer: None,
+            cards: cards.iter().map(|id| Card::new(*id, config)).collect(),
             places: Places::new(grace),
             given: Vec::new(),
             untold: 0,
@@ -239,13 +229,10 @@ impl<D: Display> Driver<D> {
             grace,
             settles: None,
             around: false,
-            undrained: false,
             requested: true,
             stopped: false,
-            away: false,
+            places_held: false,
             asleep: false,
-            dark_asleep: false,
-            current: false,
             naps: Naps::default(),
             unannounced: false,
             found: false,
@@ -254,18 +241,31 @@ impl<D: Display> Driver<D> {
             deadline: None,
             started,
             journal: None,
-            repeats: Repeats::default(),
-            troubles: BTreeMap::new(),
-            gives: None,
-            gave_way: BTreeMap::new(),
-            untested: None,
-            aside: BTreeSet::new(),
             check: Model::broken,
             mends: !cfg!(debug_assertions),
             fault: None,
             mended: None,
-            untold_fault: false,
         }
+    }
+
+    pub fn opens(&mut self, id: CardId, config: Config, now: Instant) {
+        let time = self.time(now);
+        if self.card(id).is_some() {
+            return;
+        }
+        let mut card = Card::new(id, config);
+        card.away = self.away();
+        card.offer = self.cards.iter().find_map(|other| other.offer);
+        let now = [
+            (self.standing_by(), Event::Standby),
+            (self.asleep, Event::Sleeping),
+            (card.away, Event::Paused),
+        ];
+        self.cards.push(card);
+        for (_, event) in now.into_iter().filter(|(holds, _)| *holds) {
+            self.handle(id, event, time);
+        }
+        self.requested = true;
     }
 
     #[cfg(test)]
@@ -310,7 +310,7 @@ impl<D: Display> Driver<D> {
         let said = if closed { LID_CLOSED } else { LID_OPEN };
         display.tell(said);
         self.write_down("lid", said);
-        self.handle(Event::Hotplug, self.time(now));
+        self.handle_all(&Event::Hotplug, self.time(now));
         self.requested = true;
     }
 
@@ -382,7 +382,7 @@ impl<D: Display> Driver<D> {
         self.write_kept(display);
         self.grace = grace;
         self.places.keep_for(grace);
-        self.handle(Event::Hotplug, self.time(now));
+        self.handle_all(&Event::Hotplug, self.time(now));
         self.requested = true;
     }
 
@@ -432,16 +432,16 @@ impl<D: Display> Driver<D> {
         &mut self,
         display: &mut D,
         now: Instant,
-        asked: Vec<(ConnectorId, Vec<Setting>)>,
+        asked: Vec<(Socket, Vec<Setting>)>,
         test: bool,
     ) -> Result<(), String> {
         let mut wished: Vec<Wished> = Vec::new();
-        for (connector, settings) in asked {
-            let seat = self.seats.iter().find(|(known, _)| *known == connector);
+        for (socket, settings) in asked {
+            let seat = self.seats.iter().find(|(known, _)| *known == socket);
             let Some((_, place)) = seat else {
                 return Err(format!(
                     "connector {} is not a monitor Bach knows",
-                    connector.0
+                    socket.connector.0
                 ));
             };
             wished.extend(settings.into_iter().map(|setting| (*place, setting)));
@@ -785,26 +785,27 @@ impl<D: Display> Driver<D> {
     }
 
     pub fn monitors_told(&self) -> Vec<state::Monitor> {
-        let statuses = self.monitors();
+        let statuses: Vec<(Socket, control::MonitorStatus)> = self.statuses().collect();
         let mut told: Vec<state::Monitor> = self
             .names
             .iter()
             .map(|(place, name)| {
-                let connector = self
+                let socket = self
                     .seats
                     .iter()
                     .find(|(_, seat)| seat == place)
-                    .map(|(connector, _)| *connector);
-                let port = connector.and_then(|connector| {
+                    .map(|(socket, _)| *socket);
+                let port = socket.and_then(|socket| {
                     self.called
                         .iter()
-                        .find(|(known, _)| *known == connector)
+                        .find(|(known, _)| *known == socket)
                         .map(|(_, called)| called.port.clone())
                 });
-                let status = connector.and_then(|connector| {
+                let status = socket.and_then(|socket| {
                     statuses
                         .iter()
-                        .find(|status| status.connector == connector.0)
+                        .find(|(known, _)| *known == socket)
+                        .map(|(_, status)| status)
                 });
                 let standing = match (status, &port) {
                     (_, None) => UNPLUGGED,
@@ -822,8 +823,8 @@ impl<D: Display> Driver<D> {
                     standing,
                     why: status.and_then(|status| status.why.clone()),
                     shows: None,
-                    modes: connector
-                        .map(|connector| self.modes_of(connector))
+                    modes: socket
+                        .map(|socket| self.modes_of(socket))
                         .unwrap_or_default()
                         .into_iter()
                         .map(mode_seen)
@@ -855,12 +856,12 @@ impl<D: Display> Driver<D> {
         told
     }
 
-    fn number(&mut self, connectors: &[ConnectorId], connected: &[Connected], seen: &Seen) {
-        for ((connector, monitor), given) in connectors.iter().zip(connected).zip(&seen.places) {
+    fn number(&mut self, sockets: &[Socket], connected: &[Connected], seen: &Seen) {
+        for ((socket, monitor), given) in sockets.iter().zip(connected).zip(&seen.places) {
             let name = self
                 .called
                 .iter()
-                .find(|(known, _)| known == connector)
+                .find(|(known, _)| known == socket)
                 .map(|(_, called)| called.name.clone())
                 .unwrap_or_default();
             let returned = seen.changes.iter().any(
@@ -1056,7 +1057,7 @@ impl<D: Display> Driver<D> {
     }
 
     fn unseen(&self) -> bool {
-        self.away || self.asleep || self.model.standby()
+        self.away() || self.asleep || self.standing_by()
     }
 
     fn watch_trial(&mut self, time: Time) {
@@ -1067,8 +1068,10 @@ impl<D: Display> Driver<D> {
             if !self.switch_back() {
                 self.lay_wishes();
             }
-            self.feed(Event::Hotplug, time);
-            self.sound(time);
+            for card in self.ids() {
+                self.feed(card, Event::Hotplug, time);
+                self.sound(card, time);
+            }
             self.requested = true;
         }
         if self.unseen() {
@@ -1115,18 +1118,18 @@ impl<D: Display> Driver<D> {
             self.layouts.put_back();
         }
         self.lay_wishes();
-        self.handle(Event::Hotplug, time);
+        self.handle_all(&Event::Hotplug, time);
         self.requested = true;
     }
 
-    pub fn called(&self) -> &[(ConnectorId, Called)] {
+    pub fn called(&self) -> &[(Socket, Called)] {
         &self.called
     }
 
-    pub fn modes_of(&self, connector: ConnectorId) -> Vec<Mode> {
+    pub fn modes_of(&self, socket: Socket) -> Vec<Mode> {
         self.seats
             .iter()
-            .find(|(known, _)| *known == connector)
+            .find(|(known, _)| *known == socket)
             .and_then(|(_, place)| self.modes.iter().find(|(known, _)| known == place))
             .map(|(_, modes)| modes.clone())
             .unwrap_or_default()
@@ -1145,41 +1148,86 @@ impl<D: Display> Driver<D> {
         }
     }
 
-    fn write_looks(&self, looks: &Looks) {
+    fn said_of(&self, card: CardId, text: &str) -> String {
+        match self.cards.len() > 1 {
+            true => format!("{card}: {text}"),
+            false => text.to_string(),
+        }
+    }
+
+    fn write_of(&self, card: CardId, kind: &'static str, text: &str) {
+        self.write_down(kind, &self.said_of(card, text));
+    }
+
+    fn write_looks(&self, card: CardId, looks: &Looks) {
         if let Some(journal) = &self.journal {
-            journal.record_or_whole("quiet", &looks.count, &looks.whole);
+            let count = self.said_of(card, &looks.count);
+            let whole = self.said_of(card, &looks.whole);
+            journal.record_or_whole("quiet", &count, &whole);
         }
     }
 
-    fn write_untold(&mut self) {
-        if let Some(looks) = self.repeats.untold() {
-            self.write_looks(&looks);
+    fn write_untold(&mut self, card: CardId) {
+        let untold = self.card_mut(card).and_then(|card| card.repeats.untold());
+        if let Some(looks) = untold {
+            self.write_looks(card, &looks);
         }
     }
 
-    fn handle(&mut self, event: Event, time: Time) {
-        self.feed(event, time);
-        self.sound(time);
+    fn ids(&self) -> Vec<CardId> {
+        self.cards.iter().map(|card| card.id).collect()
+    }
+
+    fn card(&self, id: CardId) -> Option<&Card<D::Mode>> {
+        self.cards.iter().find(|card| card.id == id)
+    }
+
+    fn card_mut(&mut self, id: CardId) -> Option<&mut Card<D::Mode>> {
+        self.cards.iter_mut().find(|card| card.id == id)
+    }
+
+    fn away(&self) -> bool {
+        self.cards.iter().all(|card| card.away)
+    }
+
+    fn standing_by(&self) -> bool {
+        self.cards.iter().any(|card| card.model.standby())
+    }
+
+    fn handle_all(&mut self, event: &Event, time: Time) {
+        for card in self.ids() {
+            self.handle(card, event.clone(), time);
+        }
+    }
+
+    fn handle(&mut self, card: CardId, event: Event, time: Time) {
+        self.feed(card, event, time);
+        self.sound(card, time);
         self.watch_trial(time);
     }
 
-    fn feed(&mut self, event: Event, time: Time) {
-        if let Some(journal) = &self.journal {
-            self.repeats.lost(journal.dropped());
-            if !self.repeats.holds(&event, time) {
-                self.write_untold();
-                self.write_down("event", &format!("{event:?}"));
+    fn feed(&mut self, id: CardId, event: Event, time: Time) {
+        if let Some(lost) = self.journal.as_ref().map(Journal::dropped) {
+            let news = self.card_mut(id).is_some_and(|card| {
+                card.repeats.lost(lost);
+                !card.repeats.holds(&event, time)
+            });
+            if news {
+                self.write_untold(id);
+                self.write_of(id, "event", &format!("{event:?}"));
             }
         }
-        self.model.handle(event, time);
+        if let Some(card) = self.card_mut(id) {
+            card.model.handle(event, time);
+        }
     }
 
-    fn sound(&mut self, time: Time) -> bool {
-        let Some(found) = (self.check)(&self.model) else {
+    fn sound(&mut self, id: CardId, time: Time) -> bool {
+        let Some(found) = self.card(id).and_then(|card| (self.check)(&card.model)) else {
             return true;
         };
         let found: String = found.chars().take(control::WHY_CAP).collect();
-        self.write_down("broken", &found);
+        self.write_of(id, "broken", &found);
         if !self.mends {
             self.fault.get_or_insert(found);
             self.stop();
@@ -1187,12 +1235,14 @@ impl<D: Display> Driver<D> {
         }
         let times = self.mended.as_ref().map_or(0, |(times, _)| *times);
         self.mended = Some((times.saturating_add(1), found));
-        self.untold_fault = true;
-        self.troubles.clear();
-        self.gave_way.clear();
-        self.current = false;
-        self.probing.something_changed();
-        self.feed(Event::Broken, time);
+        if let Some(card) = self.card_mut(id) {
+            card.untold_fault = true;
+            card.troubles.clear();
+            card.gave_way.clear();
+            card.current = false;
+            card.probing.something_changed();
+        }
+        self.feed(id, Event::Broken, time);
         self.requested = true;
         false
     }
@@ -1201,169 +1251,210 @@ impl<D: Display> Driver<D> {
         clock(now.saturating_duration_since(self.started))
     }
 
-    pub fn hotplug(&mut self, now: Instant) {
-        self.probing.something_changed();
-        self.handle(Event::Hotplug, self.time(now));
+    pub fn hotplug(&mut self, id: CardId, now: Instant) {
+        if let Some(card) = self.card_mut(id) {
+            card.probing.something_changed();
+        }
+        self.handle(id, Event::Hotplug, self.time(now));
         self.requested = true;
     }
 
     pub fn retry(&mut self, now: Instant) -> usize {
         self.put_aside();
-        let aside = self.aside.len();
-        self.handle(Event::Retry, self.time(now));
+        let aside = self.cards.iter().map(|card| card.aside.len()).sum();
+        self.handle_all(&Event::Retry, self.time(now));
         self.requested = true;
         aside
     }
 
     pub fn standby(&mut self, display: &mut D, now: Instant, why: &str) -> bool {
-        if self.stopped || self.model.standby() {
+        if self.stopped || self.standing_by() {
             return false;
         }
         self.write_down("power", &format!("screens off: {why}"));
-        self.handle(Event::Standby, self.time(now));
+        self.handle_all(&Event::Standby, self.time(now));
         self.tell_run_out(display);
-        self.current = false;
+        for card in &mut self.cards {
+            card.current = false;
+        }
         self.requested = true;
         display.remark(SCREENS_OFF);
         true
     }
 
     pub fn rouse(&mut self, display: &mut D, now: Instant, why: &str) -> bool {
-        if self.stopped || !self.model.standby() {
+        if self.stopped || !self.standing_by() {
             return false;
         }
         self.write_down("power", &format!("screens on: {why}"));
-        self.handle(Event::Roused, self.time(now));
+        self.handle_all(&Event::Roused, self.time(now));
         self.requested = true;
         display.remark(SCREENS_ON);
         true
     }
 
     pub fn power(&self) -> control::Power {
-        if !self.model.standby() {
+        let waits = |card: &Card<D::Mode>| card.away || card.model.needs_reset();
+        if !self.standing_by() {
             control::Power::On
-        } else if self.away || self.asleep || self.model.needs_reset() {
+        } else if self.asleep || self.cards.iter().any(waits) {
             control::Power::AskedOff
         } else {
             control::Power::Off
         }
     }
 
-    pub fn stalled(&mut self, crtc: CrtcId, now: Instant) -> bool {
-        self.set_up_again(crtc, now, STALLED.to_owned())
+    pub fn stalled(&mut self, card: CardId, crtc: CrtcId, now: Instant) -> bool {
+        self.set_up_again(card, crtc, now, STALLED.to_owned())
     }
 
-    pub fn lost(&mut self, crtc: CrtcId, now: Instant) -> bool {
-        self.set_up_again(crtc, now, LOST.to_owned())
+    pub fn lost(&mut self, card: CardId, crtc: CrtcId, now: Instant) -> bool {
+        self.set_up_again(card, crtc, now, LOST.to_owned())
     }
 
-    pub fn failing(&mut self, crtc: CrtcId, now: Instant, failure: &str) -> bool {
-        self.set_up_again(crtc, now, format!("{FAILING}: {failure}"))
+    pub fn failing(&mut self, card: CardId, crtc: CrtcId, now: Instant, failure: &str) -> bool {
+        self.set_up_again(card, crtc, now, format!("{FAILING}: {failure}"))
     }
 
-    fn set_up_again(&mut self, crtc: CrtcId, now: Instant, why: String) -> bool {
-        let lit: Vec<InstanceId> = self
-            .model
-            .outputs()
-            .iter()
-            .filter(|(_, output)| matches!(output.hold, Hold::Lit { crtc: lit, .. } if lit == crtc))
-            .map(|(id, _)| *id)
-            .collect();
-        self.handle(Event::Stalled { crtc }, self.time(now));
+    fn set_up_again(&mut self, id: CardId, crtc: CrtcId, now: Instant, why: String) -> bool {
+        let lit = self
+            .card(id)
+            .map(|card| card.lit_on(crtc))
+            .unwrap_or_default();
+        self.handle(id, Event::Stalled { crtc }, self.time(now));
         self.requested = true;
+        let Some(card) = self.card_mut(id) else {
+            return false;
+        };
         let taken: Vec<InstanceId> = lit
             .into_iter()
             .filter(|id| {
-                self.model
+                card.model
                     .outputs()
                     .get(id)
                     .is_some_and(|output| output.hold == Hold::Unknown { crtc })
             })
             .collect();
         for id in &taken {
-            self.troubles.insert(*id, why.clone());
+            card.troubles.insert(*id, why.clone());
         }
         !taken.is_empty()
     }
 
     pub fn paused(&mut self, display: &mut D, now: Instant) {
-        for failure in self.doubts.explained(now) {
-            display.note(&failure);
-        }
-        self.offer = None;
         self.places.freeze(self.time(now));
-        self.handle(Event::Paused, self.time(now));
-        self.current = false;
-        self.away = true;
+        for id in self.ids() {
+            if let Some(card) = self.card_mut(id) {
+                for failure in card.doubts.explained(now) {
+                    display.note(&failure);
+                }
+                card.offer = None;
+            }
+            self.handle(id, Event::Paused, self.time(now));
+            if let Some(card) = self.card_mut(id) {
+                card.current = false;
+                card.away = true;
+                card.lets_go();
+            }
+        }
         self.watch_trial(self.time(now));
         self.tell_run_out(display);
         self.requested = true;
     }
 
     pub fn resumed(&mut self, display: &mut D, now: Instant) -> bool {
-        if display.owned() {
-            self.take_back(display, now);
-            return true;
-        }
-        if !self.stopped {
+        self.places_held = false;
+        let mut back = false;
+        for id in self.ids() {
+            if display.owned(id) {
+                self.take_back(display, id, now);
+                back = true;
+                continue;
+            }
+            if self.stopped {
+                continue;
+            }
             display.remark(
                 "the seat gave the display back, but the kernel says it is not Bach's; asking the kernel again for a short while",
             );
-            self.offer = Some(Offer {
-                since: now,
-                asked: now,
-            });
+            if let Some(card) = self.card_mut(id) {
+                card.offer = Some(Offer {
+                    since: now,
+                    asked: now,
+                });
+            }
         }
-        false
+        back
     }
 
     pub fn confirmed(&mut self, display: &mut D, now: Instant) -> bool {
-        let Some(offer) = self.offer.as_mut() else {
-            return false;
-        };
-        let last = now.saturating_duration_since(offer.since) >= GIVEN_BACK_HELD;
-        if !last && now.saturating_duration_since(offer.asked) < GIVEN_BACK_ASKED_EVERY {
-            return false;
+        let mut back = false;
+        for id in self.ids() {
+            let Some(offer) = self.card_mut(id).and_then(|card| card.offer.as_mut()) else {
+                continue;
+            };
+            let last = now.saturating_duration_since(offer.since) >= GIVEN_BACK_HELD;
+            if !last && now.saturating_duration_since(offer.asked) < GIVEN_BACK_ASKED_EVERY {
+                continue;
+            }
+            offer.asked = now;
+            if display.owned(id) {
+                self.take_back(display, id, now);
+                back = true;
+                continue;
+            }
+            if last {
+                let withheld = self.card_mut(id).is_some_and(|card| {
+                    card.offer = None;
+                    card.away
+                });
+                display.remark(
+                    "the kernel still says the display is not Bach's; waiting for the seat to give it again",
+                );
+                for other in self.ids() {
+                    if withheld && self.card(other).is_some_and(|card| !card.away) {
+                        self.handle(other, Event::Hotplug, self.time(now));
+                        self.requested = true;
+                    }
+                }
+            }
         }
-        offer.asked = now;
-        if display.owned() {
-            self.take_back(display, now);
-            return true;
-        }
-        if last {
-            self.offer = None;
-            display.remark(
-                "the kernel still says the display is not Bach's; waiting for the seat to give it again",
-            );
-        }
-        false
+        back
     }
 
-    fn take_back(&mut self, display: &mut D, now: Instant) {
-        self.offer = None;
+    fn take_back(&mut self, display: &mut D, id: CardId, now: Instant) {
         self.watch(display, now);
-        self.away = false;
-        self.current = false;
-        self.dark_asleep = false;
-        self.probing.something_changed();
-        self.places.freeze(self.time(now));
-        self.handle(Event::Resumed, self.time(now));
+        if let Some(card) = self.card_mut(id) {
+            card.offer = None;
+            card.away = false;
+            card.current = false;
+            card.dark_asleep = false;
+            card.probing.something_changed();
+        }
+        if !std::mem::replace(&mut self.places_held, true) {
+            self.places.freeze(self.time(now));
+        }
+        self.handle(id, Event::Resumed, self.time(now));
         self.requested = true;
     }
 
-    pub fn card_replaced(&mut self, display: &mut D, now: Instant) {
-        for failure in self.doubts.card_gone(now) {
-            display.note(&failure);
+    pub fn card_replaced(&mut self, display: &mut D, id: CardId, now: Instant) {
+        if let Some(card) = self.card_mut(id) {
+            for failure in card.doubts.card_gone(now) {
+                display.note(&failure);
+            }
+            card.current = false;
+            card.dark_asleep = false;
+            card.under = None;
+            card.held = None;
+            card.rereads = Rereads::default();
+            card.reread_raised = false;
+            card.directory.forget();
+            card.troubles.clear();
+            card.gave_way.clear();
+            card.probing.something_changed();
         }
-        self.current = false;
-        self.dark_asleep = false;
-        self.rereads = Rereads::default();
-        self.reread_raised = false;
-        self.directory.forget();
-        self.troubles.clear();
-        self.gave_way.clear();
-        self.probing.something_changed();
-        self.handle(Event::CardReplaced, self.time(now));
+        self.handle(id, Event::CardReplaced, self.time(now));
         self.requested = true;
     }
 
@@ -1377,33 +1468,62 @@ impl<D: Display> Driver<D> {
             self.naps.forget();
         }
         self.places.freeze(self.time(now));
-        self.handle(Event::Sleeping, self.time(now));
-        self.current = false;
+        self.handle_all(&Event::Sleeping, self.time(now));
+        for card in &mut self.cards {
+            card.current = false;
+            card.dark_asleep = false;
+            card.lets_go();
+        }
         self.asleep = true;
         self.watch_trial(self.time(now));
         self.tell_run_out(display);
         self.unannounced = false;
         self.slept_at = None;
-        self.dark_asleep = false;
         self.requested = true;
-        if !self.away
-            && !self.stopped
-            && let Err(error) = self.darkens(display)
-        {
-            let now = display.now();
-            self.doubt(display, now, error);
+        if self.stopped {
+            return;
+        }
+        for id in self.to_darken() {
+            if let Err(error) = self.darkens(display, id) {
+                let now = display.now();
+                self.doubt(display, id, now, error);
+            }
         }
     }
 
-    fn darkens(&mut self, display: &mut D) -> Result<(), String> {
-        let dark = display.reset().and_then(|()| self.settle(display));
-        self.dark_asleep = dark.is_ok();
+    fn to_darken(&self) -> Vec<CardId> {
+        self.cards
+            .iter()
+            .filter(|card| !card.away && !card.dark_asleep)
+            .map(|card| card.id)
+            .collect()
+    }
+
+    fn darkens(&mut self, display: &mut D, id: CardId) -> Result<(), String> {
+        if display.answers_later(id) {
+            if let Some(card) = self
+                .card_mut(id)
+                .filter(|card| card.under.is_none() && display.can_darken(id))
+            {
+                card.under = Some(Under::Darkening);
+                display.order(id, Order::Reset);
+            }
+            return Ok(());
+        }
+        let dark = display
+            .reset(id, Until::Dark)
+            .and_then(|_| self.settle(display, id));
+        if let Some(card) = self.card_mut(id) {
+            card.dark_asleep = dark.is_ok();
+        }
         dark
     }
 
     pub fn darkens_again(&mut self, display: &mut D) {
-        if self.asleep && !self.sleeps_dark() {
-            let _ = self.darkens(display);
+        if self.asleep && !self.stopped {
+            for id in self.to_darken() {
+                let _ = self.darkens(display, id);
+            }
         }
     }
 
@@ -1412,7 +1532,8 @@ impl<D: Display> Driver<D> {
     }
 
     pub fn sleeps_dark(&self) -> bool {
-        self.asleep && (self.dark_asleep || self.away || self.stopped)
+        let dark = || self.cards.iter().all(|card| card.dark_asleep);
+        self.asleep && (self.stopped || self.away() || dark())
     }
 
     pub fn looks_since(
@@ -1439,7 +1560,7 @@ impl<D: Display> Driver<D> {
     }
 
     pub fn dark_while_asleep(&self) -> bool {
-        self.asleep && self.dark_asleep
+        self.asleep && self.cards.iter().all(|card| card.dark_asleep)
     }
 
     pub fn woke(&mut self, display: &mut D, now: Instant) {
@@ -1464,60 +1585,95 @@ impl<D: Display> Driver<D> {
 
     fn start_afresh(&mut self, now: Instant) {
         self.asleep = false;
-        self.current = false;
-        self.probing.something_changed();
+        for card in &mut self.cards {
+            card.current = false;
+            card.probing.something_changed();
+        }
         self.places.freeze(self.time(now));
-        self.handle(Event::Woke, self.time(now));
+        self.handle_all(&Event::Woke, self.time(now));
         self.requested = true;
     }
 
     pub fn scanned(&mut self, display: &mut D, answer: Answer<D::Mode>, now: Instant) {
         self.watch(display, now);
         self.requested = true;
-        if !self.model.awaits(answer.scan) {
+        let id = answer.card;
+        let time = self.time(now);
+        let Some(card) = self.card_mut(id) else {
+            return;
+        };
+        if !card.model.awaits(answer.scan) {
             return;
         }
-        match answer.picture {
-            Ok(mut picture) => {
-                let hopeless = hopeless(&picture);
-                let blocked = display.blocked();
-                for port in &mut picture.ports {
-                    port.crtcs.retain(|crtc| !blocked.contains(crtc));
-                }
-                if answer.probed_all {
-                    self.probing.probed(answer.asked);
-                }
-                self.place(display, &picture, now);
-                let seen = picture.clone();
-                let fits = self.wanted_first(&mut picture);
-                self.rereads.seen(&picture, self.time(now));
-                let lit: Vec<ConnectorId> = self
-                    .model
-                    .published()
-                    .iter()
-                    .map(|shown| shown.connector)
-                    .collect();
-                let mut snapshot = self.directory.snapshot(&seen, &picture, &lit, D::describe);
-                self.switch_off(display, &hopeless, &mut snapshot);
-                self.other_modes(display, fits);
-                let event = Event::Scanned {
-                    scan: answer.scan,
-                    snapshot,
-                };
-                self.handle(event, self.time(now));
-                self.shown(display);
-            }
-            Err(error) => display.note(&error),
+        let mut picture = match answer.picture {
+            Ok(picture) => picture,
+            Err(error) => return display.note(&error),
+        };
+        card.sees(&picture, D::describe);
+        let blocked = display.blocked(id);
+        for port in &mut picture.ports {
+            port.crtcs.retain(|crtc| !blocked.contains(crtc));
+        }
+        if answer.probed_all {
+            card.probing.probed(answer.asked);
+        }
+        let wishes = self.wishes.clone();
+        self.place(display, now);
+        let seen = picture.clone();
+        let fits = self.wanted_first(id, &mut picture);
+        let Some(card) = self.card_mut(id) else {
+            return;
+        };
+        card.rereads.seen(&picture, time);
+        let lit: Vec<ConnectorId> = card
+            .model
+            .published()
+            .iter()
+            .map(|shown| shown.connector)
+            .collect();
+        let mut snapshot = card.directory.snapshot(&seen, &picture, &lit, D::describe);
+        let dark = self.dark.clone();
+        self.switch_off(display, id, &mut snapshot);
+        self.other_modes(display, id, fits);
+        let event = Event::Scanned {
+            scan: answer.scan,
+            snapshot,
+        };
+        self.handle(id, event, time);
+        self.others_look_again(id, self.wishes != wishes, &dark, time);
+        self.shown(display);
+    }
+
+    fn others_look_again(&mut self, seen: CardId, wishes: bool, dark: &[PlaceId], time: Time) {
+        let others: BTreeSet<CardId> = self
+            .seats
+            .iter()
+            .filter(|(socket, place)| {
+                socket.card != seen && (wishes || dark.contains(place) != self.dark.contains(place))
+            })
+            .map(|(socket, _)| socket.card)
+            .collect();
+        for card in others {
+            self.handle(card, Event::Hotplug, time);
         }
     }
 
-    fn place(&mut self, display: &mut D, picture: &Picture<D::Mode>, now: Instant) {
-        let (connectors, connected): (Vec<ConnectorId>, Vec<_>) =
-            monitors(picture).into_iter().unzip();
+    fn plugged(&self) -> impl Iterator<Item = &Plugged> {
+        self.cards.iter().flat_map(|card| &card.plugged)
+    }
+
+    fn place(&mut self, display: &mut D, now: Instant) {
+        let (sockets, connected): (Vec<Socket>, Vec<Connected>) = self
+            .plugged()
+            .map(|plugged| (plugged.socket, plugged.monitor.clone()))
+            .unzip();
         let seen = self.places.seen(&connected, self.time(now));
-        self.called = called(picture);
-        self.number(&connectors, &connected, &seen);
-        let placed: Vec<(ConnectorId, PlaceId)> = connectors
+        self.called = self
+            .plugged()
+            .map(|plugged| (plugged.socket, plugged.called.clone()))
+            .collect();
+        self.number(&sockets, &connected, &seen);
+        let placed: Vec<(Socket, PlaceId)> = sockets
             .into_iter()
             .zip(seen.places.iter().map(|given| given.place))
             .collect();
@@ -1529,8 +1685,8 @@ impl<D: Display> Driver<D> {
             .retain(|numbered| open.contains(&numbered.place));
         let before: Vec<String> = self.names.iter().map(|(_, name)| name.clone()).collect();
         self.names.retain(|(place, _)| open.contains(place));
-        for (connector, place) in &self.seats {
-            let called = self.called.iter().find(|(known, _)| known == connector);
+        for (socket, place) in &self.seats {
+            let called = self.called.iter().find(|(known, _)| known == socket);
             if let Some((_, called)) = called {
                 self.names.retain(|(known, _)| known != place);
                 self.names.push((*place, called.name.clone()));
@@ -1540,25 +1696,24 @@ impl<D: Display> Driver<D> {
         self.modes = self
             .seats
             .iter()
-            .filter_map(|(connector, place)| {
-                let port = picture.ports.iter().find(|port| port.id == connector.0)?;
-                let modes = port.modes.as_ref()?;
-                Some((*place, modes.iter().map(D::describe).collect()))
+            .filter_map(|(socket, place)| {
+                let plugged = self.plugged().find(|plugged| plugged.socket == *socket)?;
+                Some((*place, plugged.modes.clone()))
             })
             .collect();
         self.forget_gone(display, before, self.time(now));
         self.follow_the_monitors(display);
-        let turns: Vec<(ConnectorId, Turn)> = self
+        let turns: Vec<(Socket, Turn)> = self
             .called
             .iter()
-            .map(|(connector, called)| (*connector, turn_wished(&self.wishes, called)))
+            .map(|(socket, called)| (*socket, turn_wished(&self.wishes, called)))
             .collect();
         display.turned(&turns);
-        let flips: Vec<ConnectorId> = self
+        let flips: Vec<Socket> = self
             .called
             .iter()
             .filter(|(_, called)| flip_wished(&self.wishes, called))
-            .map(|(connector, _)| *connector)
+            .map(|(socket, _)| *socket)
             .collect();
         display.flipped(&flips);
         for change in seen.changes {
@@ -1580,11 +1735,15 @@ impl<D: Display> Driver<D> {
             .map(|(_, name)| name.as_str())
     }
 
-    fn wanted_first(&self, picture: &mut Picture<D::Mode>) -> Vec<(PlaceId, Wanted, Chosen)> {
+    fn wanted_first(
+        &self,
+        card: CardId,
+        picture: &mut Picture<D::Mode>,
+    ) -> Vec<(PlaceId, Wanted, Chosen)> {
         let mut fits: Vec<(PlaceId, Wanted, Chosen)> = Vec::new();
         for port in &mut picture.ports {
-            let connector = ConnectorId(port.id);
-            let seat = self.seats.iter().find(|(known, _)| *known == connector);
+            let socket = card.socket(ConnectorId(port.id));
+            let seat = self.seats.iter().find(|(known, _)| *known == socket);
             let (Some((_, place)), Some(modes)) = (seat, port.modes.as_mut()) else {
                 continue;
             };
@@ -1604,7 +1763,12 @@ impl<D: Display> Driver<D> {
         fits
     }
 
-    fn other_modes(&mut self, display: &mut D, mut fits: Vec<(PlaceId, Wanted, Chosen)>) {
+    fn other_modes(
+        &mut self,
+        display: &mut D,
+        card: CardId,
+        mut fits: Vec<(PlaceId, Wanted, Chosen)>,
+    ) {
         fits.retain(|(place, _, _)| !self.dark.contains(place));
         for fit in &fits {
             let (place, wanted, chosen) = *fit;
@@ -1615,7 +1779,12 @@ impl<D: Display> Driver<D> {
             display.tell(&other_mode(place, &name, wanted, chosen));
             self.write_down("mode", &other_mode_written_down(place, wanted, chosen));
         }
-        self.fits = fits;
+        self.fits.retain(|(place, _, _)| {
+            self.seats
+                .iter()
+                .any(|(socket, seat)| seat == place && socket.card != card)
+        });
+        self.fits.extend(fits);
     }
 
     fn darkness(&self, wishes: &[Wish], unlit: &[PlaceId]) -> Darkness {
@@ -1660,7 +1829,13 @@ impl<D: Display> Driver<D> {
         }
     }
 
-    fn switch_off(&mut self, display: &mut D, hopeless: &[ConnectorId], snapshot: &mut Snapshot) {
+    fn switch_off(&mut self, display: &mut D, card: CardId, snapshot: &mut Snapshot) {
+        let withheld: BTreeSet<CardId> = self
+            .cards
+            .iter()
+            .filter(|card| card.away && card.offer.is_none())
+            .map(|card| card.id)
+            .collect();
         let unlit: Vec<PlaceId> = self
             .places
             .places()
@@ -1669,7 +1844,12 @@ impl<D: Display> Driver<D> {
             .filter(|place| {
                 let seat = self.seats.iter().find(|(_, seat)| seat == place);
                 match seat {
-                    Some((connector, _)) => hopeless.contains(connector),
+                    Some((socket, _)) => {
+                        withheld.contains(&socket.card)
+                            || self
+                                .plugged()
+                                .any(|plugged| plugged.socket == *socket && plugged.hopeless)
+                    }
                     None => self.unlit.contains(place),
                 }
             })
@@ -1681,7 +1861,8 @@ impl<D: Display> Driver<D> {
             kept,
         } = self.darkness(&self.wishes, &unlit);
         for report in &mut snapshot.connectors {
-            let seat = self.seats.iter().find(|(known, _)| *known == report.id);
+            let socket = card.socket(report.id);
+            let seat = self.seats.iter().find(|(known, _)| *known == socket);
             if seat.is_some_and(|(_, place)| dark.contains(place)) {
                 report.monitor = None;
             }
@@ -1770,8 +1951,8 @@ impl<D: Display> Driver<D> {
         let here: Vec<(PlaceId, &str)> = self
             .seats
             .iter()
-            .filter_map(|(connector, place)| {
-                let (_, called) = self.called.iter().find(|(known, _)| known == connector)?;
+            .filter_map(|(socket, place)| {
+                let (_, called) = self.called.iter().find(|(known, _)| known == socket)?;
                 Some((*place, called.name.as_str()))
             })
             .collect();
@@ -1846,22 +2027,23 @@ impl<D: Display> Driver<D> {
         self.lit.retain(|(place, _)| open.contains(place));
         self.looks.retain(|(place, ..)| open.contains(place));
         let mut fresh: Vec<(PlaceId, String, Look, Size)> = Vec::new();
-        for lit in self.model.published() {
-            let seat = self
-                .seats
-                .iter()
-                .find(|(connector, _)| *connector == lit.connector);
+        let published = self.cards.iter().flat_map(|card| {
+            let shown = card.model.published().into_iter();
+            shown.map(|lit| (card.id.socket(lit.connector), lit.mode))
+        });
+        for (socket, mode) in published {
+            let seat = self.seats.iter().find(|(known, _)| *known == socket);
             let Some((_, place)) = seat else {
                 continue;
             };
             let pixels = Size {
-                width: lit.mode.width,
-                height: lit.mode.height,
+                width: mode.width,
+                height: mode.height,
             };
             let called = self
                 .called
                 .iter()
-                .find(|(connector, _)| *connector == lit.connector)
+                .find(|(known, _)| *known == socket)
                 .map(|(_, called)| called);
             let look = shape(&self.wishes, called, pixels);
             let name = called.map(|called| called.name.clone()).unwrap_or_default();
@@ -1900,17 +2082,17 @@ impl<D: Display> Driver<D> {
                 self.write_down("look", &written_down(place, look));
             }
         }
-        let mirrored: Vec<(ConnectorId, Copied)> = self
+        let mirrored: Vec<(Socket, Copied)> = self
             .seats
             .iter()
-            .filter_map(|(connector, place)| {
+            .filter_map(|(socket, place)| {
                 let (_, copied) = copies.iter().find(|(mirror, _)| mirror == place)?;
                 let (_, picture) = self.lit.iter().find(|(known, _)| known == copied)?;
                 let copied = Copied {
                     place: *copied,
                     picture: *picture,
                 };
-                Some((*connector, copied))
+                Some((*socket, copied))
             })
             .collect();
         if mirrored != self.mirrored {
@@ -1920,7 +2102,7 @@ impl<D: Display> Driver<D> {
     }
 
     fn informed(&self) -> bool {
-        !self.requested && !self.model.scanning()
+        !self.requested && !self.cards.iter().any(|card| card.model.scanning())
     }
 
     fn arrange(&mut self, display: &mut D, now: Time) {
@@ -2001,20 +2183,32 @@ impl<D: Display> Driver<D> {
         format!("{why}; Bach obeys no position and arranges the screens itself")
     }
 
-    pub fn doubt(&mut self, display: &mut D, now: Instant, failure: String) {
-        let owned = display.owned();
-        self.doubt_as(display, now, failure, owned);
+    fn doubt(&mut self, display: &mut D, card: CardId, now: Instant, failure: String) {
+        let owned = display.owned(card);
+        self.doubt_as(display, card, now, failure, owned);
     }
 
-    pub fn doubt_as(&mut self, display: &mut D, now: Instant, failure: String, owned: bool) {
-        if let Some(unexplained) = self.doubts.hold(now, failure, !owned) {
+    pub fn doubt_as(
+        &mut self,
+        display: &mut D,
+        card: CardId,
+        now: Instant,
+        failure: String,
+        owned: bool,
+    ) {
+        let unexplained = self
+            .card_mut(card)
+            .and_then(|card| card.doubts.hold(now, failure, !owned));
+        if let Some(unexplained) = unexplained {
             display.note(&unexplained);
         }
     }
 
     pub fn tick(&mut self, display: &mut D, now: Instant) {
-        for failure in self.doubts.unexplained(now) {
-            display.note(&failure);
+        for card in &mut self.cards {
+            for failure in card.doubts.unexplained(now) {
+                display.note(&failure);
+            }
         }
         self.watch(display, now);
         let time = self.time(now);
@@ -2036,19 +2230,33 @@ impl<D: Display> Driver<D> {
                 || self.lid == Some(true)
                 || self.wishes.iter().any(|wish| wish.off == Some(true))
             {
-                self.handle(Event::Hotplug, time);
+                self.handle_all(&Event::Hotplug, time);
             }
             self.shown(display);
         }
         self.remember(display, time);
-        if let Some(journal) = &self.journal {
-            self.repeats.lost(journal.dropped());
-            if let Some(looks) = self.repeats.due(time) {
-                self.write_looks(&looks);
+        if let Some(lost) = self.journal.as_ref().map(Journal::dropped) {
+            for id in self.ids() {
+                self.write_quiet(id, lost, time);
             }
-            if self.repeats.checkpoint(&self.model, time) {
-                self.write_down("model", &format!("{:?}", self.model));
-            }
+        }
+    }
+
+    fn write_quiet(&mut self, id: CardId, lost: u64, time: Time) {
+        let Some(card) = self.card_mut(id) else {
+            return;
+        };
+        card.repeats.lost(lost);
+        let looks = card.repeats.due(time);
+        let model = card
+            .repeats
+            .checkpoint(&card.model, time)
+            .then(|| format!("{:?}", card.model));
+        if let Some(looks) = looks {
+            self.write_looks(id, &looks);
+        }
+        if let Some(model) = model {
+            self.write_of(id, "model", &model);
         }
     }
 
@@ -2081,142 +2289,37 @@ impl<D: Display> Driver<D> {
     pub fn finish(&mut self, display: &mut D) {
         let now = self.time(display.now());
         self.arrange(display, now);
-        for failure in self.doubts.rest() {
-            display.note(&failure);
+        for card in &mut self.cards {
+            for failure in card.doubts.rest() {
+                display.note(&failure);
+            }
         }
     }
 
     pub fn stop(&mut self) {
         self.stopped = true;
-        self.offer = None;
-        self.write_untold();
-    }
-
-    fn troubled(&mut self, instance: InstanceId, mode: Mode, lit: &Result<(), Unlit>) {
-        let outputs = self.model.outputs();
-        self.troubles.retain(|known, _| outputs.contains_key(known));
-        self.gave_way.retain(|known, _| outputs.contains_key(known));
-        let Some(output) = outputs.get(&instance) else {
-            return;
-        };
-        let best = output.rungs.first().or(output.modes.first()).copied();
-        match lit {
-            Ok(()) if best.is_none_or(|best| best == mode) => {
-                self.troubles.remove(&instance);
-                self.gave_way.remove(&instance);
+        for id in self.ids() {
+            if let Some(card) = self.card_mut(id) {
+                card.offer = None;
             }
-            Ok(()) => {}
-            Err(Unlit::Failed(why) | Unlit::Refused(why)) => {
-                let why: String = why.chars().take(control::WHY_CAP + 1).collect();
-                self.troubles.insert(instance, why);
-            }
+            self.write_untold(id);
         }
     }
 
-    fn cause(&self, instance: InstanceId) -> String {
-        if let Some(why) = self.troubles.get(&instance) {
-            return why.clone();
-        }
-        match self.model.outputs().get(&instance) {
-            Some(output) if output.link == Link::Bad => LINK_BROKEN.to_owned(),
-            Some(output)
-                if output.stalls >= output.failures.max(output.link_failures)
-                    && output.stalls > 0 =>
-            {
-                STALLED.to_owned()
-            }
-            _ => String::new(),
-        }
-    }
-
-    pub fn monitors(&self) -> Vec<control::MonitorStatus> {
-        let busy = self.model.in_flight().map(|flight| flight.instance);
-        let mut held: Vec<CrtcId> = self
-            .model
-            .outputs()
-            .values()
-            .filter_map(|output| output.hold.crtc())
-            .collect();
-        held.extend(self.model.in_flight().map(|flight| flight.action.crtc()));
-        let free_pipe = |connector: ConnectorId| {
-            self.model.observed().is_none_or(|snapshot| {
-                snapshot
-                    .connectors
-                    .iter()
-                    .find(|report| report.id == connector)
-                    .is_some_and(|report| {
-                        report
-                            .crtcs
-                            .iter()
-                            .any(|crtc| snapshot.crtcs.contains(crtc) && !held.contains(crtc))
-                    })
-            })
-        };
-        let away = self.away || self.asleep;
-        let others_lit = |instance: InstanceId| {
-            self.model.outputs().iter().any(|(other, output)| {
-                *other != instance && matches!(output.hold, Hold::Lit { .. })
-            })
-        };
-        let lit_now = |wanting: &InstanceId| {
-            self.model
-                .outputs()
-                .get(wanting)
-                .filter(|output| output.wanted() && matches!(output.hold, Hold::Lit { .. }))
-                .map(|output| output.connector)
-        };
-        self.model
-            .outputs()
+    fn statuses(&self) -> impl Iterator<Item = (Socket, control::MonitorStatus)> + '_ {
+        self.cards
             .iter()
-            .filter(|(_, output)| output.wanted())
-            .map(|(instance, output)| {
-                let mut why = self.troubles.get(instance).cloned();
-                let showing = match (output.phase, output.hold) {
-                    (Phase::Suspended, _) if away => control::Showing::Away,
-                    (Phase::Suspended, _) => control::Showing::Unsure,
-                    (_, Hold::Nothing) if self.model.needs_reset() && self.model.standby() => {
-                        control::Showing::Unsure
-                    }
-                    (_, Hold::Nothing) if self.model.standby() => control::Showing::Off,
-                    _ if self.model.quarantined(*instance) => control::Showing::PutAside,
-                    (Phase::Recovering, _) | (_, Hold::Unknown { .. }) => control::Showing::Unsure,
-                    _ if busy == Some(*instance) => control::Showing::SettingUp,
-                    (Phase::Initializing, _) => control::Showing::SettingUp,
-                    (_, Hold::Lit { mode, .. }) => control::Showing::Lit(mode_seen(mode)),
-                    _ if output.sought && others_lit(*instance) => control::Showing::NoRoom,
-                    _ if output.failures > 0 || why.is_some() => control::Showing::Dark,
-                    _ if output.modes.is_empty() => control::Showing::NoModes,
-                    _ if free_pipe(output.connector) => control::Showing::SettingUp,
-                    _ => control::Showing::NoPipe,
-                };
-                let aside = showing == control::Showing::PutAside;
-                if aside {
-                    why = Some(self.cause(*instance)).filter(|why| !why.is_empty());
-                }
-                if matches!(showing, control::Showing::Lit(_))
-                    && let Some(new) = self.gave_way.get(instance).and_then(lit_now)
-                {
-                    why = Some(format!(
-                        "it stepped down so that connector {} fits beside it",
-                        new.0
-                    ));
-                }
-                control::MonitorStatus {
-                    connector: output.connector.0,
-                    showing,
-                    best: output
-                        .rungs
-                        .first()
-                        .or(output.modes.first())
-                        .copied()
-                        .map(mode_seen),
-                    failures: if aside {
-                        output.tries()
-                    } else {
-                        output.failures
-                    },
-                    why,
-                }
+            .flat_map(|card| card.statuses(self.asleep))
+    }
+
+    pub fn monitors(
+        &self,
+        named: impl Fn(CardId) -> Option<String>,
+    ) -> Vec<control::MonitorStatus> {
+        self.statuses()
+            .map(|(socket, status)| control::MonitorStatus {
+                other_card: named(socket.card),
+                ..status
             })
             .collect()
     }
@@ -2226,19 +2329,21 @@ impl<D: Display> Driver<D> {
             "stopping"
         } else if self.asleep {
             "asleep"
-        } else if self.away {
+        } else if self.away() {
             "switched away"
         } else {
             "active"
         }
     }
 
-    pub fn draws(&self) -> bool {
-        self.current
+    pub fn draws(&self, card: CardId) -> bool {
+        self.card(card).is_some_and(|card| card.current)
     }
 
     pub fn certain(&self) -> bool {
-        self.current && !self.model.needs_reset()
+        self.cards
+            .iter()
+            .all(|card| card.current && !card.model.needs_reset())
     }
 
     pub fn due(&self, now: Instant) -> bool {
@@ -2257,37 +2362,24 @@ impl<D: Display> Driver<D> {
         let now = display.now();
         self.watch(display, now);
         self.requested = false;
-        if !self.reread_raised && !self.rereads.due(self.time(now)).is_empty() {
-            self.reread_raised = true;
-            self.handle(Event::Hotplug, self.time(now));
-        }
         let mut answered = false;
-        let asked = self.time(display.now());
-        let commands = self.model.reconcile(asked);
-        let mut whole = self.sound(asked);
-        answered |= self.told_fault(display);
-        for command in commands {
-            if !whole {
-                break;
+        for id in self.ids() {
+            answered |= self.turn_of(display, id, now);
+            if self.stopped {
+                return None;
             }
-            if self.journal.is_some() {
-                self.write_down("command", &format!("{command:?}"));
-            }
-            answered |= self.carry_out(display, command);
-            whole = !self.untold_fault && !self.stopped;
-        }
-        answered |= self.told_fault(display);
-        if self.stopped {
-            return None;
         }
         let now = display.now();
-        self.deadline = match (
-            self.model.wake_at(self.time(now)),
-            self.rereads.wake_at(self.time(now), self.reread_raised),
-        ) {
-            (Some(model), Some(reread)) => Some(model.min(reread)),
-            (model, reread) => model.or(reread),
-        };
+        let time = self.time(now);
+        self.deadline = self
+            .cards
+            .iter()
+            .flat_map(|card| {
+                let reread = card.rereads.wake_at(time, card.reread_raised);
+                [card.model.wake_at(time), reread]
+            })
+            .flatten()
+            .min();
         self.put_aside();
         if answered {
             self.requested = true;
@@ -2301,73 +2393,181 @@ impl<D: Display> Driver<D> {
         self.wake()
     }
 
-    fn told_fault(&mut self, display: &mut D) -> bool {
-        let untold = self.untold_fault;
+    fn turn_of(&mut self, display: &mut D, id: CardId, now: Instant) -> bool {
+        let time = self.time(now);
+        let Some(card) = self.card_mut(id) else {
+            return false;
+        };
+        if !card.reread_raised && !card.rereads.due(time).is_empty() {
+            card.reread_raised = true;
+            self.handle(id, Event::Hotplug, time);
+        }
+        let asked = self.time(display.now());
+        let Some(card) = self.card_mut(id) else {
+            return false;
+        };
+        let commands = card.model.reconcile(asked);
+        let mut whole = self.sound(id, asked);
+        let mut answered = self.told_fault(display, id);
+        for command in commands {
+            if !whole {
+                break;
+            }
+            if self.journal.is_some() {
+                self.write_of(id, "command", &format!("{command:?}"));
+            }
+            answered |= self.carry_out(display, id, command);
+            whole = !self.stopped && self.card(id).is_some_and(|card| !card.untold_fault);
+        }
+        answered | self.told_fault(display, id)
+    }
+
+    fn told_fault(&mut self, display: &mut D, id: CardId) -> bool {
+        let untold = self
+            .card_mut(id)
+            .is_some_and(|card| std::mem::take(&mut card.untold_fault));
         if untold {
-            self.untold_fault = false;
             display.remark(STARTS_OVER);
         }
         untold
     }
 
     fn put_aside(&mut self) {
-        let now: BTreeSet<InstanceId> = self
-            .model
-            .outputs()
-            .keys()
-            .copied()
-            .filter(|instance| self.model.quarantined(*instance))
-            .collect();
-        if now == self.aside {
-            return;
+        let mut lines: Vec<(CardId, String)> = Vec::new();
+        for card in &mut self.cards {
+            lines.extend(card.puts_aside().into_iter().map(|line| (card.id, line)));
         }
-        for instance in now.difference(&self.aside) {
-            if let Some(output) = self.model.outputs().get(instance) {
-                let why = self.cause(*instance);
-                self.write_down(
-                    "quarantine",
-                    &format!(
-                        "connector {} is put aside after {} failed tries; it is tried again at the slow pace; last: {why}",
-                        output.connector.0,
-                        output.tries()
-                    ),
-                );
-            }
+        for (card, line) in lines {
+            self.write_of(card, "quarantine", &line);
         }
-        for instance in self.aside.difference(&now) {
-            self.write_down(
-                "quarantine",
-                &format!("{instance:?} is no longer put aside"),
-            );
-        }
-        self.aside = now;
     }
 
-    fn carry_out(&mut self, display: &mut D, command: Command) -> bool {
+    fn carry_out(&mut self, display: &mut D, id: CardId, command: Command) -> bool {
         match command {
             Command::Scan { scan } => {
                 let now = self.time(display.now());
-                let probe = self.rereads.due(now);
+                let Some(card) = self.card_mut(id) else {
+                    return false;
+                };
+                let probe = card.rereads.due(now);
                 let request = Request {
+                    card: id,
                     scan,
-                    asked: self.probing.asked(),
-                    probe_all: self.probing.owed(),
+                    asked: card.probing.asked(),
+                    probe_all: card.probing.owed(),
                     probe: probe.clone(),
                 };
-                self.reread_raised = false;
+                card.reread_raised = false;
                 if display.look(request) {
-                    self.rereads.sent(&probe, now);
+                    card.rereads.sent(&probe, now);
                 } else {
                     display.note("an earlier look for monitors is still running");
                 }
                 false
             }
+            change if display.answers_later(id) => {
+                self.hand_over(display, id, change);
+                false
+            }
+            change => {
+                let done = self.changes_now(display, id, &change);
+                let later = matches!(done, Ok(Dark::Later));
+                if let Some(card) = self.card_mut(id) {
+                    card.under = later.then(|| Under::Command(change.clone()));
+                    card.current |= later;
+                }
+                if !later {
+                    self.changed(display, id, change, done.map(|_| ()));
+                }
+                !later
+            }
+        }
+    }
+
+    fn hand_over(&mut self, display: &mut D, id: CardId, change: Command) {
+        let Some(card) = self.card_mut(id) else {
+            return;
+        };
+        if card.under.is_some() {
+            card.held = Some(change);
+            return;
+        }
+        match card.order(&change, D::describe) {
+            Ok(order) => {
+                card.under = Some(Under::Command(change));
+                display.order(id, order);
+            }
+            Err(why) => self.changed(display, id, change, Err(why.into())),
+        }
+    }
+
+    pub fn answered(&mut self, display: &mut D, id: CardId, done: Result<(), Unlit>) {
+        let asleep = self.asleep;
+        let Some(card) = self.card_mut(id) else {
+            return;
+        };
+        match card.under.take() {
+            Some(Under::Command(change)) => self.changed(display, id, change, done),
+            Some(Under::Darkening) => card.dark_asleep = asleep && done.is_ok(),
+            Some(Under::Left) => self.darkens_again(display),
+            None => return,
+        }
+        self.requested = true;
+        if let Some(held) = self.card_mut(id).and_then(|card| card.held.take()) {
+            self.hand_over(display, id, held);
+        }
+    }
+
+    fn changes_now(
+        &mut self,
+        display: &mut D,
+        id: CardId,
+        change: &Command,
+    ) -> Result<Dark, Unlit> {
+        if matches!(change, Command::Enable { .. })
+            && self.card(id).is_some_and(|card| card.undrained)
+        {
+            self.settle(display, id)?;
+        }
+        let order = self
+            .card(id)
+            .ok_or_else(|| "the card is gone".to_string())
+            .and_then(|card| card.order(change, D::describe))?;
+        match order {
+            Order::Reset => {
+                let dark = display.reset(id, Until::Asked)?;
+                if dark == Dark::Later {
+                    return Ok(dark);
+                }
+                self.settle(display, id)?;
+            }
+            Order::Off { crtc } => {
+                display.switch_off(id, crtc)?;
+                self.settle(display, id)?;
+            }
+            Order::Light {
+                connector,
+                crtc,
+                mode,
+            } => display.light(id, connector, crtc, &mode)?,
+            Order::Test { new, lowered } => display.fits_beside(
+                id,
+                (new.0, new.1, &new.2),
+                (lowered.0, lowered.1, &lowered.2),
+            )?,
+        }
+        Ok(Dark::Now)
+    }
+
+    fn changed(&mut self, display: &mut D, id: CardId, change: Command, done: Result<(), Unlit>) {
+        match change {
+            Command::Scan { .. } => {}
             Command::Reset { command } => {
-                let done = display.reset().and_then(|()| self.settle(display));
-                self.current = done.is_ok();
-                let (outcome, time) = self.outcome(display, done);
-                self.handle(Event::Reset { command, outcome }, time);
-                true
+                if let Some(card) = self.card_mut(id) {
+                    card.current = done.is_ok();
+                }
+                let (outcome, time) = self.outcome(display, id, done.map_err(Unlit::why));
+                self.handle(id, Event::Reset { command, outcome }, time);
             }
             Command::Enable {
                 command,
@@ -2376,10 +2576,12 @@ impl<D: Display> Driver<D> {
                 crtc,
                 mode,
             } => {
-                let lit = self.light(display, connector, crtc, mode);
-                self.troubled(instance, mode, &lit);
-                let gives = self.gives.take();
-                if let (Ok(()), Some((giver, lower, wanting, new))) = (&lit, gives)
+                let Some(card) = self.card_mut(id) else {
+                    return;
+                };
+                card.troubled(instance, mode, &done);
+                let gives = card.gives.take();
+                if let (Ok(()), Some((giver, lower, wanting, new))) = (&done, gives)
                     && giver == connector
                     && lower == mode
                 {
@@ -2387,11 +2589,11 @@ impl<D: Display> Driver<D> {
                         "{connector:?} now runs {}: it stepped down so that {new:?} fits beside it",
                         mode_as_written(mode)
                     ));
-                    self.gave_way.insert(instance, wanting);
+                    card.gave_way.insert(instance, wanting);
                 }
-                let (outcome, time) = match lit {
-                    Ok(()) => self.outcome(display, Ok(())),
-                    Err(Unlit::Failed(why)) => self.outcome(display, Err(why)),
+                let (outcome, time) = match done {
+                    Ok(()) => self.outcome(display, id, Ok(())),
+                    Err(Unlit::Failed(why)) => self.outcome(display, id, Err(why)),
                     Err(Unlit::Refused(why)) => {
                         display.remark(&format!(
                             "the display refuses {} by {} at {} Hz for {connector:?}, so a lower mode is next: {why}",
@@ -2402,37 +2604,32 @@ impl<D: Display> Driver<D> {
                         (Outcome::Refused, self.time(display.now()))
                     }
                 };
-                if outcome == Outcome::Failed && display.blocked().contains(&crtc.0) {
-                    self.handle(Event::Hotplug, time);
+                if outcome == Outcome::Failed && display.blocked(id).contains(&crtc.0) {
+                    self.handle(id, Event::Hotplug, time);
                 }
                 let event = Event::Completed {
                     command,
                     instance,
                     outcome,
                 };
-                self.handle(event, time);
+                self.handle(id, event, time);
                 self.shown(display);
-                true
             }
             Command::Disable {
-                command,
-                instance,
-                crtc,
-                ..
+                command, instance, ..
             } => {
-                let done = display.switch_off(crtc).and_then(|()| self.settle(display));
-                if let Err(why) = &done {
+                let done = done.map_err(Unlit::why);
+                if let (Err(why), Some(card)) = (&done, self.card_mut(id)) {
                     let why: String = why.chars().take(control::WHY_CAP + 1).collect();
-                    self.troubles.insert(instance, why);
+                    card.troubles.insert(instance, why);
                 }
-                let (outcome, time) = self.outcome(display, done);
+                let (outcome, time) = self.outcome(display, id, done);
                 let event = Event::Completed {
                     command,
                     instance,
                     outcome,
                 };
-                self.handle(event, time);
-                true
+                self.handle(id, event, time);
             }
             Command::Test {
                 command,
@@ -2440,24 +2637,27 @@ impl<D: Display> Driver<D> {
                 new,
                 lowered,
             } => {
-                let outcome = match self.fits_beside(display, new, lowered) {
+                let Some(card) = self.card_mut(id) else {
+                    return;
+                };
+                let outcome = match done {
                     Ok(()) => {
-                        self.gives =
+                        card.gives =
                             Some((lowered.connector, lowered.mode, instance, new.connector));
-                        self.untested = None;
+                        card.untested = None;
                         Outcome::Done
                     }
                     Err(Unlit::Refused(_)) => {
-                        self.untested = None;
+                        card.untested = None;
                         Outcome::Refused
                     }
                     Err(Unlit::Failed(why)) => {
-                        if self.untested.as_ref() != Some(&why) {
+                        if card.untested.as_ref() != Some(&why) {
                             display.remark(&format!(
                                 "cannot tell whether {:?} would fit if {:?} ran a lower mode: {why}",
                                 new.connector, lowered.connector
                             ));
-                            self.untested = Some(why);
+                            card.untested = Some(why);
                         }
                         Outcome::Failed
                     }
@@ -2467,58 +2667,34 @@ impl<D: Display> Driver<D> {
                     instance,
                     outcome,
                 };
-                self.handle(event, self.time(display.now()));
-                true
+                self.handle(id, event, self.time(display.now()));
             }
         }
     }
 
-    fn light(
-        &mut self,
-        display: &mut D,
-        connector: ConnectorId,
-        crtc: CrtcId,
-        mode: Mode,
-    ) -> Result<(), Unlit> {
-        if self.undrained {
-            self.settle(display)?;
+    fn settle(&mut self, display: &mut D, id: CardId) -> Result<(), String> {
+        let undrained = !display.drain(id);
+        if let Some(card) = self.card_mut(id) {
+            card.undrained = undrained;
         }
-        let native = self
-            .directory
-            .mode(connector, mode, D::describe)
-            .ok_or_else(|| format!("{connector:?} no longer offers {mode:?}"))?;
-        display.light(connector, crtc, &native)
-    }
-
-    fn fits_beside(&mut self, display: &mut D, new: Drive, lowered: Drive) -> Result<(), Unlit> {
-        let native = |drive: Drive| {
-            self.directory
-                .mode(drive.connector, drive.mode, D::describe)
-                .ok_or_else(|| format!("{:?} no longer offers {:?}", drive.connector, drive.mode))
-        };
-        let wanted = native(new)?;
-        let lower = native(lowered)?;
-        display.fits_beside(
-            (new.connector, new.crtc, &wanted),
-            (lowered.connector, lowered.crtc, &lower),
-        )
-    }
-
-    fn settle(&mut self, display: &mut D) -> Result<(), String> {
-        self.undrained = !display.drain();
-        if self.undrained {
+        if undrained {
             Err("cannot tell which old frames are still pending".to_string())
         } else {
             Ok(())
         }
     }
 
-    fn outcome(&mut self, display: &mut D, done: Result<(), String>) -> (Outcome, Time) {
+    fn outcome(
+        &mut self,
+        display: &mut D,
+        id: CardId,
+        done: Result<(), String>,
+    ) -> (Outcome, Time) {
         let now = display.now();
         let outcome = match done {
             Ok(()) => Outcome::Done,
             Err(error) => {
-                self.doubt(display, now, error);
+                self.doubt(display, id, now, error);
                 Outcome::Failed
             }
         };

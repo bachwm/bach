@@ -11,14 +11,13 @@ file = "crates/bach-core/src/adapter/driver.rs"
 says = "when bach let the sleep go ahead"
 first = "--sleep"
 find = '''
-        self.requested = true;
-        if !self.away
-            && !self.stopped
-            && let Err(error) = self.darkens(display)'''
+        for id in self.to_darken() {
+            if let Err(error) = self.darkens(display, id) {'''
 replace = '''
-        self.requested = true;
-        if self.stopped
-            && let Err(error) = self.darkens(display)'''
+        for id in self.to_darken() {
+            if self.stopped
+                && let Err(error) = self.darkens(display, id)
+            {'''
 
 [[bug]]
 name = "no new lock after the wake-up"
@@ -114,11 +113,19 @@ name = "the seat is believed about a display that the kernel denies"
 file = "crates/bach-core/src/adapter/driver.rs"
 says = "bach did not say that the kernel denied a display the seat gave back"
 find = '''
-    pub fn resumed(&mut self, display: &mut D, now: Instant) -> bool {
-        if display.owned() {'''
+            if display.owned(id) {
+                self.take_back(display, id, now);
+                back = true;
+                continue;
+            }
+            if self.stopped {'''
 replace = '''
-    pub fn resumed(&mut self, display: &mut D, now: Instant) -> bool {
-        if display.owned() || !self.stopped {'''
+            if display.owned(id) || !self.stopped {
+                self.take_back(display, id, now);
+                back = true;
+                continue;
+            }
+            if self.stopped {'''
 
 [[bug]]
 name = "a monitor's place is given up at once"
@@ -135,9 +142,11 @@ file = "crates/bach-core/src/backend/tty.rs"
 says = "bach did not report places given: 1 2, so it did not use the settings it kept"
 first = "--settings"
 find = '''
-        driver: Driver::new(config, settings::grace(settings), layouts, Instant::now()),'''
+            settings::grace(settings),
+            layouts,'''
 replace = '''
-        driver: Driver::new(config, bach_model::Grace::Set(3_000), layouts, Instant::now()),'''
+            bach_model::Grace::Set(3_000),
+            layouts,'''
 
 [[bug]]
 name = "a graphics card that went away is never let go"
@@ -205,9 +214,9 @@ name = "the black box hears no model events"
 file = "crates/bach-core/src/adapter/driver.rs"
 says = "the black box has no record of the graphics card being replaced"
 find = '''
-            self.write_down("event", &format!("{event:?}"));'''
+                self.write_of(id, "event", &format!("{event:?}"));'''
 replace = '''
-            let _ = &event;'''
+                let _ = &event;'''
 
 [[bug]]
 name = "the first copy of the settings that worked is never kept"
@@ -387,14 +396,14 @@ file = "crates/bach-core/src/adapter/driver.rs"
 says = "when a screen was unplugged after bach let the sleep go ahead"
 first = "--announced"
 find = '''
-    pub fn hotplug(&mut self, now: Instant) {
-        self.probing.something_changed();'''
+    pub fn hotplug(&mut self, id: CardId, now: Instant) {
+'''
 replace = '''
-    pub fn hotplug(&mut self, now: Instant) {
+    pub fn hotplug(&mut self, id: CardId, now: Instant) {
         if self.asleep {
             self.start_afresh(now);
         }
-        self.probing.something_changed();'''
+'''
 
 [[bug]]
 name = "a block's scale is not used"
@@ -638,21 +647,21 @@ replace = 'let asking = pulse.busy(Doing::Waiting);'
 name = "screens asked off stay lit"
 file = "crates/bach-core/src/adapter/driver.rs"
 says = "bach did not switch its screens off"
-find = 'self.handle(Event::Standby, self.time(now));'
+find = 'self.handle_all(&Event::Standby, self.time(now));'
 replace = 'let _ = self.time(now);'
 
 [[bug]]
 name = "screens asked off are lit again when the session comes back"
 file = "crates/bach-core/src/adapter/driver.rs"
 says = "bach lit a screen although its screens were asked off"
-find = 'self.handle(Event::Resumed, self.time(now));'
-replace = 'self.handle(Event::Roused, self.time(now)); self.handle(Event::Resumed, self.time(now));'
+find = 'self.handle(id, Event::Resumed, self.time(now));'
+replace = 'self.handle(id, Event::Roused, self.time(now)); self.handle(id, Event::Resumed, self.time(now));'
 
 [[bug]]
 name = "screens asked on again stay dark"
 file = "crates/bach-core/src/adapter/driver.rs"
 says = "bach did not light its screens again"
-find = 'self.handle(Event::Roused, self.time(now));'
+find = 'self.handle_all(&Event::Roused, self.time(now));'
 replace = 'let _ = self.time(now);'
 
 [[bug]]
@@ -1796,3 +1805,40 @@ first = "--locked"
 says = "the lock found no place beside the emergency terminals"
 find = "    if !run.bound && loose() >= LOOSE_MOST {"
 replace = "    if !run.bound && loose() >= CHILDREN_MOST {"
+
+[[bug]]
+name = "a graphics card whose sockets nobody has looked at counts as empty"
+file = "crates/bach-core/src/backend/tty.rs"
+says = "bach started with two graphics cards: the card beside had 0 lit screens"
+first = "--cards"
+find = """            if has_unknown_sockets(class, &path) {"""
+replace = """            if monitor && has_unknown_sockets(class, &path) {"""
+
+[[bug]]
+name = "the other graphics card keeps the session's picture on another console"
+file = "crates/bach-core/src/backend/tty.rs"
+says = "the other card still shows the session on another console"
+first = "--cards"
+find = """                beside.hides(true);"""
+replace = """                beside.hides(false);"""
+
+[[bug]]
+name = "the other graphics card stays open when its last monitor is gone"
+file = "crates/bach-core/src/backend/tty.rs"
+says = 'bachctl status does not say "other graphics card: beside; not used'
+first = "--cards"
+find = """            if !monitor {
+                beside.ends();
+            }"""
+replace = """            if !monitor && !beside.looked {
+                beside.ends();
+            }"""
+
+[[bug]]
+name = "a card that only showed does not draw when the drawing card is gone"
+file = "crates/bach-core/src/backend/tty.rs"
+says = 'bachctl status does not say "graphics card: /dev/dri/card1 (beside)'
+first = "--cards"
+find = """                    beside.ends();
+                    shown = true;"""
+replace = "                    shown = true;"

@@ -308,6 +308,7 @@ impl Wm {
         {
             self.send_to_workspace(id, number);
             self.focus(id, true);
+            self.pointer_on = None;
         }
     }
 

@@ -17,7 +17,7 @@ They stand in the README, for [Arch Linux](../README.md#arch-linux), [Ubuntu 26.
 
 `packaging/install.sh` builds for some minutes, asks for your password, and installs the compositor, the window manager, the lock and the whole desktop. Then log out, choose "Bach" at your login screen and log in. `bachctl doctor` says what is missing or wrong.
 
-To update, run `git pull` and the script again in that folder. The new Bach counts from your next login. Do not change `/etc/xdg/bach/wm.kdl`, because an update brings it anew. `bach-wm own-settings` gives you settings of your own.
+To update, run `git pull` and the script again in that folder. The new Bach counts from your next login. Do not change `/etc/xdg/bach/wm.kdl`, because an update brings it anew. `bachctl config init` gives you settings of your own.
 
 To take Bach away, log out of it and run `packaging/install.sh --remove`. Your settings in `~/.config/bach` stay. On Arch, `sudo pacman -Rs bach-desktop` does the same.
 

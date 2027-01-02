@@ -17,6 +17,7 @@ impl Wm {
         let now = self.focus_now();
         if now != before {
             self.leads.focus = Some(now);
+            self.pointer_on = None;
         }
         if moves {
             let earlier = self.leads.moves.filter(|(focus, _)| *focus == now);
@@ -28,6 +29,7 @@ impl Wm {
 
     pub(crate) fn leads_to_the_focus(&mut self) {
         self.leads.focus = Some(self.focus_now());
+        self.pointer_on = None;
     }
 
     pub(crate) fn focus_now(&self) -> Focus {
@@ -60,6 +62,7 @@ impl Wm {
             .is_some_and(|(focus, stood)| focus == now && stands != stood);
         let wanted = self.settings.mouse_follows_focus && self.drag.is_none();
         if wanted && (leads.focus == Some(now) || moved) {
+            self.pointer_on = None;
             self.leads.to = window
                 .map(PointerTo::Window)
                 .or(output.map(PointerTo::Output));

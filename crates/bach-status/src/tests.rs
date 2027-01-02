@@ -12,6 +12,8 @@ fn status() -> Status {
         version: "0.1.0, built from commit 0123456789ab".to_string(),
         captured_windows: 0,
         card: Some("/dev/dri/card0".to_string()),
+        card_passed_over: None,
+        other_cards: Vec::new(),
         drawing: Some(Drawing {
             chosen: Chosen::Gpu("Mesa Intel".to_string()),
             by_the_cpu: 0,
@@ -27,6 +29,7 @@ fn status() -> Status {
         },
         monitors: vec![MonitorStatus {
             connector: 77,
+            other_card: None,
             showing: Showing::Lit(UHD),
             best: Some(UHD),
             failures: 0,
@@ -34,6 +37,7 @@ fn status() -> Status {
         }],
         screens: vec![ScreenStatus {
             connector: 77,
+            other_card: None,
             crtc: 40,
             width: 1920,
             height: 1080,
@@ -44,6 +48,7 @@ fn status() -> Status {
             shows_locked: false,
             bared_frames: 0,
             mark: Mark::None,
+            stages: None,
             captured: false,
         }],
         wayland: Some(("wayland-1".to_string(), 2)),
@@ -974,6 +979,7 @@ fn the_status_says_when_the_session_is_locked_and_what_each_screen_drew_locked()
             locked_frames: 5,
             shows_locked: true,
             mark: Mark::Padlock,
+            stages: None,
             pictures: 0,
             ..status().screens[0].clone()
         }],
@@ -991,6 +997,7 @@ fn the_status_says_when_the_session_is_locked_and_what_each_screen_drew_locked()
     let helped = Status {
         screens: vec![ScreenStatus {
             mark: Mark::WithHelp,
+            stages: None,
             pictures: 0,
             ..status().screens[0].clone()
         }],
@@ -1180,6 +1187,7 @@ fn the_status_says_what_the_settings_say_about_the_lock() {
 fn monitor(connector: u32, showing: Showing) -> MonitorStatus {
     MonitorStatus {
         connector,
+        other_card: None,
         showing,
         best: Some(UHD),
         failures: 0,
@@ -1322,6 +1330,7 @@ fn the_status_says_when_the_screens_are_off() {
         screens: Vec::new(),
         monitors: vec![MonitorStatus {
             connector: 77,
+            other_card: None,
             showing: Showing::Off,
             best: Some(UHD),
             failures: 0,
@@ -1616,4 +1625,51 @@ fn the_status_tells_when_screens_of_a_gpu_card_are_drawn_by_the_cpu() {
     }
     let cpu = Chosen::Cpu("as asked".to_string());
     assert_eq!(drawn(&cpu, 2, 2), cpu.said());
+}
+
+#[test]
+fn each_graphics_card_that_is_not_used_has_a_line_and_a_dark_monitor_on_it_counts() {
+    let mut status = status();
+    assert!(!status.text().contains("other graphics card"));
+    status.other_cards = vec![
+        ("0000:01:00.0".to_string(), OtherCard::StaysDark),
+        ("0000:0f:00.0".to_string(), OtherCard::Empty),
+        ("0000:10:00.0".to_string(), OtherCard::Shows),
+    ];
+    assert!(status.text().contains(
+        "\nother graphics card: 0000:01:00.0; degraded: not used, so a monitor connected to it stays dark\nother graphics card: 0000:0f:00.0; not used, no monitor detected on it\nother graphics card: 0000:10:00.0; shows on its monitors what the first one draws\ndrawing: "
+    ));
+    status.monitors[0].other_card = Some("0000:10:00.0".to_string());
+    status.screens[0].other_card = Some("0000:10:00.0".to_string());
+    assert!(
+        status
+            .text()
+            .contains("\n  connector 77 of 0000:10:00.0: lit at ")
+    );
+    assert!(
+        status
+            .text()
+            .contains("\n  connector 77 of 0000:10:00.0 on CRTC ")
+    );
+    status.screens[0].stages = Some(Stages {
+        drawn: 4_120,
+        read: 950,
+        waited: 3_200,
+        carried: 11_500,
+        heard: 60,
+        stretches: 9,
+        slow: 2,
+        ahead: true,
+    });
+    assert!(status.text().contains(
+        " pictures, a picture takes 4.1 ms to draw and read out, 0.9 ms to take in and 11.5 ms to carry over after a wait of 3.2 ms, Bach hears 0.0 ms late that it is shown, 2 of 9 stretches of 120 pictures were slow, drawn one picture ahead\n"
+    ));
+    status.card_passed_over = Some("0000:09:00.0".to_string());
+    assert!(status.text().contains(
+        "\ndrawing-card in the settings: degraded: 0000:09:00.0 does not draw, because Bach had to take another card\nother graphics card: "
+    ));
+    assert_eq!(
+        Status::read(status.clone().told().strip_suffix(END).unwrap()),
+        Some(status)
+    );
 }
