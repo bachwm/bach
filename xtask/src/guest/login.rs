@@ -17,6 +17,7 @@ use super::lock_screen::in_a_folder_of_its_own;
 use super::locked::{EMERGENCY, LOCK_KEY, settings_of};
 use super::managed::{children, starter_of};
 use super::tried::answered;
+use super::two_cards;
 use super::{
     POLL, freeze, kernel_log, last_lines, left_behind, lit, mount, parse_state, plug, quiet,
     read_state, say, seat, send, stop,
@@ -788,6 +789,7 @@ fn lets_in_only_the_right_password(stand: &mut Stand) -> Result<Drawn, String> {
     keeps_keys_to_itself(&first)?;
     says_who_runs_it(stand.greetd.id())?;
     begins_on_the_named_screen()?;
+    two_cards::comes_to_the_login()?;
     let when = "a password was typed as the name";
     stand.logins(1, when)?;
     stand.types(PASSWORD)?;
@@ -813,6 +815,7 @@ fn lets_in_only_the_right_password(stand: &mut Stand) -> Result<Drawn, String> {
     let when = "the right password was typed after a wrong one";
     stand.types(PASSWORD)?;
     stand.begins("wayland", "trial", when)?;
+    two_cards::goes_with_the_login()?;
     kept_nowhere(&[PASSWORD, NOT_IT], when)?;
     let last = read(&Path::new(STATE).join("last"))?;
     let wanted = format!("name {}\nuser {}\nsession trial\n", PERSON.0, PERSON.1);

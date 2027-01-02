@@ -134,8 +134,8 @@ pub fn pictures_loaded(status: &str) -> Result<u64, String> {
 pub fn pictures_drawn(status: &str) -> Vec<u64> {
     status
         .lines()
-        .filter_map(|line| line.strip_suffix(" app pictures"))
-        .filter_map(|line| line.rsplit(' ').next())
+        .filter_map(|line| line.split_once(" app pictures"))
+        .filter_map(|(line, _)| line.rsplit(' ').next())
         .filter_map(|count| count.parse::<u64>().ok())
         .collect()
 }

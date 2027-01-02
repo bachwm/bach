@@ -1832,3 +1832,23 @@ first = "--cards"
 find = """                    beside.ends();
                     shown = true;"""
 replace = "                    shown = true;"
+
+[[bug]]
+name = "the other graphics card gets only the newest change of a picture"
+file = "crates/bach-core/src/backend/beside.rs"
+says = "the mouse moved: the picture carried to the other card is not the one of the drawing card"
+first = "--cards"
+find = """
+                let lacks = changes.since(held).unwrap_or(*whole);
+                surface.written("""
+replace = """
+                let lacks = changes.since(held).map_or(*whole, |_| changed);
+                surface.written("""
+
+[[bug]]
+name = "the numbers of the open session stand behind the lock"
+file = "crates/bach-core/src/backend/tty.rs"
+says = " showed 0x"
+first = "--cards"
+find = "    if lock.is_some() || plain {"
+replace = "    if lock.is_some() && plain {"

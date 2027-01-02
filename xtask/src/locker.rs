@@ -510,13 +510,15 @@ impl Dispatch<WlSeat, ()> for Locker {
 impl Dispatch<WlPointer, ()> for Locker {
     fn event(
         _: &mut Self,
-        _: &WlPointer,
+        pointer: &WlPointer,
         event: wl_pointer::Event,
         _: &(),
         _: &Connection,
         _: &QueueHandle<Self>,
     ) {
-        if let wl_pointer::Event::Button {
+        if let wl_pointer::Event::Enter { serial, .. } = event {
+            pointer.set_cursor(serial, None, 0, 0);
+        } else if let wl_pointer::Event::Button {
             button,
             state: WEnum::Value(state),
             ..

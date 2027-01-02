@@ -164,6 +164,7 @@ Below stands what each part tries. The lines under a run follow one another.
   - Before it types a name or a password into a new login screen the test waits until the guard and the login program have done nearly nothing for half a second.
   - A password typed as the name and a wrong password must be refused, the first only after a password was asked for, and be written nowhere, a login given up with Esc or by a crash must not count as a wrong password (ADR 0593).
   - The login must listen on no socket, take the screen that its settings file names as the main one (ADR 0613), say which greetd runs it (ADR 0599).
+  - A second graphics card with a monitor comes while the login screen stands there. It must show the login screen too, and be dark once the right password has started the session.
   - The right password must start the session, also after the login program and the guard were killed while the password was asked for, a locked `bach --tty` that is killed must leave the login screen, which must have got the wallpaper that this session left for it (ADR 0607) and its scale and main screen (ADR 0608), and none of its own programs.
   - One that is killed three times and the emergency key must bring the text login, which must let the person in, one that stands still because `seatd` is stopped must end by itself after half a minute and the next one let the person in.
   - The second login program, named in `login.kdl`, must be refused with a wrong password, give a second question of PAM up, answer it at the next try and let the person in (ADR 0604).
@@ -188,9 +189,15 @@ The VM test uses small programs of `xtask` as the apps, the lock, the bar and so
 
 ## Monitors on two graphics cards: `--cards`
 
-- The VM has two imaginary cards with one screen each. Bach runs twice, once drawing with the GPU and once with the CPU (ADR 0753).
-- Both screens must be lit, and what the kernel sends to them must differ, because each shows the number of its place.
-- After each of these steps both must show their screen again: the monitor of the showing card is unplugged and plugged in, the console is switched away and back, the showing card goes and comes back, and the drawing card goes and comes back. In the last case the other card must draw from then on.
-- While the monitor is unplugged, Bach must have closed that card.
-- The console is left with Ctrl+Alt and an F key. The screen of the showing card must then be black.
-- At a lock the status must say that both screens show only the lock, also when the monitor of the showing card was plugged in during the lock. What the kernel sends to the screen of the showing card must then be the black picture of the lock program and nothing else. The status is asked again after the lock program was killed.
+- The VM has two imaginary cards with one screen each. Bach runs five times (ADR 0753).
+- In the first two runs it draws with the GPU, and then with the CPU while the monitor of the other card is turned and scaled. Both screens must be lit, and neither may be black, because each shows the number of its place.
+  - After each of these steps both must show their screen again: the monitor of the showing card is unplugged and plugged in, the console is switched away and back, the showing card goes and comes back, and the drawing card goes and comes back. In the last case the other card must draw from then on.
+  - While the monitor is unplugged, Bach must have closed that card.
+  - The console is left with Ctrl+Alt and an F key. The screen of the showing card must then be black.
+  - `bachctl screenshot` must write a picture of each screen, and none at the lock. No program that Bach started may hold one of the cards.
+- At the lock, what the kernel sends to each screen is read until sixty pictures in a row are black. Before them only one other picture may come, black with the pointer, because the lock program of the test hides the pointer a moment later. Any other picture fails the test at once. Both watches are started before the step that is tried, so that the first pictures after it count as well.
+  - On a computer without KVM this can fail although Bach did nothing wrong. The kernel's imaginary screen then reads a picture so late that Bach already draws the next one into it, and half a pointer is seen, or the lock program is so slow that Bach's own padlock comes up.
+  - This is asked at once when the lock program is told that the session is locked, and again after the monitor of the showing card was plugged in, the screens were switched off and on, the console was left and came back, and each card went and came back.
+  - Then the lock program is killed, and another one must be able to take the lock over and open it.
+- In the next two runs the second monitor mirrors the first, with `drawing-card` once naming the second card and once a card that is not there. Both screens must draw the window of a client. The test's window manager keeps the numbers away, so that only what the mouse touches is drawn and carried. Both screens must then get the very same picture, also after the mouse moved in small steps and after the screens were switched off and on.
+- The last run is in safe mode, in which only one card may light its screen.
