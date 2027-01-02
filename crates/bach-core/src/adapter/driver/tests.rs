@@ -837,6 +837,26 @@ fn no_screen_is_lit_anywhere_while_old_frames_cannot_be_told_apart() {
 }
 
 #[test]
+fn a_look_for_monitors_waits_for_the_change_of_the_same_turn() {
+    let mut bench = Bench::new();
+    bench.turn();
+    let first = bench.last_look();
+    let at = |bench: &Bench, call: Call| bench.fake.calls.iter().position(|made| *made == call);
+    let reset = at(&bench, Call::Reset);
+    assert!(reset.is_some());
+    assert!(reset < at(&bench, Call::Look(first.clone())));
+    let now = bench.now();
+    bench.driver.hotplug(ONE, now);
+    bench.answer(&first, &[(7, Some(FULL_HD))]);
+    bench.turn();
+    let second = bench.last_look();
+    assert!(second != first);
+    let lit = at(&bench, Call::Light(7, 40, FULL_HD));
+    assert!(lit.is_some());
+    assert!(lit < at(&bench, Call::Look(second)));
+}
+
+#[test]
 fn a_reset_is_not_done_until_the_old_frames_are_read() {
     let mut bench = Bench::new();
     bench.fake.drains.push_back(false);

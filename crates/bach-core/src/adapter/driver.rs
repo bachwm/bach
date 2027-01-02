@@ -2406,7 +2406,8 @@ impl<D: Display> Driver<D> {
         let Some(card) = self.card_mut(id) else {
             return false;
         };
-        let commands = card.model.reconcile(asked);
+        let mut commands = card.model.reconcile(asked);
+        commands.sort_by_key(|command| matches!(command, Command::Scan { .. }));
         let mut whole = self.sound(id, asked);
         let mut answered = self.told_fault(display, id);
         for command in commands {

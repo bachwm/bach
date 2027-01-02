@@ -53,7 +53,7 @@ impl Server {
 #[cfg(test)]
 mod tests {
     use super::super::hands::{Hand, Heard};
-    use super::super::lifecycle::server;
+    use super::super::lifecycle::{server, stay};
     use super::super::toplevels::{Win, lit};
 
     const CLOSE: u32 = 1;
@@ -84,7 +84,7 @@ mod tests {
         assert!(asked(&other.heard(&mut server), &second));
         assert_eq!(server.open_told().len(), 2);
         drop(other);
-        server.dispatch().unwrap();
+        stay(&mut server, 1, "after the other app left");
         assert_eq!(server.open_told().len(), 1);
     }
 }

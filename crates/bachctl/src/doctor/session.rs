@@ -1,10 +1,12 @@
 use std::ffi::OsStr;
+use std::path::Path;
 
 use super::Finding;
 use super::machine::Machine;
 use super::settings::Files;
 
 const DISPLAY: &str = "WAYLAND_DISPLAY";
+const DESKTOP: &str = "XDG_CURRENT_DESKTOP";
 pub const STARTS_ANEW: &str =
     "systemctl --user stop '*xdg-desktop-portal*.service'; they start again when an app asks";
 const TELL_THEM: &str =
@@ -23,35 +25,59 @@ fn named<'a>(told: &'a str, name: &str) -> Option<&'a str> {
         .find_map(|line| line.strip_prefix(name)?.strip_prefix('='))
 }
 
-pub fn is_bach_s(machine: &Machine) -> bool {
-    let told = machine.asks("systemctl", &["--user", "show-environment"]);
-    told.is_ok_and(|told| {
-        machine.display().is_some()
-            && named(&told, DISPLAY) == machine.display()
-            && named(&told, "XDG_CURRENT_DESKTOP") == Some("Bach")
+pub enum Served {
+    Bach,
+    Misnamed,
+    Another(String),
+    Nobody,
+}
+
+fn is_open(machine: &Machine, display: &str) -> bool {
+    let socket = machine.runtime().join(display);
+    let bound = machine.text(Path::new("/proc/net/unix"));
+    bound.is_some_and(|bound| {
+        bound
+            .lines()
+            .any(|line| line.split_whitespace().last().map(Path::new) == Some(&socket))
     })
 }
 
-fn systemd(machine: &Machine, files: &Files, bach: &str) -> Finding {
+pub fn served(machine: &Machine, bach: &str) -> Result<Served, String> {
     if machine.program("systemctl").is_none() {
-        return Finding::not_checked("which session systemd serves: there is no systemd here");
+        return Err("there is no systemd here".to_string());
     }
-    let told = match machine.asks("systemctl", &["--user", "show-environment"]) {
-        Ok(told) => told,
-        Err(why) => return Finding::not_checked(told!("which session systemd serves: {why}")),
-    };
-    match named(&told, DISPLAY) {
-        Some(display) if display == bach => match named(&told, "XDG_CURRENT_DESKTOP") {
-            Some("Bach") => Finding::fine("programs that systemd starts open in Bach").in_short("programs open in Bach"),
-            _ => Finding::warning("systemd knows Bach's display but takes it for another desktop, so portals may use the wrong settings")
-                .fixed_by(anew(files)),
+    let told = machine.asks("systemctl", &["--user", "show-environment"])?;
+    let desktop = named(&told, DESKTOP).filter(|desktop| !desktop.is_empty());
+    Ok(match named(&told, DISPLAY) {
+        Some(display) if display == bach => match desktop {
+            Some("Bach") => Served::Bach,
+            _ => Served::Misnamed,
         },
-        Some(other) if machine.is_there(&machine.runtime().join(other)) => Finding::problem(told!(
-            "systemd serves another session ({other}), so portals and services open there and not in Bach"
+        Some(other) if !other.is_empty() && is_open(machine, other) => {
+            let desktop = desktop.filter(|desktop| *desktop != "Bach");
+            Served::Another(desktop.unwrap_or(other).to_string())
+        }
+        _ => Served::Nobody,
+    })
+}
+
+fn systemd(files: &Files, served: &Result<Served, String>) -> Finding {
+    match served {
+        Ok(Served::Bach) => Finding::fine("programs that systemd starts open in Bach")
+            .in_short("programs open in Bach"),
+        Ok(Served::Misnamed) => Finding::warning(
+            "the system takes Bach for another desktop, so screen sharing and file dialogs may use the wrong settings",
+        )
+        .fixed_by(format!("{TELL_THEM} && {STARTS_ANEW}")),
+        Ok(Served::Another(other)) => Finding::problem(told!(
+            "another desktop session of yours is still open ({other}); screen sharing, file dialogs and background services may go there and not to Bach"
         ))
-        .fixed_by(format!("end that session, then `{}`", anew(files))),
-        _ => Finding::problem("systemd does not know about Bach's session, so portals and services do not find it")
-            .fixed_by(anew(files)),
+        .fixed_by(format!("log out of that session, then `{}`", anew(files))),
+        Ok(Served::Nobody) => Finding::problem(
+            "the system does not know that Bach is running, so screen sharing, file dialogs and background services may not work",
+        )
+        .fixed_by(anew(files)),
+        Err(why) => Finding::not_checked(told!("which desktop session the system works for: {why}")),
     }
 }
 
@@ -117,7 +143,7 @@ fn portals(machine: &Machine, bach: &str) -> Finding {
     }
     if !wrong.is_empty() {
         return Finding::problem(told!(
-            "portals of another session still run: {}; file dialogs, screen sharing and dark mode may fail in Bach",
+            "helpers that started outside this session of Bach still run ({}), so screen sharing, file dialogs and dark mode may fail in Bach",
             wrong.join(", ")
         ))
         .fixed_by(STARTS_ANEW);
@@ -179,9 +205,12 @@ pub fn findings(machine: &Machine, files: &Files) -> Vec<Finding> {
         findings.extend(failed(machine));
         return findings;
     };
-    let mut findings = vec![systemd(machine, files, bach)];
+    let served = served(machine, bach);
+    let mut findings = vec![systemd(files, &served)];
     findings.extend(target(machine, files));
-    findings.extend(of_the_portals(machine));
+    if !matches!(served, Ok(Served::Another(_))) {
+        findings.push(portals(machine, bach));
+    }
     findings.extend(failed(machine));
     findings
 }

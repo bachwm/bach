@@ -72,7 +72,8 @@ pub struct Carried<R: ExportMem> {
     copies: Copies,
     asked: Option<(R::TextureMapping, Reading)>,
     ready: Option<Copy>,
-    unseen: Option<bool>,
+    unseen: bool,
+    painted: bool,
 }
 
 impl<R> Carried<R>
@@ -88,7 +89,8 @@ where
             copies: Copies::default(),
             asked: None,
             ready: None,
-            unseen: None,
+            unseen: true,
+            painted: false,
         }
     }
 
@@ -111,11 +113,12 @@ where
     }
 
     pub fn holds(&mut self, unseen: bool) {
-        self.unseen = Some(unseen);
+        self.unseen = unseen;
+        self.painted = false;
     }
 
     pub fn last_drawn(&self) -> Option<(Dmabuf, bool)> {
-        Some((self.sheet.clone(), self.unseen?))
+        self.painted.then(|| (self.sheet.clone(), self.unseen))
     }
 
     pub fn asks(
@@ -123,8 +126,9 @@ where
         renderer: &mut R,
         only: Option<Rectangle<i32, Physical>>,
     ) -> Result<(), String> {
+        self.painted = true;
         let whole = part_of(self.sheet.size());
-        let changed = region(only, self.sheet.size()).map(part);
+        let changed = region(only, self.sheet.size()).map(of);
         let reading = self.copies.picks(whole, changed.unwrap_or_default());
         let copied = self.copied(renderer, reading.lacks);
         match copied {
@@ -196,6 +200,11 @@ fn region(
     whole.intersection(only)
 }
 
+pub fn at(part: Part) -> Rectangle<i32, Physical> {
+    let Rectangle { loc, size } = read_from(part);
+    Rectangle::new((loc.x, loc.y).into(), (size.w, size.h).into())
+}
+
 fn read_from(part: Part) -> Rectangle<i32, Buffer> {
     let whole = |number: usize| i32::try_from(number).unwrap_or(0);
     Rectangle::new(
@@ -204,7 +213,11 @@ fn read_from(part: Part) -> Rectangle<i32, Buffer> {
     )
 }
 
-fn part(region: Rectangle<i32, Buffer>) -> Part {
+pub fn part(only: Rectangle<i32, Physical>, size: Size<i32, Buffer>) -> Part {
+    region(Some(only), size).map(of).unwrap_or_default()
+}
+
+fn of(region: Rectangle<i32, Buffer>) -> Part {
     let whole = |number: i32| usize::try_from(number).unwrap_or(0);
     Part {
         x: whole(region.loc.x),
@@ -214,8 +227,8 @@ fn part(region: Rectangle<i32, Buffer>) -> Part {
     }
 }
 
-fn part_of(size: Size<i32, Buffer>) -> Part {
-    part(Rectangle::from_size(size))
+pub fn part_of(size: Size<i32, Buffer>) -> Part {
+    of(Rectangle::from_size(size))
 }
 
 #[cfg(test)]
@@ -227,7 +240,7 @@ mod tests {
         let size = Size::from((1920, 1080));
         let at = |only: Option<((i32, i32), (i32, i32))>| {
             let only = only.map(|(loc, size)| Rectangle::new(loc.into(), size.into()));
-            region(only, size).map(part)
+            region(only, size).map(of)
         };
         let of = |x, y, width, height| {
             Some(Part {

@@ -29,7 +29,7 @@ use smithay::backend::allocator::dmabuf::{AsDmabuf, Dmabuf};
 use smithay::backend::allocator::dumb::DumbAllocator;
 use smithay::backend::allocator::format::FormatSet;
 use smithay::backend::allocator::gbm::{GbmAllocator, GbmBufferFlags, GbmDevice};
-use smithay::backend::allocator::{Allocator, Buffer, Fourcc, Modifier};
+use smithay::backend::allocator::{Allocator, Buffer, Format, Fourcc, Modifier};
 use smithay::backend::drm::{DrmDevice, DrmDeviceFd, DrmError, DrmEvent, DrmEventTime};
 use smithay::backend::input::{
     AbsolutePositionEvent, ButtonState, Device, Event as _, GestureBeginEvent, GestureEndEvent,
@@ -70,6 +70,7 @@ use crate::backend::capture;
 use crate::backend::carried::Carried;
 use crate::backend::dumb::{self, DumbSurface, GbmSurface, Kms, Label, Memory, Offer, Unshown};
 use crate::backend::falling::{Falling, GivenAway, Step, hears_a_notice};
+use crate::backend::fetched::Fetched;
 use crate::backend::gpu;
 use crate::backend::idle::{self, InUse, Waits};
 use crate::backend::inputs::Inputs;
@@ -81,7 +82,7 @@ use crate::backend::power::{self, Supply};
 use crate::backend::remode::{self, Lit, Outcome};
 use crate::backend::rights::{self, MemoryFiles};
 use crate::backend::scan;
-use crate::backend::showing::{self, Facts, Said};
+use crate::backend::showing::{self, Facts, Load, Said};
 use crate::backend::stages::Stages;
 use crate::backend::switching::{Back, Switching};
 use crate::backend::timelines::Timelines;
@@ -144,7 +145,7 @@ const STIRRED: &str = "a key, a button or the pointer was used";
 const PRESSED: &str = "the power button was pressed";
 const ONLY_CARD: CardId = CardId(1);
 const CARRIED: &str = "another card shows this screen";
-const SHEET: Fourcc = Fourcc::Xrgb8888;
+pub(super) const SHEET: Fourcc = Fourcc::Xrgb8888;
 const NOT_DONE: &str = "what the lid or the power button asked for did not happen";
 const NOT_QUIET: &str = "Bach cannot keep the text console beneath it from taking keys; where the system allows the SysRq keys, what is typed at the lock could stand there";
 const OWN_VT: &str = "XDG_VTNR";
@@ -179,6 +180,7 @@ enum Buffers {
     Gbm(GbmSurface),
     CarriedFromTheCard(Carried<GlesRenderer>),
     CarriedFromTheCpu(Carried<PixmanRenderer>),
+    Fetched(Fetched),
 }
 
 impl Buffers {
@@ -186,7 +188,9 @@ impl Buffers {
         match self {
             Buffers::Rows(surface) => Ok(surface.surface()),
             Buffers::Gbm(surface) => Ok(surface.surface()),
-            Buffers::CarriedFromTheCard(_) | Buffers::CarriedFromTheCpu(_) => Err(CARRIED),
+            Buffers::CarriedFromTheCard(_)
+            | Buffers::CarriedFromTheCpu(_)
+            | Buffers::Fetched(_) => Err(CARRIED),
         }
     }
 
@@ -194,12 +198,17 @@ impl Buffers {
         match self {
             Buffers::Rows(surface) => Ok(surface.surface_mut()),
             Buffers::Gbm(surface) => Ok(surface.surface_mut()),
-            Buffers::CarriedFromTheCard(_) | Buffers::CarriedFromTheCpu(_) => Err(CARRIED),
+            Buffers::CarriedFromTheCard(_)
+            | Buffers::CarriedFromTheCpu(_)
+            | Buffers::Fetched(_) => Err(CARRIED),
         }
     }
 
     fn by_the_card(&self) -> bool {
-        matches!(self, Buffers::Gbm(_) | Buffers::CarriedFromTheCard(_))
+        matches!(
+            self,
+            Buffers::Gbm(_) | Buffers::CarriedFromTheCard(_) | Buffers::Fetched(_)
+        )
     }
 
     fn flips(&self) -> bool {
@@ -210,7 +219,9 @@ impl Buffers {
         match self {
             Buffers::Rows(surface) => surface.format(),
             Buffers::Gbm(surface) => surface.format(),
-            Buffers::CarriedFromTheCard(_) | Buffers::CarriedFromTheCpu(_) => SHEET,
+            Buffers::CarriedFromTheCard(_)
+            | Buffers::CarriedFromTheCpu(_)
+            | Buffers::Fetched(_) => SHEET,
         }
     }
 
@@ -218,7 +229,9 @@ impl Buffers {
         match self {
             Buffers::Rows(surface) => surface.frame_submitted(),
             Buffers::Gbm(surface) => surface.frame_submitted(),
-            Buffers::CarriedFromTheCard(_) | Buffers::CarriedFromTheCpu(_) => {}
+            Buffers::CarriedFromTheCard(_)
+            | Buffers::CarriedFromTheCpu(_)
+            | Buffers::Fetched(_) => {}
         }
     }
 
@@ -228,6 +241,7 @@ impl Buffers {
             Buffers::Gbm(surface) => surface.holds(unseen),
             Buffers::CarriedFromTheCard(carried) => carried.holds(unseen),
             Buffers::CarriedFromTheCpu(carried) => carried.holds(unseen),
+            Buffers::Fetched(fetched) => fetched.holds(unseen),
         }
     }
 
@@ -237,22 +251,29 @@ impl Buffers {
             Buffers::Gbm(surface) => surface.forgets(),
             Buffers::CarriedFromTheCard(carried) => carried.forgets(),
             Buffers::CarriedFromTheCpu(carried) => carried.forgets(),
+            Buffers::Fetched(fetched) => fetched.forgets(),
         }
     }
 
-    fn sends(&mut self) -> Option<(Vec<u8>, showing::Part)> {
-        match self {
+    fn sends(&mut self) -> Option<(Load, showing::Part)> {
+        let carried = match self {
             Buffers::Rows(_) | Buffers::Gbm(_) => None,
             Buffers::CarriedFromTheCard(carried) => carried.sends(),
             Buffers::CarriedFromTheCpu(carried) => carried.sends(),
-        }
+            Buffers::Fetched(fetched) => {
+                let (sheet, changed) = fetched.sends()?;
+                return Some((Load::Sheet(sheet), changed));
+            }
+        };
+        carried.map(|(rows, changed)| (Load::Rows(rows), changed))
     }
 
-    fn back(&mut self, rows: Vec<u8>) {
-        match self {
-            Buffers::Rows(_) | Buffers::Gbm(_) => {}
-            Buffers::CarriedFromTheCard(carried) => carried.back(rows),
-            Buffers::CarriedFromTheCpu(carried) => carried.back(rows),
+    fn back(&mut self, load: Load, fetched: bool) {
+        match (self, load) {
+            (Buffers::CarriedFromTheCard(carried), Load::Rows(rows)) => carried.back(rows),
+            (Buffers::CarriedFromTheCpu(carried), Load::Rows(rows)) => carried.back(rows),
+            (Buffers::Fetched(buffers), Load::Sheet(sheet)) => buffers.back(&sheet, fetched),
+            _ => {}
         }
     }
 
@@ -262,6 +283,7 @@ impl Buffers {
             Buffers::Gbm(surface) => surface.last_drawn(),
             Buffers::CarriedFromTheCard(carried) => carried.last_drawn(),
             Buffers::CarriedFromTheCpu(carried) => carried.last_drawn(),
+            Buffers::Fetched(fetched) => fetched.last_drawn(),
         }
     }
 }
@@ -1594,36 +1616,64 @@ impl Card {
         self.screens.retain(|screen| screen.card != id);
     }
 
-    fn sheet(&mut self, mode: &DrmMode) -> Result<Buffers, String> {
+    fn lends(&self) -> bool {
+        let gl = self.gpu.as_ref().and_then(|gpu| gpu.gl.as_ref());
+        gl.is_some_and(|gl| {
+            gl.drawing.formats().contains(&Format {
+                code: SHEET,
+                modifier: Modifier::Linear,
+            })
+        })
+    }
+
+    fn buffers_to_fetch(&mut self, mode: &DrmMode) -> Result<Buffers, String> {
+        let sheet = self.sheet(mode)?;
+        let gpu = self.gpu.as_ref().ok_or(NO_CARD)?;
+        let gbm = gpu.gl.as_ref().ok_or(GPU_DRAWING_GONE)?.gbm.clone();
+        let size = sheet.size();
+        let makes = move || {
+            sheet_of(
+                GbmAllocator::new(gbm.clone(), GbmBufferFlags::RENDERING),
+                (size.w.unsigned_abs(), size.h.unsigned_abs()),
+                &[Modifier::Linear],
+            )
+        };
+        Fetched::from(sheet, Box::new(makes)).map(Buffers::Fetched)
+    }
+
+    fn buffers_to_carry(&mut self, mode: &DrmMode) -> Result<Buffers, String> {
+        let sheet = self.sheet(mode)?;
+        let by_the_card = self.gpu.as_ref().is_some_and(|gpu| gpu.gl.is_some());
+        Ok(if by_the_card {
+            Buffers::CarriedFromTheCard(Carried::onto(sheet))
+        } else {
+            Buffers::CarriedFromTheCpu(Carried::onto(sheet))
+        })
+    }
+
+    fn sheet(&mut self, mode: &DrmMode) -> Result<Dmabuf, String> {
         let gpu = self.gpu.as_mut().ok_or(NO_CARD)?;
         let (width, height) = mode.size();
         let size = (u32::from(width), u32::from(height));
-        match &gpu.gl {
-            Some(gl) => {
-                let mut modifiers: Vec<Modifier> = gl
-                    .drawing
-                    .formats()
-                    .iter()
-                    .filter(|format| format.code == SHEET)
-                    .map(|format| format.modifier)
-                    .collect();
-                if modifiers.is_empty() {
-                    modifiers.push(Modifier::Invalid);
-                }
-                GbmAllocator::new(gl.gbm.clone(), GbmBufferFlags::RENDERING)
-                    .create_buffer(size.0, size.1, SHEET, &modifiers)
-                    .map_err(|e| format!("cannot make a picture to carry: {e}"))?
-                    .export()
-                    .map_err(|e| format!("cannot share a picture to carry: {e}"))
-                    .map(|sheet| Buffers::CarriedFromTheCard(Carried::onto(sheet)))
-            }
-            None => DumbAllocator::new(gpu.fd.clone())
-                .create_buffer(size.0, size.1, SHEET, &[Modifier::Linear])
-                .map_err(|e| format!("cannot make a picture to carry: {e}"))?
-                .export()
-                .map_err(|e| format!("cannot share a picture to carry: {e}"))
-                .map(|sheet| Buffers::CarriedFromTheCpu(Carried::onto(sheet))),
+        let Some(gl) = &gpu.gl else {
+            return sheet_of(
+                DumbAllocator::new(gpu.fd.clone()),
+                size,
+                &[Modifier::Linear],
+            );
+        };
+        let mut modifiers: Vec<Modifier> = gl
+            .drawing
+            .formats()
+            .iter()
+            .filter(|format| format.code == SHEET)
+            .map(|format| format.modifier)
+            .collect();
+        if modifiers.is_empty() {
+            modifiers.push(Modifier::Invalid);
         }
+        let allocator = GbmAllocator::new(gl.gbm.clone(), GbmBufferFlags::RENDERING);
+        sheet_of(allocator, size, &modifiers)
     }
 
     fn lights_beside(
@@ -1633,7 +1683,16 @@ impl Card {
     ) -> Result<(), Unlit> {
         let connector = handle(connector.0).ok_or("a connector without a number")?;
         let crtc = handle(crtc.0).ok_or("a CRTC without a number")?;
-        let sheet = self.sheet(&mode)?;
+        let fetches = self
+            .besides
+            .iter()
+            .any(|beside| beside.id == id && beside.fetches());
+        let sheet = if fetches {
+            self.remark("a graphics card that only shows fetches its pictures itself");
+            self.buffers_to_fetch(&mode)?
+        } else {
+            self.buffers_to_carry(&mode)?
+        };
         self.screens
             .push(Screen::new(id, (connector, crtc), sheet, &mode));
         self.lit = self.lit.saturating_add(1);
@@ -1656,6 +1715,7 @@ impl Card {
                 )
             }
             Buffers::CarriedFromTheCpu(carried) => carried.takes(&mut self.renderer),
+            Buffers::Fetched(_) => Ok(()),
             Buffers::Rows(_) | Buffers::Gbm(_) => return Ok(()),
         };
         taken?;
@@ -1668,7 +1728,7 @@ impl Card {
             return Ok(());
         };
         let sends = screen.surface.sends();
-        let (rows, changed) = sends.ok_or_else(|| "no picture was taken in".to_string())?;
+        let (load, changed) = sends.ok_or_else(|| "no picture was taken in".to_string())?;
         screen.stages.is_sent(Instant::now());
         let mut besides = self.besides.iter();
         let beside = besides
@@ -1680,7 +1740,7 @@ impl Card {
             number: self.sent,
             turn: beside.turn(),
             lock,
-            rows,
+            load,
             changed,
         };
         beside.shows(frame)?;
@@ -1748,6 +1808,10 @@ impl Card {
         };
         let said = chosen.said();
         gpu.chosen = chosen;
+        let lends = self.lends();
+        for beside in &self.besides {
+            beside.lends(lends);
+        }
         self.strain.starts_over();
         self.remark(&format!("drawing with {said}"));
         self.says_windows_are_plain();
@@ -4176,6 +4240,7 @@ impl State {
 
     fn card_beside_opened(&mut self, id: CardId) -> Result<(), String> {
         let card = &mut self.card;
+        let lends = card.lends();
         let Some(beside) = card.besides.iter_mut().find(|beside| beside.id == id) else {
             return Ok(());
         };
@@ -4204,6 +4269,7 @@ impl State {
                 return Err(why);
             }
         };
+        beside.lends(lends);
         beside.begins(
             beside::Opened {
                 seat,
@@ -4337,6 +4403,11 @@ impl State {
             Said::Unshown { crtc, frame, why } => {
                 let unshown = |screen: &Screen| on(crtc)(screen) && screen.sent == Some(frame);
                 if let Some(index) = self.card.screens.iter().position(unshown) {
+                    let fetched = self
+                        .card
+                        .screens
+                        .get(index)
+                        .is_some_and(|screen| matches!(screen.surface, Buffers::Fetched(_)));
                     if let Some(screen) = self.card.screens.get_mut(index) {
                         screen.sent = None;
                         screen.awaited = None;
@@ -4345,6 +4416,7 @@ impl State {
                         screen.surface.forgets();
                     }
                     match why {
+                        Some(why) if fetched => self.carries_instead(id, &why),
                         Some(why) => {
                             self.frame_failed(index, format!("cannot show a frame: {why}"));
                         }
@@ -4352,13 +4424,14 @@ impl State {
                     }
                 }
             }
-            Said::Back { crtc, rows, handed } => {
+            Said::Back { crtc, load, handed } => {
                 if let Some(screen) = self.card.screens.iter_mut().find(|screen| on(crtc)(screen)) {
+                    let fetched = handed.is_some();
                     if let Some(handed) = handed {
                         let refresh = resting::one_refresh(screen.refresh);
                         screen.stages.is_carried(handed, refresh);
                     }
-                    screen.surface.back(rows);
+                    screen.surface.back(load, fetched);
                 }
             }
             Said::Covered(lock) => {
@@ -4380,6 +4453,18 @@ impl State {
         }
     }
 
+    fn carries_instead(&mut self, id: CardId, why: &str) {
+        let mut besides = self.card.besides.iter();
+        if let Some(beside) = besides.find(|beside| beside.id == id) {
+            beside.lends(false);
+            let path = beside.path.display().to_string();
+            self.card.note(&format!(
+                "the processor carries the pictures for the graphics card at {path} from now on: {why}"
+            ));
+        }
+        self.taken_anew(id);
+    }
+
     fn card_answered(&mut self, id: CardId, done: Result<(), Unlit>) {
         let Some(beside) = self.card.besides.iter_mut().find(|beside| beside.id == id) else {
             return;
@@ -4396,11 +4481,20 @@ impl State {
                 }
             }
             beside::Heard::Done(lights) => {
-                let done = match lights {
-                    Some(lights) => done.and_then(|()| self.card.lights_beside(id, lights)),
-                    None => done,
+                let fetches = beside.fetches();
+                let Some(lights) = lights.filter(|_| done.is_ok()) else {
+                    self.driver.answered(&mut self.card, id, done);
+                    return;
+                };
+                let done = self.card.lights_beside(id, lights);
+                let why = match &done {
+                    Err(Unlit::Refused(why) | Unlit::Failed(why)) if fetches => Some(why.clone()),
+                    _ => None,
                 };
                 self.driver.answered(&mut self.card, id, done);
+                if let Some(why) = why {
+                    self.carries_instead(id, &why);
+                }
             }
         }
     }
@@ -4955,7 +5049,14 @@ impl State {
                 return;
             }
         };
-        self.frame_failed(index, error);
+        let screen = card.screens.get(index);
+        match screen.filter(|screen| matches!(screen.surface, Buffers::Fetched(_))) {
+            Some(screen) => {
+                let id = screen.card;
+                self.carries_instead(id, &error);
+            }
+            None => self.frame_failed(index, error),
+        }
     }
 
     fn took_captures(&mut self, captures: Captures) {
@@ -5468,9 +5569,12 @@ impl State {
             .card
             .screens
             .iter()
-            .filter(|screen| matches!(screen.surface, Buffers::CarriedFromTheCard(_)))
+            .filter(|screen| screen.card != ONLY_CARD && screen.surface.by_the_card())
             .map(|screen| screen.card)
             .collect();
+        for beside in &self.card.besides {
+            beside.lends(false);
+        }
         for id in carried {
             self.taken_anew(id);
         }
@@ -6323,6 +6427,23 @@ impl Lit for Remode<'_> {
     }
 }
 
+fn sheet_of<A: Allocator>(
+    mut allocator: A,
+    (width, height): (u32, u32),
+    modifiers: &[Modifier],
+) -> Result<Dmabuf, String>
+where
+    A::Buffer: AsDmabuf,
+    A::Error: std::fmt::Display,
+    <A::Buffer as AsDmabuf>::Error: std::fmt::Display,
+{
+    allocator
+        .create_buffer(width, height, SHEET, modifiers)
+        .map_err(|e| format!("cannot make a picture for another card: {e}"))?
+        .export()
+        .map_err(|e| format!("cannot share a picture with another card: {e}"))
+}
+
 fn own_vt() -> Option<i32> {
     std::env::var(OWN_VT).ok()?.parse().ok()
 }
@@ -6376,6 +6497,10 @@ fn draw(
             let gl = gl.ok_or_else(|| Undrawn::Failed(GPU_DRAWING_GONE.to_string()))?;
             frame.drawn(surface, gl, kept, captures)
         }
+        Buffers::Fetched(fetched) => {
+            let gl = gl.ok_or_else(|| Undrawn::Failed(GPU_DRAWING_GONE.to_string()))?;
+            frame.drawn(fetched, gl, kept, captures)
+        }
         Buffers::CarriedFromTheCard(carried) => {
             let gl = gl.ok_or_else(|| Undrawn::Failed(GPU_DRAWING_GONE.to_string()))?;
             frame.drawn(carried, gl, kept, captures)
@@ -6393,11 +6518,13 @@ fn draw(
     Ok(made)
 }
 
+type Only = Option<Rectangle<i32, Physical>>;
+
 trait Target<R> {
-    fn takes<T>(
+    fn takes(
         &mut self,
-        reads: impl FnOnce(&mut Memory, &Label) -> T,
-    ) -> Result<(Dmabuf, T), String>;
+        reads: impl FnOnce(&mut Memory, &Label) -> Only,
+    ) -> Result<(Dmabuf, Only), String>;
     fn remembers(&mut self, says: impl FnOnce(&mut Memory, &Label));
     fn hands_over(
         &mut self,
@@ -6413,10 +6540,10 @@ where
     <K::Allocator as Allocator>::Error: std::fmt::Display,
     <K::Buffer as AsDmabuf>::Error: std::fmt::Display,
 {
-    fn takes<T>(
+    fn takes(
         &mut self,
-        reads: impl FnOnce(&mut Memory, &Label) -> T,
-    ) -> Result<(Dmabuf, T), String> {
+        reads: impl FnOnce(&mut Memory, &Label) -> Only,
+    ) -> Result<(Dmabuf, Only), String> {
         self.next_buffer_with(reads)
     }
 
@@ -6451,10 +6578,10 @@ where
 }
 
 impl Target<GlesRenderer> for Carried<GlesRenderer> {
-    fn takes<T>(
+    fn takes(
         &mut self,
-        reads: impl FnOnce(&mut Memory, &Label) -> T,
-    ) -> Result<(Dmabuf, T), String> {
+        reads: impl FnOnce(&mut Memory, &Label) -> Only,
+    ) -> Result<(Dmabuf, Only), String> {
         Ok(self.next_buffer_with(reads))
     }
 
@@ -6469,24 +6596,53 @@ impl Target<GlesRenderer> for Carried<GlesRenderer> {
         only: Option<Rectangle<i32, Physical>>,
         _: &Pulse,
     ) -> Result<Option<SyncPoint>, Undrawn> {
-        let asked = self.asks(renderer, only).map_err(Undrawn::Failed);
-        asked
-            .and_then(|()| {
-                gpu::asked_until(renderer, gpu::fence).map_err(|unpainted| match unpainted {
-                    gpu::Unpainted::Failed(why) => Undrawn::Failed(why),
-                    gpu::Unpainted::NoFence => Undrawn::NoGpu(gpu::NO_SYNC),
-                })
-            })
-            .map(Some)
+        self.asks(renderer, only)
+            .map_err(Undrawn::Failed)
+            .and_then(|()| asked(renderer))
             .inspect_err(|_| self.forgets())
     }
 }
 
-impl Target<PixmanRenderer> for Carried<PixmanRenderer> {
-    fn takes<T>(
+impl Target<GlesRenderer> for Fetched {
+    fn takes(
         &mut self,
-        reads: impl FnOnce(&mut Memory, &Label) -> T,
-    ) -> Result<(Dmabuf, T), String> {
+        reads: impl FnOnce(&mut Memory, &Label) -> Only,
+    ) -> Result<(Dmabuf, Only), String> {
+        Ok(self.next_buffer_with(reads))
+    }
+
+    fn remembers(&mut self, says: impl FnOnce(&mut Memory, &Label)) {
+        self.remembers(says);
+    }
+
+    fn hands_over(
+        &mut self,
+        renderer: &mut GlesRenderer,
+        _: SyncPoint,
+        only: Only,
+        _: &Pulse,
+    ) -> Result<Option<SyncPoint>, Undrawn> {
+        self.copies(renderer, only)
+            .map_err(Undrawn::Failed)
+            .and_then(|()| asked(renderer))
+            .inspect_err(|_| self.forgets())
+    }
+}
+
+fn asked(renderer: &mut GlesRenderer) -> Result<Option<SyncPoint>, Undrawn> {
+    gpu::asked_until(renderer, gpu::fence)
+        .map(Some)
+        .map_err(|unpainted| match unpainted {
+            gpu::Unpainted::Failed(why) => Undrawn::Failed(why),
+            gpu::Unpainted::NoFence => Undrawn::NoGpu(gpu::NO_SYNC),
+        })
+}
+
+impl Target<PixmanRenderer> for Carried<PixmanRenderer> {
+    fn takes(
+        &mut self,
+        reads: impl FnOnce(&mut Memory, &Label) -> Only,
+    ) -> Result<(Dmabuf, Only), String> {
         Ok(self.next_buffer_with(reads))
     }
 
