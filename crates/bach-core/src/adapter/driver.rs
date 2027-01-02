@@ -47,6 +47,7 @@ pub trait Display {
     fn describe(mode: &Self::Mode) -> Mode;
     fn look(&mut self, request: Request) -> bool;
     fn answers_later(&self, card: CardId) -> bool;
+    fn can_darken(&self, card: CardId) -> bool;
     fn order(&mut self, card: CardId, order: Order<Self::Mode>);
     fn owned(&mut self, card: CardId) -> bool;
     fn reset(&mut self, card: CardId) -> Result<(), String>;
@@ -240,11 +241,23 @@ impl<D: Display> Driver<D> {
         }
     }
 
-    pub fn opens(&mut self, id: CardId, config: Config) {
-        if self.card(id).is_none() {
-            self.cards.push(Card::new(id, config));
-            self.requested = true;
+    pub fn opens(&mut self, id: CardId, config: Config, now: Instant) {
+        let time = self.time(now);
+        if self.card(id).is_some() {
+            return;
         }
+        let mut card = Card::new(id, config);
+        card.away = self.away();
+        let now = [
+            (self.standing_by(), Event::Standby),
+            (self.asleep, Event::Sleeping),
+            (card.away, Event::Paused),
+        ];
+        self.cards.push(card);
+        for (_, event) in now.into_iter().filter(|(holds, _)| *holds) {
+            self.handle(id, event, time);
+        }
+        self.requested = true;
     }
 
     #[cfg(test)]
@@ -1480,7 +1493,10 @@ impl<D: Display> Driver<D> {
 
     fn darkens(&mut self, display: &mut D, id: CardId) -> Result<(), String> {
         if display.answers_later(id) {
-            if let Some(card) = self.card_mut(id).filter(|card| card.under.is_none()) {
+            if let Some(card) = self
+                .card_mut(id)
+                .filter(|card| card.under.is_none() && display.can_darken(id))
+            {
                 card.under = Some(Under::Darkening);
                 display.order(id, Order::Reset);
             }

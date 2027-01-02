@@ -20,14 +20,14 @@ A call into a driver can take seconds, above all when its chip sleeps or its cab
    When it finds nothing it closes the card. Some drivers send word whenever they are opened. So after each look that found nothing, the next one waits twice as long, from 2 seconds to 10 minutes. This replaces the rule of RFC 0059 that Bach looks twice and then only when `/sys` changes, because with a driver that does not look, `/sys` would never change.
 
    At most four cards are open. Safe mode uses one. A device that only holds the picture of the firmware (`simpledrm`) is not used beside a real card.
-4. **The model's orders may be answered later.** A card gets no new order before it answered the last one. After 10 seconds of silence its monitors count as gone and their windows move. No second thread is started for it. When it answers after all, it is taken anew. Answers to orders from before count for nothing.
+4. **The model's orders may be answered later.** A card gets no new order before it answered the last one. After 10 seconds of silence its monitors count as gone and their windows move. No second thread is started for it. When it answers after all, it is taken anew. Answers to orders from before count for nothing. Before a sleep a silent card never counts as dark.
 5. **The processor carries the picture.** The drawing card draws into a picture that it keeps for that screen. Only the part that changed is handed out into main memory, in the way that screenshots already use (ADR 0351). The thread copies that part into a plain buffer of the showing card and hands it to the kernel. The thread does not read the drawing card's memory itself, because that would need new `unsafe` code.
 6. **Who draws and who carries are two questions.** A screen whose picture is carried counts as drawn by the card. So apps keep handing over the card's pictures (ADR 0245), and animations and blurs stay.
-7. **The lock and the seat are facts, not orders.** Each thread can see the number of the lock, and whether Bach holds the screens, at any time. It looks before each hand-over and again after each call that may have waited.
+7. **The lock and the seat are facts, not orders.** Each thread can see the number of the lock, and whether Bach holds the screens, at any time. It looks before it copies a picture, again just before the hand-over, and after each call that may have waited.
    - A picture from before the lock is never handed over after it.
    - At a lock the thread shows black by itself, without waiting for the main loop. A screen that refuses black is switched off.
    - The session counts as locked towards the lock program only when every card has said that all its screens are covered.
-8. **When a showing card is lost, the rest goes on.** When the drawing card is lost, the next one in the order of ADR 0752 that can be opened takes over. If that is one that only showed until then, it is given back first and taken anew.
+8. **When a showing card is lost, the rest goes on.** When the drawing card is lost, the next one in the order of ADR 0752 that can be opened takes over. If that is one that only showed until then, it is given back first and taken anew. A card that does not answer is passed over, also when it falls silent while it is given back.
 9. **When Bach ends, each thread switches its screens off,** and Bach waits at most 2 seconds for them.
 10. **Nothing may count on exactly one picture being under way.** Whether Bach should draw one ahead is left to measurements on real cards.
 
@@ -45,6 +45,7 @@ A call into a driver can take seconds, above all when its chip sleeps or its cab
   - The thread does not look for a sleep that nobody announced. The main loop does, before each frame that it sends.
   - Bach does not wait for a drawing card whose driver loads late.
   - Sockets of two cards with the same name in the settings (`port:`) are not told apart.
+- **Still to come, and no release goes out before it:** when a monitor is not covered after 5 seconds, the lock screen says so (RFC 0059, "The lock"). It needs a new word of the lock's contract and a sentence in each language. Until then only the log says it.
 - **Tests.** The thread's rules with a made-up card, the lock above all: `backend/showing.rs`. Late answers, silence and cards that come back: `adapter/driver/tests/cards.rs` and `backend/beside.rs`. The whole of it on two imaginary cards: the part `--cards` of the VM test.
 
 ## In plain words

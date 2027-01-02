@@ -95,7 +95,8 @@ impl Desk {
             scan_timeout: 12_000,
             ..Config::default()
         };
-        desk.driver.opens(TWO, patient);
+        let now = desk.now();
+        desk.driver.opens(TWO, patient, now);
         desk.plug(ONE, 7, 70);
         desk.plug(TWO, 7, 71);
         desk.rest();
@@ -702,6 +703,58 @@ fn a_sleep_waits_for_the_word_of_a_card_that_answers_later() {
     assert_eq!(desk.orders(), vec![Order::Reset]);
     desk.driver.answered(&mut desk.fake, TWO, Ok(()));
     assert!(desk.driver.sleeps_dark());
+}
+
+#[test]
+fn a_card_that_does_not_answer_is_never_taken_for_dark() {
+    let mut desk = Desk::slow();
+    desk.answers(Ok(()));
+    desk.answers(Ok(()));
+    desk.orders();
+    desk.fake.mute = vec![TWO];
+    let now = desk.now();
+    desk.driver.falls_asleep(&mut desk.fake, now);
+    desk.driver.darkens_again(&mut desk.fake);
+    assert_eq!(desk.orders(), vec![]);
+    assert!(!desk.driver.sleeps_dark());
+    desk.fake.mute.clear();
+    desk.driver.darkens_again(&mut desk.fake);
+    assert_eq!(desk.orders(), vec![Order::Reset]);
+    desk.driver.answered(&mut desk.fake, TWO, Ok(()));
+    assert!(desk.driver.sleeps_dark());
+}
+
+#[test]
+fn a_card_that_joins_while_the_screens_are_off_or_away_lights_nothing() {
+    type Act = fn(&mut Desk, Instant);
+    let acts: [(Act, Act); 3] = [
+        (
+            |desk, now| assert!(desk.driver.standby(&mut desk.fake, now, "a test")),
+            |desk, now| assert!(desk.driver.rouse(&mut desk.fake, now, "a test")),
+        ),
+        (
+            |desk, now| desk.driver.falls_asleep(&mut desk.fake, now),
+            |desk, now| desk.driver.woke(&mut desk.fake, now),
+        ),
+        (
+            |desk, now| desk.driver.paused(&mut desk.fake, now),
+            |desk, now| assert!(desk.driver.resumed(&mut desk.fake, now)),
+        ),
+    ];
+    for (goes, comes) in acts {
+        let mut desk = Desk::with(&[ONE]);
+        desk.plug(ONE, 7, 70);
+        desk.plug(TWO, 7, 71);
+        desk.rest();
+        let now = desk.now();
+        goes(&mut desk, now);
+        desk.driver.opens(TWO, Config::default(), now);
+        desk.rest();
+        assert_eq!(desk.lit(), vec![]);
+        comes(&mut desk, now);
+        desk.rest();
+        assert_eq!(desk.lit(), vec![(ONE, 7), (TWO, 7)]);
+    }
 }
 
 #[test]

@@ -21,7 +21,7 @@ use crate::backend::dumb::{self, DumbSurface, Unshown};
 use crate::backend::kms;
 use crate::backend::showing::{Facts, Flip, Frame, Glass, Part, Picture, Said, Shows};
 use crate::backend::trial;
-use crate::backend::tty::{handle, lit_by};
+use crate::backend::tty::{already_drained, error_kind, handle, lit_by};
 
 pub const WORDS_QUEUED: usize = 32;
 pub const PATIENCE: Duration = Duration::from_secs(10);
@@ -146,7 +146,7 @@ pub struct Beside {
     skips: u32,
     silent: bool,
     gone: bool,
-    ending: bool,
+    ending: Option<Instant>,
 }
 
 pub enum Heard {
@@ -176,12 +176,12 @@ impl Beside {
             skips: 0,
             silent: false,
             gone: false,
-            ending: false,
+            ending: None,
         }
     }
 
     fn talks(&self) -> bool {
-        !self.silent && !self.gone && !self.ending
+        !self.silent && !self.gone && self.ending.is_none()
     }
 
     pub fn is_in_use(&self) -> bool {
@@ -193,7 +193,15 @@ impl Beside {
     }
 
     pub fn is_ending(&self) -> bool {
-        self.ending
+        self.ending.is_some()
+    }
+
+    pub fn is_silent(&self) -> bool {
+        self.silent
+    }
+
+    pub fn can_darken(&self) -> bool {
+        self.gone || self.opened.is_none() || self.talks()
     }
 
     pub fn scans(&self) -> Option<&std::sync::mpsc::SyncSender<Request>> {
@@ -244,10 +252,10 @@ impl Beside {
     }
 
     pub fn falls_silent(&mut self, now: Instant) -> bool {
-        let late = self
-            .asked
-            .as_ref()
-            .is_some_and(|(since, _)| now.saturating_duration_since(*since) > PATIENCE);
+        let asked = self.asked.as_ref().map(|(since, _)| *since);
+        let late = asked
+            .or(self.ending)
+            .is_some_and(|since| now.saturating_duration_since(since) > PATIENCE);
         if !late || self.silent {
             return false;
         }
@@ -270,7 +278,9 @@ impl Beside {
     }
 
     pub fn ends(&mut self) {
-        self.ending = self.words.try_send(Word::End).is_ok();
+        if self.ending.is_none() && self.words.try_send(Word::End).is_ok() {
+            self.ending = Some(Instant::now());
+        }
     }
 
     pub fn is_gone(&mut self) {
@@ -366,6 +376,7 @@ impl Work {
                     let flip = flip(crtc, seen.as_ref());
                     work.does(|shows, facts| shows.flipped(flip, facts));
                 }
+                DrmEvent::Error(error) if already_drained(error_kind(&error)) => {}
                 DrmEvent::Error(error) => {
                     work.ends = Some(Err(format!("display error: {error}")));
                 }
@@ -537,7 +548,12 @@ impl Glass for Panes {
         )
     }
 
-    fn show(&mut self, crtc: CrtcId, picture: Picture<'_>) -> Result<(), Unshown> {
+    fn show(
+        &mut self,
+        crtc: CrtcId,
+        picture: Picture<'_>,
+        still: &dyn Fn() -> bool,
+    ) -> Result<(), Unshown> {
         let pane = self
             .pane(crtc)
             .ok_or_else(|| "the screen is not lit".to_string())?;
@@ -563,6 +579,9 @@ impl Glass for Panes {
                 })?;
                 surface.remembers(|memory, label| memory.says(label, std::rc::Rc::new(newest)));
             }
+        }
+        if !still() {
+            return Err(Unshown::Busy);
         }
         surface.queue_buffer(None)
     }
@@ -720,6 +739,32 @@ mod tests {
         looks.finds(card, true, after(700));
         looks.word(card, after(700));
         assert!(looks.is_due(card, after(700)));
+    }
+
+    #[test]
+    fn a_card_that_neither_answers_nor_ends_is_silent_and_never_taken_for_dark() {
+        let asks: [fn(&mut Beside); 2] =
+            [|beside| assert!(beside.orders(Order::Reset)), Beside::ends];
+        for ask in asks {
+            let (words, _heard) = calloop::channel::sync_channel(4);
+            let thread = std::thread::spawn(|| {});
+            let facts = Arc::new(Facts::default());
+            let mut beside = Beside::new(CardId(2), (7, PathBuf::new()), (words, thread), facts);
+            assert!(beside.can_darken());
+            beside.opened = Some(Opened {
+                seat: File::open("/dev/null").unwrap().into(),
+                scans: std::sync::mpsc::sync_channel(1).0,
+                retired: Arc::default(),
+            });
+            ask(&mut beside);
+            let now = Instant::now();
+            assert!(!beside.falls_silent(now));
+            assert!(beside.falls_silent(now + PATIENCE + AGAIN));
+            assert!(beside.is_silent());
+            assert!(!beside.can_darken());
+            beside.is_gone();
+            assert!(beside.can_darken());
+        }
     }
 
     #[test]

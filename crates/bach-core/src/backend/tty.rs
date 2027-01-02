@@ -1235,6 +1235,10 @@ impl Display for Card {
         card != ONLY_CARD
     }
 
+    fn can_darken(&self, card: CardId) -> bool {
+        self.beside(card).is_none_or(Beside::can_darken)
+    }
+
     fn order(&mut self, id: CardId, order: Order<DrmMode>) {
         match &order {
             Order::Reset => self.goes_dark(id),
@@ -3811,10 +3815,10 @@ impl State {
                 .iter_mut()
                 .find(|beside| beside.path == path);
             if let Some(beside) = beside {
-                if !shown && !beside.is_ending() {
+                if !shown && !beside.is_silent() {
                     beside.ends();
+                    shown = true;
                 }
-                shown = true;
                 return false;
             }
             !shown && self.card_added(path)
@@ -3982,17 +3986,16 @@ impl State {
         }
         let eligible = udev::all_gpus(self.session.seat()).unwrap_or_default();
         for (device, path) in self.inventory.beside(class, &eligible) {
+            if path == driven || self.unusable.contains(&device) {
+                self.looks.opens(device);
+                continue;
+            }
             let monitor = hangs_on(class, &path).monitor;
             if has_unknown_sockets(class, &path) {
                 self.looks.unknown(device, now);
             }
-            let used = path == driven
-                || self.unusable.contains(&device)
-                || self
-                    .card
-                    .besides
-                    .iter()
-                    .any(|beside| beside.device == device || beside.path == path);
+            let mut besides = self.card.besides.iter();
+            let used = besides.any(|beside| beside.device == device || beside.path == path);
             if !used && (monitor || self.looks.is_due(device, now)) {
                 self.looks.opens(device);
                 self.card_beside(device, path);
@@ -4074,6 +4077,7 @@ impl State {
                 scan_timeout: SCAN_TIMEOUT,
                 ..Config::default()
             },
+            Instant::now(),
         );
         self.taken_anew(id);
         Ok(())
@@ -4208,10 +4212,11 @@ impl State {
                 }
                 self.lock_follows();
             }
-            Said::Dark { crtc, why } => {
+            Said::Lost { crtc, why } => {
                 self.card.screens.retain(|screen| !on(crtc)(screen));
-                self.card
-                    .note(&format!("a screen of another graphics card is dark: {why}"));
+                self.card.note(&format!(
+                    "a screen of another graphics card is set up again: {why}"
+                ));
                 self.driver.lost(id, crtc, now);
             }
             Said::Bare { crtc: _, why } => self.card.note(&format!(
@@ -4231,6 +4236,9 @@ impl State {
                 self.card
                     .remark(&format!("the graphics card at {path} answers again"));
                 self.taken_anew(id);
+                if self.card.gpu.is_none() {
+                    self.take_a_card();
+                }
             }
             beside::Heard::Done(lights) => {
                 let done = match lights {
@@ -4256,12 +4264,16 @@ impl State {
                     .then(|| (beside.id, beside.path.display().to_string()))
             })
             .collect();
+        let any_silent = !silent.is_empty();
         for (id, path) in silent {
             self.card.note(&format!(
                 "the graphics card at {path} does not answer for {} seconds; its monitors count as gone",
                 beside::PATIENCE.as_secs()
             ));
             self.taken_anew(id);
+        }
+        if any_silent && self.card.gpu.is_none() {
+            self.take_a_card();
         }
     }
 
@@ -5165,7 +5177,9 @@ impl State {
                     match handed {
                         Ok(()) => {
                             screen.awaited = awaited;
-                            if switching {
+                            if !own {
+                                screen.pacer.sent(now);
+                            } else if switching {
                                 screen.pacer.switched(now);
                             } else {
                                 screen.pacer.submitted(now);
@@ -6253,13 +6267,16 @@ impl Target<GlesRenderer> for Carried<GlesRenderer> {
         only: Option<Rectangle<i32, Physical>>,
         _: &Pulse,
     ) -> Result<Option<SyncPoint>, Undrawn> {
-        self.asks(renderer, only).map_err(Undrawn::Failed)?;
-        gpu::asked_until(renderer, gpu::fence)
-            .map(Some)
-            .map_err(|unpainted| match unpainted {
-                gpu::Unpainted::Failed(why) => Undrawn::Failed(why),
-                gpu::Unpainted::NoFence => Undrawn::NoGpu(gpu::NO_SYNC),
+        let asked = self.asks(renderer, only).map_err(Undrawn::Failed);
+        asked
+            .and_then(|()| {
+                gpu::asked_until(renderer, gpu::fence).map_err(|unpainted| match unpainted {
+                    gpu::Unpainted::Failed(why) => Undrawn::Failed(why),
+                    gpu::Unpainted::NoFence => Undrawn::NoGpu(gpu::NO_SYNC),
+                })
             })
+            .map(Some)
+            .inspect_err(|_| self.forgets())
     }
 }
 
@@ -6282,8 +6299,10 @@ impl Target<PixmanRenderer> for Carried<PixmanRenderer> {
         only: Option<Rectangle<i32, Physical>>,
         _: &Pulse,
     ) -> Result<Option<SyncPoint>, Undrawn> {
-        self.asks(renderer, only).map_err(Undrawn::Failed)?;
-        Ok(Some(done))
+        self.asks(renderer, only)
+            .map(|()| Some(done))
+            .map_err(Undrawn::Failed)
+            .inspect_err(|_| self.forgets())
     }
 }
 
@@ -6581,14 +6600,14 @@ fn since_boot(clock: ClockId) -> Option<Duration> {
     Some(Duration::new(seconds, nanos))
 }
 
-fn error_kind(error: &DrmError) -> Option<std::io::ErrorKind> {
+pub fn error_kind(error: &DrmError) -> Option<std::io::ErrorKind> {
     match error {
         DrmError::Access(access) => Some(access.source.kind()),
         _ => None,
     }
 }
 
-fn already_drained(kind: Option<std::io::ErrorKind>) -> bool {
+pub fn already_drained(kind: Option<std::io::ErrorKind>) -> bool {
     kind == Some(std::io::ErrorKind::WouldBlock)
 }
 

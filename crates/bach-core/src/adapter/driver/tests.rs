@@ -68,6 +68,7 @@ struct Fake {
     busy: usize,
     turned_away: Vec<Request>,
     late: Vec<CardId>,
+    mute: Vec<CardId>,
     orders: Vec<(CardId, Order<(u32, u32)>)>,
 }
 
@@ -135,6 +136,10 @@ impl Display for Fake {
 
     fn answers_later(&self, card: CardId) -> bool {
         self.late.contains(&card)
+    }
+
+    fn can_darken(&self, card: CardId) -> bool {
+        !self.mute.contains(&card)
     }
 
     fn order(&mut self, card: CardId, order: Order<Self::Mode>) {

@@ -78,12 +78,24 @@ impl Pacer {
     }
 
     fn handed_over(&mut self, now: Instant, patience: Duration) {
+        self.waits(now, patience);
+        self.accepted();
+    }
+
+    pub fn sent(&mut self, now: Instant) {
+        self.waits(now, DEADLINE);
+    }
+
+    fn waits(&mut self, now: Instant, patience: Duration) {
         self.phase = Phase::Waiting(now);
         self.outstanding = true;
-        self.refusals = 0;
         self.late = false;
         self.patience = patience;
         self.switches = patience == SWITCHING;
+    }
+
+    fn accepted(&mut self) {
+        self.refusals = 0;
         self.busy = None;
     }
 
@@ -122,6 +134,7 @@ impl Pacer {
         }
         self.outstanding = false;
         self.late = false;
+        self.accepted();
         if self.phase != Phase::GivenUp && !self.lost {
             self.phase = Phase::Ready;
         }
@@ -498,6 +511,26 @@ mod tests {
         assert!(!pacer.can_draw());
         assert!(pacer.completed());
         assert!(pacer.can_draw());
+    }
+
+    #[test]
+    fn a_frame_that_is_only_sent_clears_no_refusal_before_it_is_shown() {
+        let start = Instant::now();
+        let mut pacer = Pacer::default();
+        for refusal in 1..=REFUSALS_IN_A_ROW {
+            pacer.sent(start);
+            pacer.not_taken();
+            assert_eq!(pacer.refused(start), refusal == REFUSALS_IN_A_ROW);
+        }
+        assert_eq!(pacer.busy(start, false), Busy::Began);
+        pacer.sent(start);
+        pacer.not_taken();
+        let late = start + SWITCHING + Duration::from_millis(1);
+        assert_eq!(pacer.busy(late, false), Busy::TooLong);
+        pacer.sent(late);
+        assert!(pacer.completed());
+        assert!(!pacer.refused(late));
+        assert_eq!(pacer.busy(late, false), Busy::Began);
     }
 
     #[test]

@@ -88,7 +88,7 @@ pub enum Said {
         rows: Vec<u8>,
     },
     Covered(u64),
-    Dark {
+    Lost {
         crtc: CrtcId,
         why: String,
     },
@@ -115,7 +115,12 @@ pub trait Glass {
         new: &(ConnectorId, CrtcId, Self::Mode),
         lowered: &(ConnectorId, CrtcId, Self::Mode),
     ) -> Result<(), Unlit>;
-    fn show(&mut self, crtc: CrtcId, picture: Picture<'_>) -> Result<(), Unshown>;
+    fn show(
+        &mut self,
+        crtc: CrtcId,
+        picture: Picture<'_>,
+        still: &dyn Fn() -> bool,
+    ) -> Result<(), Unshown>;
     fn seen(&mut self, crtc: CrtcId);
     fn flips(&mut self) -> Vec<Flip>;
 }
@@ -196,19 +201,20 @@ impl<G: Glass> Shows<G> {
                 mode,
             } => {
                 let was_lit = self.screens.contains_key(&crtc);
+                let lit = self
+                    .switches_off(crtc, said)
+                    .map_err(Unlit::from)
+                    .and_then(|()| self.lights((connector, crtc), &mode, facts));
                 if was_lit {
-                    self.switches_off(crtc, said)?;
-                }
-                let lit = self.lights((connector, crtc), &mode, facts);
-                if let (true, Err(Unlit::Refused(why) | Unlit::Failed(why))) = (was_lit, &lit) {
-                    said.push(Said::Dark {
-                        crtc,
-                        why: why.clone(),
-                    });
+                    said.extend(lost(crtc, &lit));
                 }
                 lit
             }
-            Order::Off { crtc } => Ok(self.switches_off(crtc, said)?),
+            Order::Off { crtc } => {
+                let off = self.switches_off(crtc, said).map_err(Unlit::from);
+                said.extend(lost(crtc, &off));
+                off
+            }
             Order::Test { new, lowered } => self.glass.fits(&new, &lowered),
         }
     }
@@ -226,6 +232,9 @@ impl<G: Glass> Shows<G> {
     }
 
     fn switches_off(&mut self, crtc: CrtcId, said: &mut Vec<Said>) -> Result<(), String> {
+        if !self.screens.contains_key(&crtc) {
+            return Ok(());
+        }
         self.glass.off(crtc)?;
         self.screens.remove(&crtc);
         self.reads_what_is_left(said);
@@ -253,7 +262,8 @@ impl<G: Glass> Shows<G> {
                     rows: &rows,
                     changed,
                 };
-                match self.glass.show(crtc, picture) {
+                let still = || facts.ours() && facts.lock() == lock;
+                match self.glass.show(crtc, picture, &still) {
                     Ok(()) => {
                         screen.under_way = Some(Cover {
                             frame: Some(number),
@@ -341,7 +351,7 @@ impl<G: Glass> Shows<G> {
 
     fn goes_black(&mut self, crtc: CrtcId, facts: &Facts) -> Result<(), Unshown> {
         let lock = facts.lock();
-        self.glass.show(crtc, Picture::Black)?;
+        self.glass.show(crtc, Picture::Black, &|| facts.ours())?;
         if let Some(screen) = self.screens.get_mut(&crtc) {
             screen.under_way = Some(Cover { frame: None, lock });
         }
@@ -350,7 +360,7 @@ impl<G: Glass> Shows<G> {
 
     fn goes_dark(&mut self, crtc: CrtcId, refused: &str, said: &mut Vec<Said>) {
         match self.switches_off(crtc, said) {
-            Ok(()) => said.push(Said::Dark {
+            Ok(()) => said.push(Said::Lost {
                 crtc,
                 why: format!("{refused}; it is switched off"),
             }),
@@ -370,6 +380,14 @@ impl<G: Glass> Shows<G> {
     }
 }
 
+fn lost(crtc: CrtcId, done: &Result<(), Unlit>) -> Option<Said> {
+    let (Unlit::Refused(why) | Unlit::Failed(why)) = done.as_ref().err()?;
+    Some(Said::Lost {
+        crtc,
+        why: why.clone(),
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -384,6 +402,7 @@ mod tests {
         stays_lit: bool,
         refuses_modes: bool,
         left: Vec<Flip>,
+        meanwhile: Option<Box<dyn Fn()>>,
     }
 
     #[derive(Clone, Default)]
@@ -426,7 +445,19 @@ mod tests {
         ) -> Result<(), Unlit> {
             Ok(())
         }
-        fn show(&mut self, crtc: CrtcId, picture: Picture<'_>) -> Result<(), Unshown> {
+        fn show(
+            &mut self,
+            crtc: CrtcId,
+            picture: Picture<'_>,
+            still: &dyn Fn() -> bool,
+        ) -> Result<(), Unshown> {
+            let meanwhile = self.0.borrow_mut().meanwhile.take();
+            if let Some(meanwhile) = meanwhile {
+                meanwhile();
+            }
+            if !still() {
+                return Err(Unshown::Busy);
+            }
             if self.0.borrow().busy {
                 return Err(Unshown::Busy);
             }
@@ -571,7 +602,7 @@ mod tests {
         let said = shows.looks(&facts);
         assert!(matches!(
             said.as_slice(),
-            [Said::Dark { .. }, Said::Covered(1)]
+            [Said::Lost { .. }, Said::Covered(1)]
         ));
         assert_eq!(fake.did(), ["off 1"]);
     }
@@ -616,6 +647,39 @@ mod tests {
         facts.lock.says(Some(1));
         assert_eq!(shows.looks(&facts), []);
         assert_eq!(fake.did(), [""; 0]);
+    }
+
+    #[test]
+    fn a_picture_is_dropped_when_the_session_locks_or_the_screens_go_while_it_is_copied() {
+        let (mut shows, fake, facts) = lit(&[ONE]);
+        let facts = Rc::new(facts);
+        let seen = Rc::clone(&facts);
+        fake.0.borrow_mut().meanwhile = Some(Box::new(move || seen.lock.says(Some(3))));
+        assert!(unshown(&shows.framed(frame(ONE, 1, None), &facts)));
+        assert_eq!(fake.did(), ["black 1"]);
+        facts.lock.says(None);
+        shows.flipped(flip(ONE), &facts);
+        let seen = Rc::clone(&facts);
+        fake.0.borrow_mut().meanwhile = Some(Box::new(move || seen.holds(false)));
+        assert!(unshown(&shows.framed(frame(ONE, 2, None), &facts)));
+        assert!(fake.did().is_empty());
+    }
+
+    #[test]
+    fn a_lit_screen_that_cannot_be_switched_off_is_said_to_be_lost() {
+        let (mut shows, fake, facts) = lit(&[ONE]);
+        fake.0.borrow_mut().stays_lit = true;
+        let light = Order::Light {
+            connector: ConnectorId(11),
+            crtc: ONE,
+            mode: 144,
+        };
+        for order in [light, Order::Off { crtc: ONE }] {
+            assert!(matches!(
+                shows.ordered(order, &facts).as_slice(),
+                [Said::Answered(Err(_)), Said::Lost { crtc: ONE, .. }]
+            ));
+        }
     }
 
     #[test]
@@ -669,7 +733,7 @@ mod tests {
             shows.ordered(light, &facts).as_slice(),
             [
                 Said::Answered(Err(Unlit::Refused(_))),
-                Said::Dark { crtc: ONE, .. }
+                Said::Lost { crtc: ONE, .. }
             ]
         ));
         assert_eq!(fake.did(), ["off 1"]);
