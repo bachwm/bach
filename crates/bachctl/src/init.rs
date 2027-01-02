@@ -28,7 +28,7 @@ const TEMPLATES: [(&str, &str); 5] = [
         include_str!("../../../share/bach/templates/autoname.kdl"),
     ),
 ];
-const HOW: &str = "Every setting is explained in these files. One with /- in front is switched off: take the /- away to switch it on.";
+const HOW: &str = "A setting with /- in front is switched off: take the /- away to switch it on. The files in /usr/share/bach/templates explain every setting.";
 
 pub fn begin() -> Result<String, String> {
     let folder = bach_file::of_settings(|name| std::env::var_os(name))
@@ -50,7 +50,10 @@ pub fn begin() -> Result<String, String> {
             Err(error) if error.kind() == ErrorKind::AlreadyExists => {
                 text.push_str(&told(name, false));
             }
-            Err(error) => return Err(format!("{}: cannot be written: {error}", path.display())),
+            Err(error) => {
+                let shown = path.display();
+                return Err(format!("{shown}: cannot be written: {error}\n{text}"));
+            }
         }
     }
     let is_new = folder.join(WM).symlink_metadata().is_err();

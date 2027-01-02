@@ -258,7 +258,9 @@ autostart "/usr/lib/mate-polkit/polkit-mate-authentication-agent-1"
 
 autostart "/usr/share/bach/desktop/keys" "--once"
 
-// For ~ or $HOME let a shell start the program. Example:
+// For ~ or $HOME let a shell start the program. This one shows a picture of your
+// own, in place of the line `autostart "bach-theme" "wallpaper"`: take that one
+// out when you switch this one on. Example:
 
 /-autostart "sh" "-c" "exec swaybg -m fill -i ~/pictures/lake.jpg"
 
