@@ -1,6 +1,6 @@
 # 0753: A thread for each card that only shows, and the processor carries the picture
 
-Status: Accepted. Second part of step 2 of RFC 0059.
+Status: Accepted. Second part of step 2 of RFC 0059. Where both cards can do it, 0754 replaces point 5 (the showing card fetches the picture itself).
 
 ## Context
 
