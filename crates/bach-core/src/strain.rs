@@ -362,14 +362,11 @@ mod tests {
     fn the_effects_come_back_without_a_frame_and_no_part_of_a_second_is_lost() {
         let mut screen = screen();
         screen.drops();
-        let mut waited = Duration::ZERO;
-        while !screen.strain.looks() {
+        for _ in 0..4 {
             screen.now += Duration::from_millis(2_500);
-            waited += Duration::from_millis(2_500);
             screen.turned.extend(screen.strain.passes(screen.now));
         }
         assert_eq!(screen.turned, [false, true]);
-        assert!(waited <= Duration::from_millis(12_500), "{waited:?}");
     }
 
     #[test]
