@@ -1,6 +1,6 @@
 # 0399: The lock screen can be tried on a stage
 
-Status: Accepted
+Status: Accepted, rule 7 superseded by 0660 (`--plain` is gone)
 
 ## Context
 

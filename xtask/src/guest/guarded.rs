@@ -1,6 +1,6 @@
 use std::fs::{self, File};
 use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::process::{Child, Command};
 use std::thread::sleep;
 use std::time::{Duration, Instant};
@@ -526,11 +526,14 @@ fn locks_beside_the_terminals(
     Ok(())
 }
 
+pub fn without_our_lock(bach: &Path) -> Result<PathBuf, String> {
+    in_a_folder_of_its_own(bach, PROGRAMS, &["bach-guard"])
+}
+
 pub fn guarded(bach: &Path) -> Result<Vec<String>, String> {
     plug(&[(0, true), (1, true), (2, false)])?;
     forget_layouts()?;
     write_settings(&settings(&[guarded::TROUBLED, TROUBLE], RESTARTS)?)?;
-    let bach = &in_a_folder_of_its_own(bach, PROGRAMS, &["bach-guard"])?;
     let run = session(bach, RUN, Ending::Signal("TERM"), NO_BUS, |child| {
         lives(bach, child)
     });

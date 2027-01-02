@@ -55,30 +55,24 @@ pub fn asked(key: u32) -> Option<Asked> {
     }
 }
 
-pub const BEGINS: &str = "the stage begins";
+const BEGINS: &str = "the stage begins";
 const PRESSED: &str = "a key was pressed";
 
+#[derive(Default)]
 pub struct Cues {
-    prepares: bool,
+    begun: bool,
     pressed: bool,
 }
 
 impl Cues {
-    pub fn when(prepares: bool) -> Cues {
-        Cues {
-            prepares,
-            pressed: false,
-        }
-    }
-
     pub fn hears(&mut self, pressed: bool, locked: bool) -> bool {
-        self.pressed |= pressed && !locked && !self.prepares;
-        !self.prepares
+        self.pressed |= pressed && !locked && self.begun;
+        self.begun
     }
 
     pub fn locks(&mut self, prepared: bool, no_key_is_down: bool) -> Option<&'static str> {
-        if self.prepares {
-            self.prepares = !prepared;
+        if !self.begun {
+            self.begun = prepared;
             return prepared.then_some(BEGINS);
         }
         (no_key_is_down && std::mem::take(&mut self.pressed)).then_some(PRESSED)
@@ -230,7 +224,7 @@ mod tests {
 
     #[test]
     fn the_stage_begins_once_and_after_that_only_a_key_that_was_let_go_locks_it() {
-        let mut cues = Cues::when(true);
+        let mut cues = Cues::default();
         assert_eq!(cues.locks(false, true), None);
         assert!(!cues.hears(true, false));
         assert_eq!(cues.locks(false, false), None);
@@ -246,9 +240,6 @@ mod tests {
         assert!(cues.hears(false, false));
         assert_eq!(cues.locks(true, true), Some(PRESSED));
         assert_eq!(cues.locks(true, true), None);
-        let mut plain = Cues::when(false);
-        assert!(plain.hears(true, false));
-        assert_eq!(plain.locks(false, true), Some(PRESSED));
     }
 
     #[test]

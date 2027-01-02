@@ -3,10 +3,10 @@ use std::os::fd::{AsFd, BorrowedFd, OwnedFd};
 use std::os::unix::net::UnixStream;
 use std::time::{Duration, Instant};
 
-use bach_config::{Lock as Named, LockContract, Locking};
+use bach_config::{Lock as Named, Locking};
 use bach_model::{
-    Contract, Failure, GuardLook, LockAct, LockCommand, LockRules, LockStanding, Locker, NotTaken,
-    RESTARTS, Run, Spot, Time, Who, Yes,
+    Failure, GuardLook, LockAct, LockCommand, LockRules, LockStanding, Locker, NotTaken, RESTARTS,
+    Run, Spot, Time, Who, Yes,
 };
 use smithay::reexports::wayland_server::backend::ClientId;
 
@@ -17,13 +17,13 @@ use super::lines::{self, Lines};
 use super::prepared::Preparation;
 use super::runner::{Leaving, Runner};
 use super::unasked::Unasked;
-use super::{Life, Programs, SAID_MOST, ended, told, told_who_is_run_by_hand, troubled};
+use super::{Life, Programs, SAID_MOST, ended, told_who_is_run_by_hand, troubled};
 use crate::control::{
-    self, LockChecked, LockProgram, LockState, LockStatus, Login, NoLock, OWN_GUARD, OWN_LOCK,
-    Prepared, WayBack,
+    self, LockChecked, LockProgram, LockState, LockStatus, Login, NoLock, OWN_LOCK, Prepared,
+    WayBack,
 };
 use crate::padlock::{Help, Reached, Take};
-use crate::starter::{self, HandedAs, Helper};
+use crate::starter::{self, Helper};
 use crate::wayland::gripped::LockKey;
 use crate::wayland::lock::MayLock;
 use crate::wayland::{LockedBy, Server};
@@ -283,7 +283,7 @@ impl Lock {
             return;
         }
         match (self.who(), self.kept().and_then(command_of)) {
-            (Some(Who::Named(_)), Some(program)) => {
+            (Some(Who::Named), Some(program)) => {
                 self.finds(&program, &Prepared::Misfits(how));
             }
             (Some(Who::Own), _) => self.failed.ours = Some(how),
@@ -293,7 +293,7 @@ impl Lock {
 
     fn works(&mut self) {
         match (self.who(), self.kept().and_then(command_of)) {
-            (Some(Who::Named(_)), Some(program)) => {
+            (Some(Who::Named), Some(program)) => {
                 for found in self.found(&program) {
                     found.take_if(|found| found.misfit().is_some());
                 }
@@ -311,10 +311,6 @@ impl Lock {
         self.preparation.ours_works();
         self.preparation.guard_works();
         self.kept = None;
-        let plain = self.settings.as_mut();
-        if let Some(plain) = plain.filter(|known| known.named.contract == LockContract::Plain) {
-            plain.found = None;
-        }
         self.note = None;
         self.starts = 0;
     }
@@ -326,7 +322,6 @@ impl Lock {
         let theirs = self.kept.as_ref().and_then(|kept| misfit(&kept.found));
         let found_ours = misfit(&self.preparation.ours).filter(|_| only_ours);
         let ours = self.failed.ours.clone().or(found_ours);
-        let ours = ours.filter(|_| kept.is_none_or(ours_may_come));
         let told = [(None, theirs), (Some(Who::Own), ours)];
         told.into_iter()
             .filter_map(|(who, how)| comes(who, kept).zip(how))
@@ -621,7 +616,7 @@ impl<P: Programs> Life<P> {
 
     pub fn lock_take_asked(&mut self, server: &mut Server, now: Instant) -> String {
         let why = "`bachctl lock take` asked for the lock program anew";
-        if let Err(no) = self.lock_is_taken(None, why, server, now) {
+        if let Err(no) = self.lock_is_taken(false, why, server, now) {
             return control::unclear(no);
         }
         match self.lock.locker.standing() {
@@ -642,12 +637,12 @@ impl<P: Programs> Life<P> {
         now: Instant,
     ) -> Result<(), &'static str> {
         let why = "`bachctl lock take` asks for the lock for a program run by hand";
-        self.lock_is_taken(Some(Contract::Plain), why, server, now)
+        self.lock_is_taken(true, why, server, now)
     }
 
     pub(crate) fn lock_is_taken(
         &mut self,
-        by_hand: Option<Contract>,
+        by_hand: bool,
         why: &str,
         server: &mut Server,
         now: Instant,
@@ -686,7 +681,7 @@ impl<P: Programs> Life<P> {
         }
         let launching = self.lock.launching.map(|(_, who)| who);
         let waits = [launching, self.lock.locker.starts_after_the_sleep()];
-        if waits.iter().any(|who| matches!(who, Some(Who::ByHand(_)))) {
+        if waits.contains(&Some(Who::ByHand)) {
             return Given::NotYet;
         }
         Given::Nothing
@@ -707,13 +702,8 @@ impl<P: Programs> Life<P> {
     #[cfg(test)]
     pub fn who_works(&self) -> [bool; 3] {
         let locker = &self.lock.locker;
-        let by = match locker.standing() {
-            LockStanding::Open => self.lock.named(),
-            _ => self.lock.kept(),
-        };
-        let ours_may_come = by.is_none_or(ours_may_come);
-        let guard = locker.guard_works() || !ours_may_come;
-        let ours = locker.own_works() || !guard || !ours_may_come;
+        let guard = locker.guard_works();
+        let ours = locker.own_works() || !guard;
         [locker.named_fits(), ours, guard]
     }
 
@@ -766,10 +756,9 @@ impl<P: Programs> Life<P> {
 
     fn way_back(&self) -> WayBack {
         let named = self.lock.named();
-        let works = match named.map(|named| (&named.program, named.contract)) {
-            None | Some((None, _)) => self.lock.locker.own_works(),
-            Some((Some(_), LockContract::Guarded)) => self.lock.locker.guard_works(),
-            Some((Some(_), LockContract::Plain)) => true,
+        let works = match named.map(|named| &named.program) {
+            None | Some(None) => self.lock.locker.own_works(),
+            Some(Some(_)) => self.lock.locker.guard_works(),
         };
         match named {
             _ if self.programs.is_none() => WayBack::NoStarter,
@@ -822,19 +811,13 @@ impl<P: Programs> Life<P> {
         let ours_is_named = by.is_some_and(|by| by.program.is_none());
         let theirs = known.as_ref().and_then(|known| known.found.as_ref());
         let ours = lock.preparation.ours.as_ref();
-        let by_hand = matches!(lock.who(), Some(Who::ByHand(_)));
+        let by_hand = lock.who() == Some(Who::ByHand);
         let program = match state {
             LockState::Ready => comes(lock.locker.next_lock(), named),
             _ if by_hand => comes(lock.locker.follows(), kept),
             _ => comes(lock.who(), kept),
         };
         let guard = lock.found_of_the_guard();
-        let guard = guard.filter(|_| by.is_none_or(ours_may_come));
-        let ours_comes = matches!(program, Some(LockProgram::StandsInFor(_)));
-        let (guard, only_for_ours) = match by {
-            Some(by) if checks_by_itself(by) && !ours_comes => (None, guard),
-            _ => (guard, None),
-        };
         let next = comes(None, named).filter(|_| {
             state != LockState::Ready
                 && named.map(|named| &named.program) != kept.map(|kept| &kept.program)
@@ -857,8 +840,7 @@ impl<P: Programs> Life<P> {
             back: self.way_back(),
             next,
             prepared: if ours_is_named { ours } else { theirs }.cloned(),
-            stands_in: with_its_guard(ours.cloned(), only_for_ours)
-                .filter(|_| !ours_is_named && by.is_some_and(ours_may_come)),
+            stands_in: ours.filter(|_| by.is_some() && !ours_is_named).cloned(),
             unasked: lock.is_unasked(),
             bared: lock.bared.is_some(),
             unheld: lock.unheld,
@@ -1297,9 +1279,8 @@ impl<P: Programs> Life<P> {
         let at = self.time(now);
         self.lock.starts = self.lock.starts.saturating_add(1);
         let launched = match who {
-            Who::ByHand(_) => self.lock_gives(run, server),
-            Who::Named(Contract::Plain) => self.lock_launch(server),
-            Who::Named(Contract::Guarded) | Who::Own => self.lock_launch_guarded(who, now),
+            Who::ByHand => self.lock_gives(run, server),
+            Who::Named | Who::Own => self.lock_launch_guarded(who, now),
         };
         match launched {
             Ok(program) => {
@@ -1312,7 +1293,7 @@ impl<P: Programs> Life<P> {
                     format!("cannot start the lock program: {why}"),
                     "cannot start the lock program".to_string(),
                 );
-                if matches!(who, Who::ByHand(_)) {
+                if who == Who::ByHand {
                     self.lock.given = Some((run, Err(why)));
                 }
                 self.lock.locker.ended(run, Failure::Gone, at)
@@ -1333,49 +1314,6 @@ impl<P: Programs> Life<P> {
             ended: true,
             runner: None,
         })
-    }
-
-    fn lock_launch(&mut self, server: &mut Server) -> Result<Program, String> {
-        let command = self
-            .lock
-            .kept()
-            .and_then(|kept| kept.program.clone())
-            .ok_or("the settings named no lock program")?;
-        let programs = self.programs.as_mut().ok_or("the starter is not running")?;
-        let (ours, theirs) = (self.lock.connects)()?;
-        let client = server.welcome_lock_program(ours)?;
-        let args: Vec<&str> = command.args.iter().map(String::as_str).collect();
-        let started = programs.start(
-            &command.program,
-            &args,
-            &told(&self.display, None, self.control.as_deref()),
-            Some((
-                HandedAs::Variable("WAYLAND_SOCKET".to_string()),
-                theirs.as_fd(),
-            )),
-            true,
-        );
-        match started {
-            Ok(id) => {
-                self.lock_says_named(
-                    format!("starting the lock program `{}`", command.program),
-                    "starting the lock program".to_string(),
-                );
-                Ok(Program {
-                    id: Some(id),
-                    number: self.lock.starts,
-                    client: Some(client),
-                    talk: None,
-                    pid: None,
-                    ended: false,
-                    runner: None,
-                })
-            }
-            Err(trouble) => {
-                server.let_go(&client);
-                Err(troubled(&trouble))
-            }
-        }
     }
 
     fn lock_launch_guarded(&mut self, who: Who, now: Instant) -> Result<Program, String> {
@@ -1609,41 +1547,11 @@ pub(super) fn command_of(named: &Named) -> Option<LockCommand> {
     let words = std::iter::once(&program.program).chain(&program.args);
     Some(LockCommand {
         command: words.cloned().collect(),
-        contract: match named.contract {
-            LockContract::Plain => Contract::Plain,
-            LockContract::Guarded => Contract::Guarded,
-        },
     })
 }
 
 pub(super) fn could_not_start(why: &str) -> String {
     format!("could not start: {why}")
-}
-
-fn with_its_guard(ours: Option<Prepared>, guard: Option<Prepared>) -> Option<Prepared> {
-    match (ours, guard) {
-        (_, Some(Prepared::Misfits(how))) => {
-            let how = format!("needs {OWN_GUARD}, which {how}");
-            Some(Prepared::Misfits(how))
-        }
-        (Some(Prepared::Fits(mut troubles)), Some(Prepared::Fits(more))) => {
-            troubles.extend(more);
-            Some(Prepared::Fits(troubles))
-        }
-        (ours, _) => ours,
-    }
-}
-
-pub(super) fn checks_by_itself(named: &Named) -> bool {
-    named.program.is_some() && named.contract == LockContract::Plain
-}
-
-pub(super) fn ours_may_come(named: &Named) -> bool {
-    named.program.is_none() || named.contract == LockContract::Guarded || named.fallback
-}
-
-pub(super) fn ours_may_follow(named: &Named) -> bool {
-    ours_may_come(named) && named.restarts != Some(0)
 }
 
 fn minutes(minutes: u64) -> Option<Duration> {
@@ -1653,7 +1561,6 @@ fn minutes(minutes: u64) -> Option<Duration> {
 fn rules_of(named: &Named) -> LockRules {
     LockRules {
         program: command_of(named),
-        fallback: named.fallback,
         restarts: named
             .restarts
             .and_then(|restarts| usize::try_from(restarts).ok())

@@ -2,7 +2,7 @@ use std::fs;
 use std::path::Path;
 use std::process::Child;
 
-use super::guarded::{ONE_PROBLEM, finds_a_fault, kept_secret};
+use super::guarded::kept_secret;
 use super::keyboard::Keyboard;
 use super::lock_screen::{LOCKS_WITHIN, ONE_EACH, is_locked, opens};
 use super::locked::{
@@ -24,12 +24,10 @@ const RESTARTS: usize = 3;
 const READY_WITH_OURS: &str = "lock: degraded: open; 5 minutes without use, Ctrl+Alt+Shift+l or `bachctl lock` locks it with Bach's own lock, because its lock program `/run/bach-vm-no-such-guarded-lock` would fail: it could not start: ";
 const IS_MISSING: &str = "; `/run/bach-vm-no-such-guarded-lock` did not fit: it could not start: ";
 const OURS_TAKEN: &str = "Bach's own lock is being started; the session stays locked meanwhile, and `bachctl status` says whether it has the lock\n";
-const OURS_MAY_FOLLOW: &str =
-    "if it keeps failing, the settings let Bach's own lock take its place.";
 const RECORDED: [&str; 5] = [
     "the lock program would fail at the next lock",
     "starting Bach's own lock, which stands in for the lock program",
-    "the lock program closed its connection: the session stays locked",
+    "the lock program closed its line to Bach: the session stays locked",
     "Bach's own lock starts in ",
     "the password was right: the guard opened the session",
 ];
@@ -40,10 +38,10 @@ fn a_missing_one() -> String {
     ))
 }
 
-fn a_plain_one() -> Result<String, String> {
+fn one_that_is_there() -> Result<String, String> {
     let program = words_of_the_test_program()?;
     Ok(settings_of(&format!(
-        "    program {program}\n    contract \"plain\"\n    fallback yes\n    restarts {RESTARTS}\n"
+        "    program {program}\n    contract \"guarded 1\"\n    restarts {RESTARTS}\n"
     )))
 }
 
@@ -73,10 +71,8 @@ fn lives(bach: &Path, child: &mut Child) -> Result<(), String> {
     gone(ours)?;
     app.answered(when)?;
 
-    read_anew(bach, &a_plain_one()?)?;
+    read_anew(bach, &one_that_is_there()?)?;
     opened(bach, READY)?;
-    let when = "Bach's own lock may take the place of the lock program";
-    finds_a_fault(bach, &[OURS_MAY_FOLLOW, ONE_PROBLEM], when)?;
     locks(bach)?;
     let when = "`bachctl lock` asked for the lock";
     let first = held(bach, None, RESTARTS, when)?;
@@ -140,15 +136,15 @@ mod tests {
     use super::*;
 
     #[test]
-    fn the_settings_name_a_program_that_is_missing_and_one_that_bachs_own_lock_may_replace() {
+    fn the_settings_name_a_program_that_is_missing_and_one_that_is_there() {
         assert_eq!(
             a_missing_one(),
             "version 1\nwindow-manager none\nkeyboard {\n    layout \"us,ru\"\n    options \"grp:alt_shift_toggle\"\n}\nlock {\n    program \"/run/bach-vm-no-such-guarded-lock\"\n    contract \"guarded 1\"\n    restarts 0\n}\n"
         );
         let saved = "    restarts 0\n    after-minutes 4\n}\n";
         assert!(four_minutes(&a_missing_one()).ends_with(saved));
-        let plain = a_plain_one().unwrap();
-        assert!(plain.contains("\n    contract \"plain\"\n    fallback yes\n    restarts 3\n"));
+        let there = one_that_is_there().unwrap();
+        assert!(there.contains("\n    contract \"guarded 1\"\n    restarts 3\n"));
         assert!(READY_WITH_OURS.contains(NO_PROGRAM) && IS_MISSING.contains(NO_PROGRAM));
     }
 }

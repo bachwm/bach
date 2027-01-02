@@ -4,6 +4,7 @@ Newest version first. New settings are named, because an older Bach does not kno
 
 ## Not released yet
 
+- **Change this before you log in again:** Bach no longer starts lock screens that check your password themselves, such as `hyprlock`, `swaylock` or `gtklock`. If the `lock` block of your `config.kdl` says `contract "plain"`, Bach does not start and names that line. Write `lock { }` for Bach's own lock screen. To keep your other one, write `lock none` in place of the block and start it yourself with a key in `wm.kdl` and an idle tool such as `swayidle`, which also has to lock before the computer sleeps. The setting `fallback` is gone too. Lock screens made for Bach, with `contract "guarded 1"`, work as before.
 - On Arch Linux one command installs Bach: `curl -L https://bachwm.org/install | bash`. It adds the key and the repository for you, and offers Bach's login screen on a computer that has none.
 - `bachctl config init` gives you settings files to begin with. It writes those that you do not have yet into `~/.config/bach`, each with every setting explained, and leaves the others alone.
 - The template of `wm.kdl` is now Bach's desktop itself, with the bar, the wallpaper, the launcher and all keys switched on. A copy of it no longer takes them away.

@@ -60,7 +60,7 @@ pub use layout::{
     Unsound, built_in, sound,
 };
 pub use locker::{
-    Act as LockAct, Contract, Failure, Flaw as LockFlaw, Locker, Look as GuardLook, NotTaken,
+    Act as LockAct, Failure, Flaw as LockFlaw, Locker, Look as GuardLook, NotTaken,
     Program as LockCommand, RESTARTS, RESTARTS_MOST, Rules as LockRules, Standing as LockStanding,
     Start as LockStart, Who, Yes,
 };

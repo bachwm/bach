@@ -59,7 +59,7 @@ mod tests {
             main_loop: Some((0, Duration::ZERO)),
             black_box: Some(("/s/bach".to_string(), 0)),
             lock_line: Some(format!(
-                "lock {{ program {program:?}; contract \"plain\" }}"
+                "lock {{ program {program:?}; contract \"guarded 1\" }}"
             )),
             locker: Some(LockStatus {
                 program: Some(LockProgram::Named("my-lock".to_string())),
@@ -177,10 +177,10 @@ mod tests {
         assert!(text.starts_with("Lock and idle\n"), "{text}");
         assert!(text.contains(STILL_GONE), "{text}");
         assert!(text.contains(OTHER), "{text}");
-        let ends = format!(
-            "\n\n{ASKED}.\nDo not rely on the lock before the problem above is repaired.\n"
-        );
-        assert!(text.ends_with(&ends), "{text}");
+        let ends = ["problem above is", "problems above are"].map(|what| {
+            format!("\n\n{ASKED}.\nDo not rely on the lock before the {what} repaired.\n")
+        });
+        assert!(ends.iter().any(|end| text.ends_with(end)), "{text}");
         assert!(!output.status.success());
         assert_eq!(String::from_utf8(output.stderr).unwrap(), SLOWLY);
         assert_eq!(*heard.lock().unwrap(), ["status", "lock check"]);

@@ -1,6 +1,6 @@
 # 0450: Bach's own lock is the usual one, and stands in for others
 
-Status: Accepted
+Status: Accepted, partly superseded by 0660 (the settings name no `plain` program any more, and `fallback` is gone)
 
 ## Context
 

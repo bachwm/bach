@@ -19,7 +19,7 @@ use std::collections::BTreeMap;
 use std::fmt;
 use std::ops::RangeInclusive;
 
-pub use lock::{HeldOffBy, LOCK_KEY, Lock, LockContract, Locking, OWN_LOCK, SAFE_MODE_KEYS};
+pub use lock::{HeldOffBy, LOCK_KEY, Lock, Locking, OWN_LOCK, SAFE_MODE_KEYS, plain_lock};
 pub use profile::{
     MAX_PROFILE_NAME_CHARACTERS, MAX_PROFILE_OUTPUTS, MAX_PROFILES, Profile, profile_name_fits,
 };

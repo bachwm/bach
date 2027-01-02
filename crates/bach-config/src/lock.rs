@@ -2,9 +2,9 @@ use std::collections::BTreeMap;
 use std::fmt;
 use std::ops::RangeInclusive;
 
-use crate::syntax::{Node, Value, in_quotes};
+use crate::syntax::{Node, Value, in_quotes, nodes_before_a_fault};
 use crate::wm::{self, ALT, CTRL, Chord, SHIFT, SUPER};
-use crate::{Command, Errors, FLIPS, command, leaf, whole, word};
+use crate::{Command, Error, Errors, FLIPS, command, error_at, leaf, whole, word};
 
 pub const RESTARTS_RANGE: RangeInclusive<u64> = 0..=100;
 pub const LOCK_AFTER_MINUTES_RANGE: RangeInclusive<u64> = 0..=1_440;
@@ -16,10 +16,8 @@ pub const LOCK_KEY: Chord = Chord {
 };
 pub const SAFE_MODE_KEYS: [(u32, u32); 3] =
     [(TAB, SUPER), (Q, SUPER | SHIFT), (RIGHT, SUPER | SHIFT)];
-pub(crate) const CONTRACTS: [(&str, LockContract); 2] = [
-    ("plain", LockContract::Plain),
-    ("guarded 1", LockContract::Guarded),
-];
+pub(crate) const GUARDED: &str = "guarded 1";
+const PLAIN: &str = "plain";
 pub(crate) const HOLDERS: [(&str, HeldOffBy); 2] = [
     ("any-app", HeldOffBy::AnyApp),
     ("nothing", HeldOffBy::Nothing),
@@ -34,24 +32,15 @@ const FUNCTIONS: RangeInclusive<u32> = 0xffbe..=0xffd5;
 const XF86: RangeInclusive<u32> = 0x1008_0000..=0x1008_ffff;
 
 pub(crate) const NEVER: &str = "none";
-pub(crate) const BLOCK: &str = "`lock` takes a block and no value, or the word `none` without quotes: `lock { }` locks with Bach's own lock, `lock { program \"hyprlock\"; contract \"plain\"; }` with another program, and with `lock none` Bach locks nothing by itself";
-pub(crate) const CONTRACT: &str = "a `lock` block says how Bach works with the program: `contract \"plain\"` when the program checks the password itself, as hyprlock and swaylock do, or `contract \"guarded 1\"` when it is made for Bach and Bach's guard checks the password";
-pub(crate) const OWN_IS_GUARDED: &str = "`contract \"plain\"` is for another lock program, which a line such as `program \"hyprlock\"` names; Bach's own lock speaks `guarded 1` and needs no `contract` line";
-pub(crate) const FALLBACK: &str = "`fallback` takes one of the words `yes` and `no`, without quotes: whether Bach's own lock stands in for a program with `contract \"plain\"` that is missing or keeps failing";
-pub(crate) const FALLBACK_OF_GUARDED: &str = "`fallback` is only for a program with `contract \"plain\"`: for one that speaks `guarded 1` Bach's own lock always stands in";
+pub(crate) const BLOCK: &str = "`lock` takes a block and no value, or the word `none` without quotes: `lock { }` locks with Bach's own lock, `lock { program \"my-lock\"; contract \"guarded 1\"; }` with another program that is made for Bach, and with `lock none` Bach locks nothing by itself";
+pub(crate) const CONTRACT: &str = "a `lock` block that names another program has the line `contract \"guarded 1\"`: the program is made for Bach, and Bach's guard checks the password";
+pub(crate) const PLAIN_IS_GONE: &str = "`contract \"plain\"` is gone: Bach starts only a lock program for which its own guard checks the password. For one that checks it itself, such as hyprlock or swaylock, write `lock none` and start it yourself, with a key or an idle tool; `lock { }` locks with Bach's own lock";
 pub(crate) const HELD_OFF_BY: &str = "`held-off-by` takes one of the words `any-app` and `nothing`, without quotes: `any-app` lets an app that asks to keep the screens on, such as a browser that plays a video, hold off the lock by time, and with `nothing` that lock comes whatever runs";
 pub(crate) const NOTHING_COMES: &str = "`held-off-by nothing` is for a lock that comes by time, and with `after-minutes 0` none does: give `after-minutes` at least 1, or leave `held-off-by` out";
 pub(crate) const CONSOLE_KEYS: &str = "`console-keys` takes one of the words `yes` and `no`, without quotes: whether Ctrl+Alt+F1 to F12 lead to the text consoles while the session is locked";
 pub(crate) const SHOW_ON_LOGIN: &str = "`show-on-login` takes one of the words `yes` and `no`, without quotes: whether the login screen shows the wallpaper of your lock, blurred, where everybody at this computer can see it";
-pub(crate) const NOBODY_GIVES_IT: &str = "`show-on-login yes` needs a lock that gives Bach its picture, and a program with `contract \"plain\"` gives none: leave the line out, or let Bach's own lock stand in with `fallback yes`";
 pub(crate) const KEY: &str = "`key` takes one key in quotes, written as modifiers and one key name joined with `+`, as in `key \"Ctrl+Alt+Shift+l\"`: the modifiers are `Super`, `Shift`, `Ctrl` and `Alt`, each at most once, and the key is a lower-case letter, a digit, F1 to F24 or an XKB name such as `Pause` or `XF86ScreenSaver`";
 pub(crate) const KEY_ALONE: &str = "a lock key needs `Ctrl`, `Alt` or `Super` with it, or the session would lock while you type; only F1 to F24, `Pause`, `Print` and the names that begin with `XF86` can stand without";
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum LockContract {
-    Plain,
-    Guarded,
-}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum HeldOffBy {
@@ -62,8 +51,6 @@ pub enum HeldOffBy {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Lock {
     pub program: Option<Command>,
-    pub contract: LockContract,
-    pub fallback: bool,
     pub key: Chord,
     pub after_minutes: Option<u64>,
     pub held_off_by: Option<HeldOffBy>,
@@ -93,8 +80,6 @@ impl Default for Lock {
     fn default() -> Lock {
         Lock {
             program: None,
-            contract: LockContract::Guarded,
-            fallback: false,
             key: LOCK_KEY,
             after_minutes: None,
             held_off_by: None,
@@ -119,8 +104,6 @@ impl fmt::Display for Lock {
     fn fmt(&self, out: &mut fmt::Formatter<'_>) -> fmt::Result {
         let Lock {
             program,
-            contract,
-            fallback,
             key,
             after_minutes,
             held_off_by,
@@ -133,11 +116,7 @@ impl fmt::Display for Lock {
             let words = std::iter::once(&command.program).chain(&command.args);
             let words: Vec<String> = words.map(|word| in_quotes(word)).collect();
             lines.push(format!("program {}", words.join(" ")));
-            let known = CONTRACTS.iter().find(|(_, known)| known == contract);
-            lines.extend(known.map(|(written, _)| format!("contract \"{written}\"")));
-        }
-        if *fallback {
-            lines.push("fallback yes".to_string());
+            lines.push(format!("contract \"{GUARDED}\""));
         }
         if *key != LOCK_KEY {
             lines.push(format!("key \"{key}\""));
@@ -185,8 +164,6 @@ fn lock(node: &Node, errors: &mut Errors<'_>) -> Option<Lock> {
         errors.add(node.at, BLOCK);
     }
     let mut named = None;
-    let mut contract = None;
-    let mut fallback = None;
     let mut key = LOCK_KEY;
     let mut after_minutes = None;
     let mut held_off_by = None;
@@ -204,17 +181,12 @@ fn lock(node: &Node, errors: &mut Errors<'_>) -> Option<Lock> {
         }
         match name {
             "program" => named = Some(command(child, errors)),
+            "contract" if says(child, PLAIN) => errors.add(child.at, PLAIN_IS_GONE),
             "contract" => {
-                contract = leaf(child, CONTRACT, errors, |value| {
-                    let Value::Text(text) = value else {
-                        return None;
-                    };
-                    let mut known = CONTRACTS.iter();
-                    let found = known.find(|(written, _)| written == text);
-                    found.map(|(_, contract)| *contract)
+                leaf(child, CONTRACT, errors, |value| {
+                    matches!(value, Value::Text(text) if text == GUARDED).then_some(())
                 });
             }
-            "fallback" => fallback = leaf(child, FALLBACK, errors, word(&FLIPS)),
             "key" => key = lock_key(child, errors).unwrap_or(LOCK_KEY),
             "after-minutes" => {
                 let expects = format!(
@@ -250,18 +222,8 @@ fn lock(node: &Node, errors: &mut Errors<'_>) -> Option<Lock> {
         seen.insert(name, child.at);
     }
     let own = named.as_ref().is_none_or(is_own);
-    match seen.get("contract") {
-        None if !own => errors.add(node.at, CONTRACT),
-        Some(at) if own && contract == Some(LockContract::Plain) => {
-            errors.add(*at, OWN_IS_GUARDED);
-        }
-        _ => {}
-    }
-    let contract = contract.or(own.then_some(LockContract::Guarded));
-    if let Some(at) = seen.get("fallback")
-        && contract == Some(LockContract::Guarded)
-    {
-        errors.add(*at, FALLBACK_OF_GUARDED);
+    if !own && !seen.contains_key("contract") {
+        errors.add(node.at, CONTRACT);
     }
     if let Some(at) = seen.get("held-off-by")
         && held_off_by == Some(HeldOffBy::Nothing)
@@ -269,18 +231,11 @@ fn lock(node: &Node, errors: &mut Errors<'_>) -> Option<Lock> {
     {
         errors.add(*at, NOTHING_COMES);
     }
-    if let Some(at) = seen.get("show-on-login")
-        && show_on_login == Some(true)
-        && contract == Some(LockContract::Plain)
-        && fallback != Some(true)
-    {
-        errors.add(*at, NOBODY_GIVES_IT);
+    if errors.count != before {
+        return None;
     }
-    let contract = contract.filter(|_| errors.count == before)?;
     Some(Lock {
         program: named.flatten().filter(|_| !own),
-        contract,
-        fallback: fallback.unwrap_or(false),
         key,
         after_minutes,
         held_off_by,
@@ -288,6 +243,19 @@ fn lock(node: &Node, errors: &mut Errors<'_>) -> Option<Lock> {
         console_keys,
         show_on_login: show_on_login.unwrap_or(false),
     })
+}
+
+fn says(node: &Node, word: &str) -> bool {
+    let mut entries = node.entries.iter();
+    entries.any(|entry| matches!(&entry.value, Value::Text(text) if text == word))
+}
+
+pub fn plain_lock(bytes: &[u8]) -> Option<Error> {
+    let nodes = nodes_before_a_fault(bytes.utf8_chunks().next()?.valid());
+    let blocks = nodes.iter().filter(|node| node.name == "lock");
+    let mut lines = blocks.flat_map(|node| node.children.iter().flatten());
+    let plain = lines.find(|line| line.name == "contract" && says(line, PLAIN))?;
+    Some(error_at(bytes, plain.at, PLAIN_IS_GONE))
 }
 
 fn holders(value: &Value) -> Option<HeldOffBy> {

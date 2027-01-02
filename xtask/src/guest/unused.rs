@@ -45,7 +45,7 @@ const RECORDED: [&str; 7] = [
     "apps that ask over D-Bus to keep the screens on are heard by Bach now",
     "apps that ask over D-Bus to keep the screens on are heard by another program and not by Bach",
     "the session is locked: nobody used the machine",
-    "the lock program opened the session",
+    "the password was right: the guard opened the session",
 ];
 
 fn settings() -> Result<String, String> {

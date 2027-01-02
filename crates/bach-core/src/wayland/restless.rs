@@ -2,7 +2,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::os::fd::OwnedFd;
 use std::time::{Duration, Instant};
 
-use bach_config::{Lock, LockContract, Locking, OWN_LOCK};
+use bach_config::{Lock, Locking, OWN_LOCK};
 use bach_model::{DeviceId, PlaceId, Point, Run, Size, Spot, WindowId};
 use smithay::backend::input::{Axis, InputTime};
 use smithay::input::pointer::AxisFrame;
@@ -176,7 +176,6 @@ impl Watch {
 }
 
 enum By {
-    Bach(usize),
     Hand(Hired),
     Guarded {
         index: usize,
@@ -438,8 +437,9 @@ impl Restless {
             (started.program.clone(), started.handed.take())
         };
         let (handed_as, stream) = handed.unwrap();
-        let is_plain = handed_as == HandedAs::Variable("WAYLAND_SOCKET".to_string());
-        self.is_named(&program, is_plain);
+        let is_given_the_lock = handed_as == HandedAs::Variable("WAYLAND_SOCKET".to_string());
+        assert!(!is_given_the_lock, "{program} gets it without a guard");
+        self.is_named(&program);
         self.does(format!("{program} comes as {index}"));
         if self.chance(24) {
             self.does(format!("{index} cannot start"));
@@ -452,9 +452,7 @@ impl Restless {
         if is_told_first {
             self.runs(index);
         }
-        if is_plain {
-            self.comes(stream, By::Bach(index));
-        } else if program == GUARD {
+        if program == GUARD {
             let end = End(stream.into());
             let _ = end.tries_to_say("here");
             let before = self.guard.replace(Watch {
@@ -475,9 +473,8 @@ impl Restless {
         }
     }
 
-    fn is_named(&self, program: &str, is_plain: bool) {
+    fn is_named(&self, program: &str) {
         if program == OWN_LOCK || program == GUARD {
-            assert!(!is_plain, "{program} is given the lock without a guard");
             return;
         }
         let block = match self.bench.server.locked() {
@@ -487,8 +484,6 @@ impl Restless {
         let block = block.unwrap();
         let named = block.program.as_ref().unwrap();
         assert_eq!(program, named.program, "nobody named this program");
-        assert_eq!(is_plain, block.contract == LockContract::Plain, "{program}");
-        assert!(!(is_plain && self.asleep), "it starts during the sleep");
     }
 
     fn runs(&mut self, index: usize) {
@@ -750,7 +745,7 @@ impl Restless {
     fn is_to_end(&self, by: &By) -> bool {
         match by {
             By::Hand(hired) => !hired.heard().is_empty(),
-            By::Bach(index) | By::Guarded { index, .. } => !self.bench.still_run().contains(index),
+            By::Guarded { index, .. } => !self.bench.still_run().contains(index),
             By::Itself => false,
         }
     }
@@ -913,7 +908,7 @@ fn a_few_run(first: u64) {
     let (ran, counts) = many_run(&mut Dice(first), RUNS, until);
     assert_eq!(ran, RUNS);
     let kinds = [
-        "HEARS plain",
+        "HEARS by hand",
         "HEARS guarded",
         "HEARS itself",
         "HEARS any key",
