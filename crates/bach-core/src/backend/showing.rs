@@ -1,0 +1,677 @@
+use std::collections::BTreeMap;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::time::Duration;
+
+use bach_model::{ConnectorId, CrtcId};
+
+use crate::adapter::{Order, Unlit};
+use crate::backend::dumb::Unshown;
+use crate::wayland::LockNow;
+
+const NOT_OURS: &str = "the screens are not Bach's now";
+
+#[derive(Debug, Default)]
+pub struct Facts {
+    lock: LockNow,
+    ours: AtomicBool,
+}
+
+impl Facts {
+    pub fn beside(lock: LockNow) -> Self {
+        Self {
+            lock,
+            ours: AtomicBool::new(true),
+        }
+    }
+
+    pub fn holds(&self, ours: bool) {
+        self.ours.store(ours, Ordering::Release);
+    }
+
+    fn lock(&self) -> Option<u64> {
+        self.lock.number()
+    }
+
+    fn ours(&self) -> bool {
+        self.ours.load(Ordering::Acquire)
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Part {
+    pub x: usize,
+    pub y: usize,
+    pub width: usize,
+    pub height: usize,
+}
+
+impl Part {
+    pub fn with(self, other: Part) -> Part {
+        let x = self.x.min(other.x);
+        let y = self.y.min(other.y);
+        let right = (self.x + self.width).max(other.x + other.width);
+        let bottom = (self.y + self.height).max(other.y + other.height);
+        Part {
+            x,
+            y,
+            width: right - x,
+            height: bottom - y,
+        }
+    }
+}
+
+#[derive(Debug, PartialEq, Eq)]
+pub struct Frame {
+    pub crtc: CrtcId,
+    pub number: u64,
+    pub lock: Option<u64>,
+    pub rows: Vec<u8>,
+    pub changed: Part,
+}
+
+#[derive(Debug, PartialEq, Eq)]
+pub enum Said {
+    Answered(Result<(), Unlit>),
+    Shown {
+        crtc: CrtcId,
+        frame: Option<u64>,
+        at: Option<Duration>,
+        sequence: Option<u32>,
+    },
+    Unshown {
+        crtc: CrtcId,
+        frame: u64,
+        why: Option<String>,
+    },
+    Back {
+        crtc: CrtcId,
+        rows: Vec<u8>,
+    },
+    Covered(u64),
+    Dark {
+        crtc: CrtcId,
+        why: String,
+    },
+    Bare {
+        crtc: CrtcId,
+        why: String,
+    },
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Picture<'a> {
+    Black,
+    Rows { rows: &'a [u8], changed: Part },
+}
+
+pub trait Glass {
+    type Mode;
+
+    fn reset(&mut self) -> Result<(), String>;
+    fn light(&mut self, on: (ConnectorId, CrtcId), mode: &Self::Mode) -> Result<(), Unlit>;
+    fn off(&mut self, crtc: CrtcId) -> Result<(), String>;
+    fn fits(
+        &mut self,
+        new: &(ConnectorId, CrtcId, Self::Mode),
+        lowered: &(ConnectorId, CrtcId, Self::Mode),
+    ) -> Result<(), Unlit>;
+    fn show(&mut self, crtc: CrtcId, picture: Picture<'_>) -> Result<(), Unshown>;
+    fn seen(&mut self, crtc: CrtcId);
+    fn flips(&mut self) -> Vec<Flip>;
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Flip {
+    pub crtc: CrtcId,
+    pub at: Option<Duration>,
+    pub sequence: Option<u32>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct Cover {
+    frame: Option<u64>,
+    lock: Option<u64>,
+}
+
+#[derive(Debug, Default)]
+struct Screen {
+    under_way: Option<Cover>,
+    seen: Option<Cover>,
+    refused_black: bool,
+}
+
+impl Screen {
+    fn newest(&self) -> Option<Cover> {
+        self.under_way.or(self.seen)
+    }
+}
+
+pub struct Shows<G: Glass> {
+    glass: G,
+    screens: BTreeMap<CrtcId, Screen>,
+    reset_owed: bool,
+    told: Option<u64>,
+}
+
+impl<G: Glass> Shows<G> {
+    pub fn new(glass: G) -> Self {
+        Self {
+            glass,
+            screens: BTreeMap::new(),
+            reset_owed: true,
+            told: None,
+        }
+    }
+
+    pub fn ordered(&mut self, order: Order<G::Mode>, facts: &Facts) -> Vec<Said> {
+        let mut said = Vec::new();
+        let done = if facts.ours() {
+            self.carries_out(order, facts, &mut said)
+        } else {
+            Err(Unlit::Failed(NOT_OURS.to_string()))
+        };
+        said.insert(0, Said::Answered(done));
+        said.extend(self.looks(facts));
+        said
+    }
+
+    fn carries_out(
+        &mut self,
+        order: Order<G::Mode>,
+        facts: &Facts,
+        said: &mut Vec<Said>,
+    ) -> Result<(), Unlit> {
+        match order {
+            Order::Reset => {
+                self.reset_owed = true;
+                self.screens.clear();
+                self.glass.reset()?;
+                self.reads_what_is_left(said);
+                self.reset_owed = false;
+                Ok(())
+            }
+            Order::Light {
+                connector,
+                crtc,
+                mode,
+            } => {
+                let was_lit = self.screens.contains_key(&crtc);
+                if was_lit {
+                    self.switches_off(crtc, said)?;
+                }
+                let lit = self.lights((connector, crtc), &mode, facts);
+                if let (true, Err(Unlit::Refused(why) | Unlit::Failed(why))) = (was_lit, &lit) {
+                    said.push(Said::Dark {
+                        crtc,
+                        why: why.clone(),
+                    });
+                }
+                lit
+            }
+            Order::Off { crtc } => Ok(self.switches_off(crtc, said)?),
+            Order::Test { new, lowered } => self.glass.fits(&new, &lowered),
+        }
+    }
+
+    fn lights(
+        &mut self,
+        on: (ConnectorId, CrtcId),
+        mode: &G::Mode,
+        facts: &Facts,
+    ) -> Result<(), Unlit> {
+        self.glass.light(on, mode)?;
+        self.screens.insert(on.1, Screen::default());
+        self.goes_black(on.1, facts)
+            .map_err(|why| Unlit::Failed(why.to_string()))
+    }
+
+    fn switches_off(&mut self, crtc: CrtcId, said: &mut Vec<Said>) -> Result<(), String> {
+        self.glass.off(crtc)?;
+        self.screens.remove(&crtc);
+        self.reads_what_is_left(said);
+        Ok(())
+    }
+
+    fn reads_what_is_left(&mut self, said: &mut Vec<Said>) {
+        for flip in self.glass.flips() {
+            said.extend(self.completes(flip));
+        }
+    }
+
+    pub fn framed(&mut self, frame: Frame, facts: &Facts) -> Vec<Said> {
+        let Frame {
+            crtc,
+            number,
+            lock,
+            rows,
+            changed,
+        } = frame;
+        let fits = facts.ours() && !self.reset_owed && lock == facts.lock();
+        let why = match self.screens.get_mut(&crtc) {
+            Some(screen) if fits && screen.under_way.is_none() => {
+                let picture = Picture::Rows {
+                    rows: &rows,
+                    changed,
+                };
+                match self.glass.show(crtc, picture) {
+                    Ok(()) => {
+                        screen.under_way = Some(Cover {
+                            frame: Some(number),
+                            lock,
+                        });
+                        None
+                    }
+                    Err(Unshown::Busy) => Some(None),
+                    Err(Unshown::Failed(why)) => Some(Some(why)),
+                }
+            }
+            _ => Some(None),
+        };
+        let mut said = vec![Said::Back { crtc, rows }];
+        said.extend(why.map(|why| Said::Unshown {
+            crtc,
+            frame: number,
+            why,
+        }));
+        said.extend(self.looks(facts));
+        said
+    }
+
+    pub fn flipped(&mut self, flip: Flip, facts: &Facts) -> Vec<Said> {
+        let mut said = Vec::from_iter(self.completes(flip));
+        said.extend(self.looks(facts));
+        said
+    }
+
+    fn completes(&mut self, flip: Flip) -> Option<Said> {
+        let Flip { crtc, at, sequence } = flip;
+        let screen = self.screens.get_mut(&crtc)?;
+        let cover = screen.under_way.take()?;
+        screen.seen = Some(cover);
+        self.glass.seen(crtc);
+        Some(Said::Shown {
+            crtc,
+            frame: cover.frame,
+            at,
+            sequence,
+        })
+    }
+
+    pub fn owes_black(&self, facts: &Facts) -> bool {
+        facts.ours() && facts.lock().is_some_and(|lock| self.told != Some(lock))
+    }
+
+    pub fn looks(&mut self, facts: &Facts) -> Vec<Said> {
+        let Some(lock) = facts.lock() else {
+            self.told = None;
+            for screen in self.screens.values_mut() {
+                screen.refused_black = false;
+            }
+            return Vec::new();
+        };
+        if !facts.ours() || self.reset_owed {
+            return Vec::new();
+        }
+        let mut said = Vec::new();
+        let bare: Vec<CrtcId> = self
+            .screens
+            .iter()
+            .filter(|(_, screen)| {
+                screen.under_way.is_none()
+                    && screen.newest().and_then(|cover| cover.lock) != Some(lock)
+            })
+            .map(|(crtc, _)| *crtc)
+            .collect();
+        for crtc in bare {
+            match self.goes_black(crtc, facts) {
+                Ok(()) | Err(Unshown::Busy) => {}
+                Err(Unshown::Failed(why)) => self.goes_dark(crtc, &why, &mut said),
+            }
+        }
+        let covered = self
+            .screens
+            .values()
+            .all(|screen| screen.seen.and_then(|cover| cover.lock) == Some(lock));
+        if covered && self.told != Some(lock) {
+            self.told = Some(lock);
+            said.push(Said::Covered(lock));
+        }
+        said
+    }
+
+    fn goes_black(&mut self, crtc: CrtcId, facts: &Facts) -> Result<(), Unshown> {
+        let lock = facts.lock();
+        self.glass.show(crtc, Picture::Black)?;
+        if let Some(screen) = self.screens.get_mut(&crtc) {
+            screen.under_way = Some(Cover { frame: None, lock });
+        }
+        Ok(())
+    }
+
+    fn goes_dark(&mut self, crtc: CrtcId, refused: &str, said: &mut Vec<Said>) {
+        match self.switches_off(crtc, said) {
+            Ok(()) => said.push(Said::Dark {
+                crtc,
+                why: format!("{refused}; it is switched off"),
+            }),
+            Err(why) => {
+                let told = self
+                    .screens
+                    .get_mut(&crtc)
+                    .is_none_or(|screen| std::mem::replace(&mut screen.refused_black, true));
+                if !told {
+                    said.push(Said::Bare {
+                        crtc,
+                        why: format!("{refused}; and it cannot be switched off: {why}"),
+                    });
+                }
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::cell::RefCell;
+    use std::rc::Rc;
+
+    #[derive(Default)]
+    struct Seen {
+        did: Vec<String>,
+        busy: bool,
+        refuses: bool,
+        stays_lit: bool,
+        refuses_modes: bool,
+        left: Vec<Flip>,
+    }
+
+    #[derive(Clone, Default)]
+    struct Fake(Rc<RefCell<Seen>>);
+
+    impl Fake {
+        fn did(&self) -> Vec<String> {
+            std::mem::take(&mut self.0.borrow_mut().did)
+        }
+        fn notes(&self, what: String) {
+            self.0.borrow_mut().did.push(what);
+        }
+    }
+
+    impl Glass for Fake {
+        type Mode = u32;
+
+        fn reset(&mut self) -> Result<(), String> {
+            self.notes("reset".into());
+            Ok(())
+        }
+        fn light(&mut self, on: (ConnectorId, CrtcId), mode: &u32) -> Result<(), Unlit> {
+            if self.0.borrow().refuses_modes {
+                return Err(Unlit::Refused("too much".into()));
+            }
+            self.notes(format!("light {} {mode}", on.1.0));
+            Ok(())
+        }
+        fn off(&mut self, crtc: CrtcId) -> Result<(), String> {
+            if self.0.borrow().stays_lit {
+                return Err("no".into());
+            }
+            self.notes(format!("off {}", crtc.0));
+            Ok(())
+        }
+        fn fits(
+            &mut self,
+            _: &(ConnectorId, CrtcId, u32),
+            _: &(ConnectorId, CrtcId, u32),
+        ) -> Result<(), Unlit> {
+            Ok(())
+        }
+        fn show(&mut self, crtc: CrtcId, picture: Picture<'_>) -> Result<(), Unshown> {
+            if self.0.borrow().busy {
+                return Err(Unshown::Busy);
+            }
+            if self.0.borrow().refuses {
+                return Err(Unshown::Failed("refused".into()));
+            }
+            self.notes(match picture {
+                Picture::Black => format!("black {}", crtc.0),
+                Picture::Rows { .. } => format!("rows {}", crtc.0),
+            });
+            Ok(())
+        }
+        fn seen(&mut self, _: CrtcId) {}
+        fn flips(&mut self) -> Vec<Flip> {
+            std::mem::take(&mut self.0.borrow_mut().left)
+        }
+    }
+
+    const ONE: CrtcId = CrtcId(1);
+    const TWO: CrtcId = CrtcId(2);
+
+    fn flip(crtc: CrtcId) -> Flip {
+        Flip {
+            crtc,
+            at: None,
+            sequence: None,
+        }
+    }
+
+    fn lit(crtcs: &[CrtcId]) -> (Shows<Fake>, Fake, Facts) {
+        let fake = Fake::default();
+        let facts = Facts::default();
+        facts.holds(true);
+        let mut shows = Shows::new(fake.clone());
+        assert_eq!(
+            shows.ordered(Order::Reset, &facts),
+            [Said::Answered(Ok(()))]
+        );
+        for crtc in crtcs {
+            let light = Order::Light {
+                connector: ConnectorId(crtc.0 + 10),
+                crtc: *crtc,
+                mode: 60,
+            };
+            assert_eq!(shows.ordered(light, &facts), [Said::Answered(Ok(()))]);
+            shows.flipped(flip(*crtc), &facts);
+        }
+        fake.did();
+        (shows, fake, facts)
+    }
+
+    fn frame(crtc: CrtcId, number: u64, lock: Option<u64>) -> Frame {
+        Frame {
+            crtc,
+            number,
+            lock,
+            rows: vec![7; 4],
+            changed: Part {
+                x: 0,
+                y: 0,
+                width: 1,
+                height: 1,
+            },
+        }
+    }
+
+    fn unshown(said: &[Said]) -> bool {
+        said.iter().any(|said| matches!(said, Said::Unshown { .. }))
+    }
+
+    #[test]
+    fn a_lock_turns_every_screen_black_and_is_told_when_all_are_seen() {
+        let (mut shows, fake, facts) = lit(&[ONE, TWO]);
+        facts.lock.says(Some(9));
+        assert_eq!(shows.looks(&facts), []);
+        assert_eq!(fake.did(), ["black 1", "black 2"]);
+        let first = shows.flipped(flip(ONE), &facts);
+        assert!(!first.contains(&Said::Covered(9)));
+        let second = shows.flipped(flip(TWO), &facts);
+        assert!(second.contains(&Said::Covered(9)));
+        assert_eq!(shows.looks(&facts), []);
+        assert_eq!(fake.did(), [""; 0]);
+    }
+
+    #[test]
+    fn a_picture_from_before_the_lock_does_not_count_and_black_follows_it() {
+        let (mut shows, fake, facts) = lit(&[ONE]);
+        assert!(!unshown(&shows.framed(frame(ONE, 1, None), &facts)));
+        facts.lock.says(Some(4));
+        assert_eq!(shows.looks(&facts), []);
+        let said = shows.flipped(flip(ONE), &facts);
+        assert!(!said.contains(&Said::Covered(4)));
+        assert_eq!(fake.did(), ["rows 1", "black 1"]);
+        assert!(shows.flipped(flip(ONE), &facts).contains(&Said::Covered(4)));
+    }
+
+    #[test]
+    fn a_picture_made_for_another_lock_is_never_shown() {
+        let (mut shows, fake, facts) = lit(&[ONE]);
+        facts.lock.says(Some(2));
+        shows.looks(&facts);
+        shows.flipped(flip(ONE), &facts);
+        fake.did();
+        assert!(unshown(&shows.framed(frame(ONE, 1, None), &facts)));
+        assert!(unshown(&shows.framed(frame(ONE, 2, Some(1)), &facts)));
+        assert_eq!(fake.did(), [""; 0]);
+        assert!(!unshown(&shows.framed(frame(ONE, 3, Some(2)), &facts)));
+        facts.lock.says(None);
+        shows.flipped(flip(ONE), &facts);
+        assert!(unshown(&shows.framed(frame(ONE, 4, Some(2)), &facts)));
+    }
+
+    #[test]
+    fn the_same_number_after_an_open_lock_is_told_again() {
+        let (mut shows, _, facts) = lit(&[ONE]);
+        facts.lock.says(Some(1));
+        shows.looks(&facts);
+        assert!(shows.flipped(flip(ONE), &facts).contains(&Said::Covered(1)));
+        facts.lock.says(None);
+        shows.looks(&facts);
+        facts.lock.says(Some(2));
+        shows.looks(&facts);
+        assert!(shows.flipped(flip(ONE), &facts).contains(&Said::Covered(2)));
+    }
+
+    #[test]
+    fn a_busy_screen_is_tried_again() {
+        let (mut shows, fake, facts) = lit(&[ONE]);
+        fake.0.borrow_mut().busy = true;
+        facts.lock.says(Some(1));
+        assert_eq!(shows.looks(&facts), []);
+        fake.0.borrow_mut().busy = false;
+        shows.looks(&facts);
+        assert_eq!(fake.did(), ["black 1"]);
+    }
+
+    #[test]
+    fn a_screen_that_refuses_the_black_picture_is_switched_off() {
+        let (mut shows, fake, facts) = lit(&[ONE]);
+        fake.0.borrow_mut().refuses = true;
+        facts.lock.says(Some(1));
+        let said = shows.looks(&facts);
+        assert!(matches!(
+            said.as_slice(),
+            [Said::Dark { .. }, Said::Covered(1)]
+        ));
+        assert_eq!(fake.did(), ["off 1"]);
+    }
+
+    #[test]
+    fn a_screen_that_neither_covers_nor_goes_dark_is_told_once_and_never_covered() {
+        let (mut shows, fake, facts) = lit(&[ONE]);
+        fake.0.borrow_mut().refuses = true;
+        fake.0.borrow_mut().stays_lit = true;
+        facts.lock.says(Some(1));
+        assert!(matches!(
+            shows.looks(&facts).as_slice(),
+            [Said::Bare { .. }]
+        ));
+        assert_eq!(shows.looks(&facts), []);
+    }
+
+    #[test]
+    fn a_card_without_a_screen_is_covered_only_after_its_first_reset() {
+        let fake = Fake::default();
+        let facts = Facts::default();
+        facts.holds(true);
+        facts.lock.says(Some(1));
+        let mut shows = Shows::new(fake);
+        assert_eq!(shows.looks(&facts), []);
+        assert!(
+            shows
+                .ordered(Order::Reset, &facts)
+                .contains(&Said::Covered(1))
+        );
+    }
+
+    #[test]
+    fn nothing_is_shown_while_the_screens_are_not_ours() {
+        let (mut shows, fake, facts) = lit(&[ONE]);
+        facts.holds(false);
+        assert!(unshown(&shows.framed(frame(ONE, 1, None), &facts)));
+        assert!(matches!(
+            shows.ordered(Order::Reset, &facts).as_slice(),
+            [Said::Answered(Err(_))]
+        ));
+        facts.lock.says(Some(1));
+        assert_eq!(shows.looks(&facts), []);
+        assert_eq!(fake.did(), [""; 0]);
+    }
+
+    #[test]
+    fn a_second_picture_waits_for_the_first() {
+        let (mut shows, _, facts) = lit(&[ONE]);
+        assert!(!unshown(&shows.framed(frame(ONE, 1, None), &facts)));
+        let said = shows.framed(frame(ONE, 2, None), &facts);
+        assert!(unshown(&said));
+        assert!(matches!(said.first(), Some(Said::Back { .. })));
+    }
+
+    #[test]
+    fn a_picture_that_was_on_its_way_to_a_screen_switched_off_counts_for_nothing_later() {
+        let (mut shows, fake, facts) = lit(&[ONE, TWO]);
+        shows.framed(frame(ONE, 1, None), &facts);
+        shows.framed(frame(TWO, 2, None), &facts);
+        fake.0.borrow_mut().left = vec![flip(ONE), flip(TWO)];
+        let said = shows.ordered(Order::Off { crtc: ONE }, &facts);
+        assert!(matches!(
+            said.as_slice(),
+            [
+                Said::Answered(Ok(())),
+                Said::Shown {
+                    crtc: TWO,
+                    frame: Some(2),
+                    ..
+                }
+            ]
+        ));
+        facts.lock.says(Some(1));
+        let light = Order::Light {
+            connector: ConnectorId(11),
+            crtc: ONE,
+            mode: 60,
+        };
+        assert!(!shows.ordered(light, &facts).contains(&Said::Covered(1)));
+        shows.flipped(flip(TWO), &facts);
+        assert!(shows.flipped(flip(ONE), &facts).contains(&Said::Covered(1)));
+    }
+
+    #[test]
+    fn a_lit_screen_whose_new_mode_is_refused_is_said_to_be_dark() {
+        let (mut shows, fake, facts) = lit(&[ONE]);
+        fake.0.borrow_mut().refuses_modes = true;
+        let light = Order::Light {
+            connector: ConnectorId(11),
+            crtc: ONE,
+            mode: 144,
+        };
+        assert!(matches!(
+            shows.ordered(light, &facts).as_slice(),
+            [
+                Said::Answered(Err(Unlit::Refused(_))),
+                Said::Dark { crtc: ONE, .. }
+            ]
+        ));
+        assert_eq!(fake.did(), ["off 1"]);
+    }
+}
