@@ -58,7 +58,7 @@ use smithay::reexports::rustix::fs::{Dev, MemfdFlags, OFlags, memfd_create};
 use smithay::reexports::rustix::time::{ClockId, clock_gettime};
 use smithay::utils::{DeviceFd, Physical, Rectangle, Size, Transform};
 
-use crate::adapter::driver::{Display, Driver, LIT, UNSURE};
+use crate::adapter::driver::{Display, Driver, LIT, UNSURE, Until};
 use crate::adapter::{
     self, Answer, CardId, Clocks, Copied, Look, Order, Picture, Request, Socket, Unlit,
 };
@@ -129,6 +129,7 @@ const SCAN_TIMEOUT: u64 = 30_000;
 const NOTICES_QUEUED: usize = 4;
 const NEWS_QUEUED: usize = 256;
 const CARDS_BESIDE: u32 = 3;
+const CARD_TIMEOUT: u64 = 5_000;
 const OTHER_CARD_TIMEOUT: u64 = 12_000;
 const FIRMWARE_PICTURE: [&str; 2] = ["simple-framebuffer", "simpledrm"];
 const DRM_CLASS: &str = "/sys/class/drm";
@@ -236,6 +237,14 @@ impl Buffers {
             Buffers::Gbm(surface) => surface.forgets(),
             Buffers::CarriedFromTheCard(carried) => carried.forgets(),
             Buffers::CarriedFromTheCpu(carried) => carried.forgets(),
+        }
+    }
+
+    fn sends(&mut self) -> Option<(Vec<u8>, showing::Part)> {
+        match self {
+            Buffers::Rows(_) | Buffers::Gbm(_) => None,
+            Buffers::CarriedFromTheCard(carried) => carried.sends(),
+            Buffers::CarriedFromTheCpu(carried) => carried.sends(),
         }
     }
 
@@ -440,6 +449,7 @@ struct Screen {
     awaited: Option<wayland::Awaited>,
     rest: Resting<Rc<Scenery>>,
     sent: Option<u64>,
+    next_due: bool,
     stages: Stages,
 }
 
@@ -514,6 +524,7 @@ struct Unfinished {
     done: SyncPoint,
     since: Instant,
     awaited: Option<wayland::Awaited>,
+    taken: bool,
 }
 
 type Captured = (u64, Result<Option<capture::Drawing>, String>);
@@ -568,6 +579,7 @@ impl Screen {
             sight: flip::Sight::default(),
             rest: Resting::default(),
             sent: None,
+            next_due: false,
             stages: Stages::default(),
         }
     }
@@ -583,6 +595,15 @@ impl Screen {
         self.card == card && self.crtc == crtc
     }
 
+    fn goes_ahead(&self, now: Instant) -> bool {
+        self.sent.is_some()
+            && self.pacer.waits_for_a_frame()
+            && !self.pacer.lost()
+            && !self.pacer.overdue(now)
+            && !self.pacer.was_refused()
+            && self.stages.goes_ahead(resting::one_refresh(self.refresh))
+    }
+
     fn drew(&mut self, cover: Cover, bared: bool) {
         self.shows_locked = cover.lock.is_some();
         self.locked_frames = self
@@ -594,7 +615,9 @@ impl Screen {
 
     fn waits_for_apps(&mut self, now: Instant) {
         if self.lent.as_ref().is_some_and(|lent| lent.holds(now)) {
-            self.pacer.put_off(now);
+            if self.sent.is_none() {
+                self.pacer.put_off(now);
+            }
         } else {
             self.lent = None;
         }
@@ -632,6 +655,7 @@ struct Card {
     dark_after_change: BTreeSet<u32>,
     holding: flip::Holding,
     leaving: flip::Leaving,
+    resetting: flip::Resetting,
     frames: Frames,
     besides: Vec<Beside>,
     answers: Vec<(CardId, Result<(), Unlit>)>,
@@ -984,6 +1008,7 @@ pub fn run(
     }
 
     let config = Config {
+        command_timeout: CARD_TIMEOUT,
         scan_timeout: SCAN_TIMEOUT,
         ..Config::default()
     };
@@ -1003,6 +1028,7 @@ pub fn run(
             dark_after_change: BTreeSet::new(),
             holding: flip::Holding::Not,
             leaving: flip::Leaving::default(),
+            resetting: flip::Resetting::default(),
             frames: Frames::default(),
             besides: Vec::new(),
             answers: Vec::new(),
@@ -1278,7 +1304,7 @@ impl Display for Card {
         !matches!(asked, Err(refused) if refused.kind() == ErrorKind::PermissionDenied)
     }
 
-    fn reset(&mut self, _: CardId) -> Result<(), String> {
+    fn reset(&mut self, _: CardId, until: Until) -> Result<flip::Dark, String> {
         let pulse = self.pulse.clone();
         let _busy = pulse.busy(Doing::Resetting);
         if !self.seat_active {
@@ -1292,13 +1318,24 @@ impl Display for Card {
         self.dark_after_change.clear();
         self.goes_dark(ONLY_CARD);
         self.leaving.clear();
+        self.resetting.clear();
         self.frames.all_switched_off();
+        let later = until == Until::Asked && self.frames.blocked().is_empty();
+        if let Some(gpu) = self.gpu.as_ref().filter(|gpu| later && gpu.drm.is_atomic()) {
+            match kms::all_dark_later(&gpu.fd) {
+                Ok(lit) => {
+                    let lit = lit.into_iter().map(u32::from).collect();
+                    return self.resetting.begins(&mut self.frames, lit);
+                }
+                Err(why) => self.remark(&format!("Bach waits for it: {why}")),
+            }
+        }
         if let Some(gpu) = &mut self.gpu {
             gpu.drm
                 .reset_state()
                 .map_err(|e| format!("cannot switch every screen off: {e}"))?;
         }
-        Ok(())
+        Ok(flip::Dark::Now)
     }
 
     fn light(
@@ -1464,7 +1501,9 @@ impl Display for Card {
         if card != ONLY_CARD {
             return Vec::new();
         }
-        self.frames.blocked()
+        let mut blocked = self.frames.blocked();
+        blocked.retain(|crtc| !self.resetting.waits_for(*crtc));
+        blocked
     }
 
     fn let_sleep(&mut self) {
@@ -1601,7 +1640,7 @@ impl Card {
         Ok(())
     }
 
-    fn hands_over(&mut self, index: usize, lock: Option<u64>) -> Result<(), Unshown> {
+    fn takes(&mut self, index: usize) -> Result<(), Unshown> {
         let Some(screen) = self.screens.get_mut(index) else {
             return Ok(());
         };
@@ -1610,17 +1649,27 @@ impl Card {
         let taken = match &mut screen.surface {
             Buffers::CarriedFromTheCard(carried) => {
                 let gl = self.gpu.as_mut().and_then(|gpu| gpu.gl.as_mut());
-                carried.taken(
+                carried.takes(
                     gl.ok_or_else(|| GPU_DRAWING_GONE.to_string())?
                         .drawing
                         .renderer(),
                 )
             }
-            Buffers::CarriedFromTheCpu(carried) => carried.taken(&mut self.renderer),
+            Buffers::CarriedFromTheCpu(carried) => carried.takes(&mut self.renderer),
             Buffers::Rows(_) | Buffers::Gbm(_) => return Ok(()),
         };
-        let (rows, changed) = taken?;
+        taken?;
         screen.stages.is_read(since, Instant::now());
+        Ok(())
+    }
+
+    fn sends(&mut self, index: usize, lock: Option<u64>) -> Result<(), Unshown> {
+        let Some(screen) = self.screens.get_mut(index) else {
+            return Ok(());
+        };
+        let sends = screen.surface.sends();
+        let (rows, changed) = sends.ok_or_else(|| "no picture was taken in".to_string())?;
+        screen.stages.is_sent(Instant::now());
         let mut besides = self.besides.iter();
         let beside = besides
             .find(|beside| beside.id == screen.card)
@@ -1942,6 +1991,7 @@ impl Card {
         let _busy = pulse.busy(Doing::SwitchingOff);
         self.screens.clear();
         self.leaving.clear();
+        self.resetting.clear();
         self.frames.all_switched_off();
         self.besides.iter_mut().for_each(Beside::ends);
         if let Some(Err(error)) = self.gpu.as_mut().map(|gpu| gpu.drm.reset_state()) {
@@ -2159,6 +2209,9 @@ impl Card {
         at: Option<Duration>,
     ) -> Option<usize> {
         if self.leaving.completed(&mut self.frames, u32::from(crtc)) != Completion::Frame {
+            if self.resetting.ends_with(u32::from(crtc)) {
+                self.answers.push((ONLY_CARD, Ok(())));
+            }
             return None;
         }
         let index = self
@@ -3312,6 +3365,7 @@ impl State {
         }
         self.leaves_when_hidden();
         self.let_go_later();
+        self.draws_the_next();
         let pulse = self.card.pulse.clone();
         let flushing = pulse.busy(Doing::Clients);
         self.offer_card_pictures();
@@ -3364,6 +3418,15 @@ impl State {
             && let Err(error) = server.flush()
         {
             self.card.note(&error);
+        }
+    }
+
+    fn draws_the_next(&mut self) {
+        for index in 0..self.card.screens.len() {
+            let screen = self.card.screens.get_mut(index);
+            if screen.is_some_and(|screen| std::mem::take(&mut screen.next_due)) {
+                self.render(index);
+            }
         }
     }
 
@@ -3684,6 +3747,7 @@ impl State {
             beside.hides(false);
             let on = |screen: &&mut Screen| screen.card == beside.id;
             for screen in self.card.screens.iter_mut().filter(on) {
+                screen.drawn = None;
                 screen.rest.forget();
                 screen.surface.forgets();
             }
@@ -3837,6 +3901,7 @@ impl State {
         }
         self.card.screens.clear();
         self.card.leaving.clear();
+        self.card.resetting.clear();
         self.card.dark_after_change.clear();
         self.card.frames.all_switched_off();
         self.driver.paused(&mut self.card, Instant::now());
@@ -3961,6 +4026,7 @@ impl State {
         drop(gpu.fd);
         self.card.screens.clear();
         self.card.leaving.clear();
+        self.card.resetting.clear();
         self.card.dark_after_change.clear();
         drop(gpu.gl);
         let pulse = self.card.pulse.clone();
@@ -3982,6 +4048,7 @@ impl State {
         self.card.strain.starts_over();
         self.card.screens.clear();
         self.card.leaving.clear();
+        self.card.resetting.clear();
         self.card.dark_after_change.clear();
         self.card.frames = Frames::default();
         let now = Instant::now();
@@ -4257,7 +4324,10 @@ impl State {
                     self.card.seen(index, sequence, at);
                     self.tells_presented();
                     self.lock_follows();
-                    self.render(index);
+                    self.hand_over_drawn(Instant::now());
+                    if let Some(screen) = self.card.screens.get_mut(index) {
+                        screen.next_due = true;
+                    }
                 }
             }
             Said::Unshown { crtc, frame, why } => {
@@ -4266,6 +4336,7 @@ impl State {
                     if let Some(screen) = self.card.screens.get_mut(index) {
                         screen.sent = None;
                         screen.awaited = None;
+                        screen.drawn = None;
                         screen.pacer.not_taken();
                         screen.surface.forgets();
                     }
@@ -4279,9 +4350,9 @@ impl State {
             }
             Said::Back { crtc, rows, handed } => {
                 if let Some(screen) = self.card.screens.iter_mut().find(|screen| on(crtc)(screen)) {
-                    if let Some(at) = handed {
+                    if let Some(handed) = handed {
                         let refresh = resting::one_refresh(screen.refresh);
-                        screen.stages.is_carried(at, refresh);
+                        screen.stages.is_carried(handed, refresh);
                     }
                     screen.surface.back(rows);
                 }
@@ -4330,10 +4401,14 @@ impl State {
         }
     }
 
-    fn looks_after_the_cards(&mut self, now: Instant) {
+    fn hears_the_answers(&mut self) {
         for (id, done) in std::mem::take(&mut self.card.answers) {
             self.driver.answered(&mut self.card, id, done);
         }
+    }
+
+    fn looks_after_the_cards(&mut self, now: Instant) {
+        self.hears_the_answers();
         let silent: Vec<(CardId, String)> = self
             .card
             .besides
@@ -4564,6 +4639,8 @@ impl State {
             self.tells_presented();
             self.lock_follows();
             self.render(index);
+        } else {
+            self.hears_the_answers();
         }
     }
 
@@ -4639,6 +4716,9 @@ impl State {
                     }
                     self.motion_ends();
                     if let Some(screen) = self.card.screens.get_mut(index) {
+                        if screen.card != ONLY_CARD {
+                            screen.drawn = None;
+                        }
                         screen.rest.forget();
                         screen.surface.forgets();
                     }
@@ -4694,7 +4774,9 @@ impl State {
         if waits || !self.driver.draws(ONLY_CARD) || !self.card.active() {
             return;
         }
-        if !ready.is_some_and(|screen| screen.pacer.can_draw() && screen.drawn.is_none()) {
+        let ahead = ready.is_some_and(|screen| screen.goes_ahead(now));
+        let free = |screen: &Screen| screen.pacer.can_draw() || ahead;
+        if !ready.is_some_and(|screen| free(screen) && screen.drawn.is_none()) {
             return;
         }
         let pulse = self.card.pulse.clone();
@@ -4720,7 +4802,9 @@ impl State {
         let Some(screen) = card.screens.get_mut(index) else {
             return;
         };
-        screen.awaited = None;
+        if !ahead {
+            screen.awaited = None;
+        }
         let own = windows.as_ref().and_then(|windows| windows.own);
         let wanted = self
             .server
@@ -4790,7 +4874,7 @@ impl State {
             }
             return;
         }
-        if rested {
+        if rested && !ahead {
             screen.shown.wakes(monotonic());
         }
         screen.rest.forget();
@@ -4807,7 +4891,7 @@ impl State {
         };
         let timed = matches!(screen.surface, Buffers::Gbm(_)) && screen.surface.flips();
         screen.begun = timed.then_some(strain::Begun::at(now));
-        screen.stages.begins(now);
+        screen.stages.begins(now, ahead);
         let mut drawn = draw(
             screen,
             cpu,
@@ -5240,6 +5324,28 @@ impl State {
                 gpu::Waited::Still => {}
                 gpu::Waited::TooLong => too_long = true,
                 gpu::Waited::Done => {
+                    if !own && !drawn.taken {
+                        drawn.taken = true;
+                        let pulse = card.pulse.clone();
+                        let _busy = pulse.busy(Doing::Drawing);
+                        if let Err(why) = card.takes(index) {
+                            if let Some(screen) = card.screens.get_mut(index) {
+                                screen.drawn = None;
+                                screen.surface.forgets();
+                            }
+                            self.frame_failed(index, format!("cannot show a frame: {why}"));
+                            continue;
+                        }
+                    }
+                    let Some(screen) = card.screens.get_mut(index) else {
+                        continue;
+                    };
+                    if !own && screen.pacer.waits_for_a_frame() {
+                        continue;
+                    }
+                    let Some(drawn) = &mut screen.drawn else {
+                        continue;
+                    };
                     let awaited = drawn.awaited.take();
                     screen.drawn = None;
                     let pulse = card.pulse.clone();
@@ -5251,7 +5357,7 @@ impl State {
                     });
                     let handed = match &mut screen.surface {
                         Buffers::Gbm(surface) => surface.queue_buffer(None),
-                        _ => card.hands_over(index, lock),
+                        _ => card.sends(index, lock),
                     };
                     let Some(screen) = card.screens.get_mut(index) else {
                         continue;
@@ -5260,7 +5366,8 @@ impl State {
                         Ok(()) => {
                             screen.awaited = awaited;
                             if !own {
-                                screen.pacer.sent(now);
+                                screen.pacer.sent(Instant::now());
+                                screen.next_due = true;
                             } else if switching {
                                 screen.pacer.switched(now);
                             } else {
@@ -6481,6 +6588,7 @@ impl ToDraw<'_> {
                     done,
                     since: Instant::now(),
                     awaited: None,
+                    taken: false,
                 });
                 Handed::Later
             }

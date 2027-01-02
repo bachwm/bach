@@ -59,7 +59,7 @@ impl Facts {
     }
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Part {
     pub x: usize,
     pub y: usize,
@@ -69,6 +69,12 @@ pub struct Part {
 
 impl Part {
     pub fn with(self, other: Part) -> Part {
+        if self.width == 0 {
+            return other;
+        }
+        if other.width == 0 {
+            return self;
+        }
         let x = self.x.min(other.x);
         let y = self.y.min(other.y);
         let right = (self.x + self.width).max(other.x + other.width);
@@ -92,6 +98,12 @@ pub struct Frame {
     pub changed: Part,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Handed {
+    pub begun: Instant,
+    pub done: Instant,
+}
+
 #[derive(Debug, PartialEq, Eq)]
 pub enum Said {
     Answered(Result<(), Unlit>),
@@ -109,7 +121,7 @@ pub enum Said {
     Back {
         crtc: CrtcId,
         rows: Vec<u8>,
-        handed: Option<Instant>,
+        handed: Option<Handed>,
     },
     Covered(u64),
     Lost {
@@ -281,6 +293,7 @@ impl<G: Glass> Shows<G> {
             changed,
         } = frame;
         let fits = !self.reset_owed && facts.allows(turn, lock);
+        let begun = Instant::now();
         let mut handed = None;
         let why = match self.screens.get_mut(&crtc) {
             Some(screen) if fits && screen.under_way.is_none() => {
@@ -291,7 +304,10 @@ impl<G: Glass> Shows<G> {
                 let still = || facts.allows(turn, lock);
                 match self.glass.show(crtc, picture, &still) {
                     Ok(()) => {
-                        handed = Some(Instant::now());
+                        handed = Some(Handed {
+                            begun,
+                            done: Instant::now(),
+                        });
                         screen.under_way = Some(Cover {
                             frame: Some(number),
                             lock,

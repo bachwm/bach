@@ -16,6 +16,7 @@ use smithay::backend::drm::{DrmDeviceFd, DrmError, DrmSurface, PlaneConfig, Plan
 use smithay::reexports::drm::Device as _;
 use smithay::reexports::drm::DriverCapability;
 use smithay::reexports::drm::buffer::Buffer as _;
+use smithay::reexports::drm::control::dumbbuffer::DumbMapping;
 use smithay::reexports::drm::control::{Device as _, Mode as DrmMode, framebuffer, plane};
 use smithay::reexports::rustix::io::Errno;
 use smithay::utils::{Rectangle, Transform};
@@ -658,15 +659,22 @@ where
     }
 }
 
+type Mapped = RefCell<DumbMapping<'static>>;
+
 impl Surface<Rows> {
     pub fn written(&mut self, writes: impl FnOnce(&mut [u8], usize)) -> Result<(), String> {
         let slot = self.pictures.next.as_ref().ok_or("no buffer was taken")?;
-        let mut buffer = *slot.handle();
-        let pitch = usize::try_from(buffer.pitch()).map_err(|e| e.to_string())?;
-        let mut bytes = self
-            .fd
-            .map_dumb_buffer(&mut buffer)
-            .map_err(|e| format!("cannot write into a buffer: {e}"))?;
+        let pitch = usize::try_from(slot.handle().pitch()).map_err(|e| e.to_string())?;
+        if slot.userdata().get::<Mapped>().is_none() {
+            let mapping = self
+                .fd
+                .map_dumb_buffer(Box::leak(Box::new(*slot.handle())))
+                .map_err(|e| format!("cannot write into a buffer: {e}"))?;
+            slot.userdata().insert_if_missing(|| RefCell::new(mapping));
+        }
+        let mapped = slot.userdata().get::<Mapped>();
+        let mapped = mapped.ok_or("a buffer lost its memory")?;
+        let mut bytes = mapped.try_borrow_mut().map_err(|e| e.to_string())?;
         writes(&mut bytes, pitch);
         Ok(())
     }

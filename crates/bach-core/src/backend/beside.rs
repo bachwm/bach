@@ -647,13 +647,13 @@ impl Glass for Panes {
 }
 
 #[derive(Debug, Default)]
-struct Changes {
+pub struct Changes {
     newest: u64,
     kept: VecDeque<Part>,
 }
 
 impl Changes {
-    fn adds(&mut self, changed: Part) -> u64 {
+    pub fn adds(&mut self, changed: Part) -> u64 {
         self.newest += 1;
         if self.kept.len() == KEPT_CHANGES {
             self.kept.pop_front();
@@ -662,7 +662,7 @@ impl Changes {
         self.newest
     }
 
-    fn since(&self, held: Option<u64>) -> Option<Part> {
+    pub fn since(&self, held: Option<u64>) -> Option<Part> {
         let missed = usize::try_from(self.newest.checked_sub(held?)?).ok()?;
         let first = self.kept.len().checked_sub(missed)?;
         self.kept.iter().skip(first).copied().reduce(Part::with)
@@ -733,6 +733,16 @@ mod tests {
         }
         assert_eq!(changes.since(Some(second)), None);
         assert_eq!(changes.since(Some(third)), Some(part(0, 0, 1, 1)));
+    }
+
+    #[test]
+    fn a_picture_in_which_nothing_changed_adds_nothing_to_what_a_buffer_lacks() {
+        let mut changes = Changes::default();
+        let first = changes.adds(part(0, 0, 9, 9));
+        let second = changes.adds(part(7, 7, 1, 1));
+        changes.adds(Part::default());
+        assert_eq!(changes.since(Some(first)), Some(part(7, 7, 1, 1)));
+        assert_eq!(changes.since(Some(second)), Some(Part::default()));
     }
 
     #[test]

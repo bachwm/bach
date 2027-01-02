@@ -1,8 +1,9 @@
 // Workspace names made from the apps that are open: the settings of
 // bach-wm-autoname. The bar then shows "1 web term" instead of "1".
 //
-// Copy this file to ~/.config/bach/autoname.kdl and change what you like. It
-// only counts when bach-wm-autoname runs, so wm.kdl needs the line
+// `bachctl config init` puts a copy of this file into ~/.config/bach. Change
+// what you like in yours. It only counts when bach-wm-autoname runs, so wm.kdl
+// needs the line
 //
 //     autostart-always "bach-wm-autoname"
 //

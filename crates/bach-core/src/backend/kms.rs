@@ -11,7 +11,7 @@ use smithay::reexports::drm::control::{
     plane, property,
 };
 
-use crate::backend::trial::Wiring;
+use crate::backend::trial::{self, Wiring};
 use crate::flip::Dark;
 
 pub const SWITCH_ON: AtomicCommitFlags = AtomicCommitFlags::ALLOW_MODESET
@@ -25,6 +25,28 @@ pub const SWITCH_OFF: AtomicCommitFlags = AtomicCommitFlags::ALLOW_MODESET
     .union(AtomicCommitFlags::NONBLOCK)
     .union(AtomicCommitFlags::PAGE_FLIP_EVENT);
 pub const SWITCH_OFF_NOW: AtomicCommitFlags = AtomicCommitFlags::ALLOW_MODESET;
+
+pub fn all_dark_later(fd: &DrmDeviceFd) -> Result<Vec<crtc::Handle>, String> {
+    let all = fd
+        .resource_handles()
+        .map_err(|e| format!("cannot read what the display has: {e}"))?;
+    let mut lit = Vec::new();
+    for crtc in all.crtcs() {
+        let info = fd
+            .get_crtc(*crtc)
+            .map_err(|e| format!("cannot tell whether {crtc:?} is off: {e}"))?;
+        if info.mode().is_some() {
+            lit.push(*crtc);
+        }
+    }
+    if lit.is_empty() {
+        return Ok(lit);
+    }
+    let request = trial::everything_dark(fd, &lit, all.connectors())?;
+    fd.atomic_commit(SWITCH_OFF, request)
+        .map_err(|e| format!("the display refuses to switch off while Bach goes on: {e}"))?;
+    Ok(lit)
+}
 
 pub type Unfreed = Rc<Cell<Vec<u64>>>;
 

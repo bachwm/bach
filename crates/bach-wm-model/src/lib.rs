@@ -676,6 +676,7 @@ pub struct Wm {
     focused_output: Option<OutputId>,
     mode: String,
     pointer_over: Option<WindowId>,
+    pointer_on: Option<OutputId>,
     drag: Option<Dragging>,
     grip: Option<gripping::Grip>,
     drag_sent: bool,
@@ -732,6 +733,7 @@ impl Wm {
             focused_output: None,
             mode: DEFAULT_MODE.to_string(),
             pointer_over: None,
+            pointer_on: None,
             drag: None,
             grip: None,
             drag_sent: false,
@@ -1680,6 +1682,9 @@ impl Wm {
         let Some(id) = self.pointer_over else {
             return;
         };
+        let workspace = self.window_workspace(id);
+        let workspace = workspace.and_then(|number| self.workspaces.get(&number));
+        self.pointer_on = workspace.and_then(|workspace| workspace.output);
         if self.is_switching() {
             return;
         }
@@ -1704,6 +1709,7 @@ impl Wm {
     }
 
     pub fn pointer_arrived(&mut self, id: OutputId) {
+        self.pointer_on = Some(id);
         if !self.settings.focus_follows_mouse || self.drag.is_some() || self.is_switching() {
             return;
         }
@@ -1725,7 +1731,14 @@ impl Wm {
     }
 
     pub fn default_waits(&self) -> bool {
-        self.default_sent != self.focused_output
+        self.default_sent != self.opens_on()
+    }
+
+    fn opens_on(&self) -> Option<OutputId> {
+        self.pointer_on
+            .filter(|_| !self.settings.focus_follows_mouse)
+            .filter(|id| self.outputs.get(id).is_some_and(|output| !output.held))
+            .or(self.focused_output)
     }
 
     pub fn clicked(&mut self, id: WindowId) {
@@ -1873,9 +1886,10 @@ impl Wm {
             self.focus_sent = Some(focus);
             plan.focus = Some(focus);
         }
-        if self.default_sent != self.focused_output {
-            self.default_sent = self.focused_output;
-            plan.default_output = self.focused_output;
+        let opens_on = self.opens_on();
+        if self.default_sent != opens_on {
+            self.default_sent = opens_on;
+            plan.default_output = opens_on;
         }
         if let Some(window) = focus.and_then(|id| self.windows.get_mut(&id)) {
             window.urgent = false;
@@ -3658,7 +3672,9 @@ impl Wm {
                 None => wanted.place.as_ref().and_then(|place| self.sent_to(place)),
             };
             let with_parent = self.parent_workspace(id);
-            let mut number = with_parent.or(sent).or_else(|| self.in_view()).unwrap_or(1);
+            let pointed = self.opens_on().and_then(|id| self.shown_workspace(id));
+            let chosen = with_parent.or(sent);
+            let mut number = chosen.or(pointed).or_else(|| self.in_view()).unwrap_or(1);
             let on = self
                 .workspaces
                 .get(&number)
@@ -3735,7 +3751,8 @@ impl Wm {
                     workspace.history.push(id);
                 }
             }
-            if sent.is_some() && !quiet && self.in_view() != Some(number) {
+            let goes_there = sent.is_some() || (chosen.is_none() && !held);
+            if goes_there && !quiet && self.in_view() != Some(number) {
                 self.show_workspace(number);
             }
             let here = (self.focused_output, self.left_in);

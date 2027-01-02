@@ -34,6 +34,10 @@ file() {
   install -Dm644 "${@:2}" -t "$to/$1"
 }
 
+names_the_password_window() {
+  [ "$system" = arch ] || sed -i 's|/usr/lib/mate-polkit/|/usr/libexec/|' "$1"
+}
+
 puts_bach() {
   program bach bach-crab bach-guard bach-lock bach-logout bach-power bach-screenshot bach-settings \
     bach-tablet bach-theme bach-wm bach-wm-autoname bach-xwayland-satellite bachctl
@@ -41,6 +45,7 @@ puts_bach() {
   install -Dm755 target/release/libbach_map.so -t "$to/usr/lib/bach"
   file usr/share/bach/icons share/bach/icons/*
   file usr/share/bach/templates share/bach/templates/*
+  names_the_password_window "$to/usr/share/bach/templates/wm.kdl"
   file usr/share/bach/themes share/bach/themes/*
   file usr/share/bach/waybar share/bach/waybar/widget.jsonc
   file usr/share/applications share/applications/bach-settings.desktop
@@ -58,8 +63,8 @@ puts_bach-login() {
 
 puts_bach-desktop() {
   local desktop=share/bach/desktop
-  file etc/xdg/bach $desktop/wm.kdl
-  [ "$system" = arch ] || sed -i 's|/usr/lib/mate-polkit/|/usr/libexec/|' "$to/etc/xdg/bach/wm.kdl"
+  file etc/xdg/bach share/bach/templates/wm.kdl
+  names_the_password_window "$to/etc/xdg/bach/wm.kdl"
   file usr/share/bach/desktop $desktop/{bar.css,bar.jsonc,fuzzel.ini,kitty.conf,mako.conf,wallpaper.jpg}
   file usr/share/bach/desktop/wallpapers $desktop/wallpapers/*
   install -Dm755 $desktop/{keys,own-kitty-conf,themed} -t "$to/usr/share/bach/desktop"

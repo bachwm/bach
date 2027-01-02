@@ -2495,10 +2495,12 @@ fn a_monitor_whose_pictures_come_over_too_slowly_is_named_with_the_line_that_hel
         stages: Some(Stages {
             drawn: 6_000,
             read: 900,
+            waited: 0,
             carried: 11_500,
             heard: 0,
             stretches: 20,
             slow: 5,
+            ahead: false,
         }),
         captured: false,
     }];
@@ -2509,12 +2511,17 @@ fn a_monitor_whose_pictures_come_over_too_slowly_is_named_with_the_line_that_hel
         "connector 93 of 0000:01:00.0 can run at half speed",
         "drawing-card \"0000:01:00.0\"",
     );
-    for screen in &mut status.screens {
-        screen.stages = screen.stages.map(|stages| Stages { slow: 4, ..stages });
+    for (slow, said) in [
+        (4, "too slow in 4 of 20 stretches"),
+        (0, "was not too slow"),
+    ] {
+        for screen in &mut status.screens {
+            screen.stages = screen.stages.map(|stages| Stages { slow, ..stages });
+        }
+        fake.status = Some(Ok(status.clone()));
+        fake.finds("Graphics", Verdict::Fine, said, "");
+        fake.says_nothing_of("half speed");
     }
-    fake.status = Some(Ok(status));
-    fake.finds("Graphics", Verdict::Fine, "was not too slow", "");
-    fake.says_nothing_of("half speed");
 }
 
 #[test]

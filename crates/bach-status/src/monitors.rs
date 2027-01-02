@@ -18,23 +18,31 @@ pub const WHY_CAP: usize = 200;
 pub struct Stages {
     pub drawn: u32,
     pub read: u32,
+    pub waited: u32,
     pub carried: u32,
     pub heard: u32,
     pub stretches: u32,
     pub slow: u32,
+    pub ahead: bool,
 }
 
 impl Stages {
     fn told(&self) -> String {
         let ms = |micros: u32| format!("{}.{} ms", micros / 1000, micros % 1000 / 100);
         format!(
-            ", a picture takes {} to draw and read out, {} to take in and {} to carry over, Bach hears {} late that it is shown, {} of {} stretches of 120 pictures were slow",
+            ", a picture takes {} to draw and read out, {} to take in and {} to carry over after a wait of {}, Bach hears {} late that it is shown, {} of {} stretches of 120 pictures were slow{}",
             ms(self.drawn),
             ms(self.read),
             ms(self.carried),
+            ms(self.waited),
             ms(self.heard),
             self.slow,
-            self.stretches
+            self.stretches,
+            if self.ahead {
+                ", drawn one picture ahead"
+            } else {
+                ""
+            }
         )
     }
 }

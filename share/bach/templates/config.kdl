@@ -3,9 +3,10 @@
 //
 // HOW TO USE THIS FILE
 //
-//   Copy it to ~/.config/bach/config.kdl and change what you like.
-//   Save it, and Bach reads it at once. You need not log in again, except
-//   where the text says so.
+//   `bachctl config init` puts a copy of it into ~/.config/bach, beside one of
+//   each other settings file. Change what you like in yours and save it, and
+//   Bach reads it at once. You need not log in again, except where the text
+//   says so.
 //
 //   Lines that begin with two slashes, like this one, are only text.
 //

@@ -252,7 +252,9 @@ C5. How it looks
 C6. The bar and a launcher
     Do:     `waybar &`, then `fuzzel`.
     Expect: no window lies under the bar, its buttons change the workspace,
-            and the launcher opens where you are.
+            and the launcher opens where you are. With `focus click` in wm.kdl
+            and two monitors it opens on the one where the mouse is, also when
+            you clicked nothing there, and so does the app you start with it.
     Do:     the same with Bach's own modules for waybar. For the settings
             share/bach/desktop/bar.jsonc is an example, and `echo $BACH_MAP`
             says where the module is.
@@ -347,7 +349,7 @@ C14. The doctor
 
 C15. The keys for volume at the lock
     Needs `wpctl`, which comes with WirePlumber.
-    Do:     copy the lines for volume of share/bach/desktop/wm.kdl into a
+    Do:     copy the lines for volume of share/bach/templates/wm.kdl into a
             block `keys { }` of yours and save. Play music, lock, and press
             the keys, also once the screens are dark.
     Expect: the sound changes, and the password field stays empty.
