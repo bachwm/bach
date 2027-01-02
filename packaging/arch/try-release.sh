@@ -29,10 +29,10 @@ is_ready() {
 }
 
 is_released() {
-  local commit version folder=/tmp/release
+  local commit version shot folder=/tmp/release
   version=$(pacman --query --info --file /packages/bach-[0-9]*-x86_64.pkg.tar.zst | sed -n 's/^Version *: \(.*\)-[0-9]*$/\1/p')
   mkdir "$folder"
-  ln -s /packages/*.tar.* "$folder"
+  ln -s /packages/*.{tar.*,sha256} "$folder"
   gpg --batch --quiet --passphrase '' --quick-generate-key 'A trial <trial@example.invalid>' ed25519 sign never
   git config --global --add safe.directory /git
   git clone --quiet --bare /git /tmp/git
@@ -47,6 +47,11 @@ is_released() {
   is_refused "comes from another build" /recipe/release.sh "$folder" trial@example.invalid
   rm "$folder"/bach-desktop-*
   ln -s /packages/bach-desktop-* "$folder"
+  shot=$(ls "$folder"/bach-shot-*.tar.gz)
+  rm "$shot"
+  touch "$shot"
+  is_refused "not as bach-shot.sh left them" /recipe/release.sh "$folder" trial@example.invalid
+  ln --symbolic --force "/packages/${shot##*/}" "$shot"
   /recipe/release.sh "$folder" trial@example.invalid
   grep -q '^- ' "$folder/notes.md" || fails "the notes of the release are empty"
   mv "$folder/repository" /srv/good

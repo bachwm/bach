@@ -57,4 +57,4 @@ makepkg --syncdeps
 
 While Bach runs, `pacman` refuses to remove it, and refuses an update that takes away a library that the running session still needs. It changes nothing then and says to log out first. Every other update goes through.
 
-`bach-login` is installed the same way, `bach-desktop` together with both and with `bach-shot`, which `packaging/arch/bach-shot.sh ~/bach-packages` builds. `bach-login` turns nothing on; `sudo bachctl login setup gui` does. While Bach's login is in use, `pacman` refuses to remove `bach`.
+`bach-login` is installed the same way, `bach-desktop` together with both and with `bach-shot`, which `packaging/arch/bach-shot.sh ~/bach-packages` builds when it is run in the checkout of Bach. `bach-login` turns nothing on; `sudo bachctl login setup gui` does. While Bach's login is in use, `pacman` refuses to remove `bach`.

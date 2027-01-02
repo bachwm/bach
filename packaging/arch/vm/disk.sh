@@ -72,7 +72,9 @@ for name in bach cursor; do
   chown -R builder "/build/$name"
   (cd "/build/$name" && runuser -u builder -- makepkg --nodeps >/dev/null 2>&1)
 done
-install -Dm644 -t /srv/packages "${built[@]}" "${shot[@]}" /build/*/*.pkg.tar.zst
+install -Dm644 -t /srv/ours "${built[@]}" "${shot[@]}"
+install -Dm644 -t /srv/next /build/bach/*.pkg.tar.zst
+install -Dm644 -t /srv/cursor /build/cursor/*.pkg.tar.zst
 userdel --remove builder
 
 useradd --create-home --groups wheel tester

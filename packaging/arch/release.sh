@@ -107,7 +107,10 @@ done
 what='package bach-shot'
 shot=$(only_one "$folder"/bach-shot-[0-9]*.pkg.tar.zst)
 its_version=$(told_of "$shot" pkgver)
-cp "$shot" "$folder/bach-shot-${its_version%-*}.tar.gz" "$source" "$libraries" "$work/repository"
+its_version=${its_version%-*}
+(cd "$folder" && sha256sum --check --quiet "bach-shot-$its_version.sha256") ||
+  fails "bach-shot $its_version and its source are not as bach-shot.sh left them"
+cp "$shot" "$folder/bach-shot-$its_version.tar.gz" "$source" "$libraries" "$work/repository"
 for file in "$work"/repository/*; do signs "$file"; done
 lists "$work/repository"
 gpg --armor --export "$key" >"$work/repository/bach.asc"

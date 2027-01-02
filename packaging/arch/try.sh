@@ -53,7 +53,7 @@ builds() {
   echo 'Defaults env_keep += "https_proxy HTTPS_PROXY no_proxy NO_PROXY"' >>/etc/sudoers.d/builder
   sudo -u builder env "${kept[@]}" makepkg --syncdeps --noconfirm
   sudo -u builder env "${kept[@]}" /recipe/bach-shot.sh /build
-  install -m644 -t /packages ./*.pkg.tar.zst ./bach-shot-*.tar.gz
+  install -m644 -t /packages ./*.pkg.tar.zst ./bach-shot-*.{tar.gz,sha256}
   local name built
   for name in "${packages[@]}"; do
     built=$(file_of "$name")
@@ -89,7 +89,9 @@ is_whole() {
     return
   fi
   [ "$1" != bach ] || [ -s "$licences/ICONS.md" ] || fails "the licences lack ICONS.md"
-  for text in BUILT-IN.txt RUST.html; do
+  local texts=(BUILT-IN.txt RUST.html)
+  [ "$1" = bach-shot ] || texts+=(LICENSE LICENSE-MIT)
+  for text in "${texts[@]}"; do
     [ -s "$licences/$text" ] || fails "the licences lack $text"
   done
   [ "$1" != bach-shot ] || return 0

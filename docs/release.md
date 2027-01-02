@@ -69,14 +69,22 @@ The computer needs `podman` or `docker`, QEMU (`qemu-system-x86_64` and `qemu-im
 
 ```bash
 cd ~/bach-0.4.0
-mv repository repository-before
+mv --no-target-directory repository repository-with-0.1.0
 rm bach-shot-*
 ~/projects/bach/packaging/arch/bach-shot.sh . 0.2.0
 ~/projects/bach/packaging/arch/release.sh . 'Bach packages'
-gh release upload v0.4.0 --repo bachwm/bach --clobber repository/{bach-shot-*,bach.db*,bach.files*}
 ```
 
-Before the last line, install the package on your own computer and try it. While the files go up, which takes some seconds, `pacman` may refuse the list. `packaging/arch/bach-shot.version` gets the new number with the next version of Bach.
+`repository-with-0.1.0` carries the version of `bach-shot` that goes, so each keeps a folder of its own. Install the new package on your own computer and try it. Then give it out, and take the old one away, so that nobody who downloads every file gets two:
+
+```bash
+gh release upload v0.4.0 --repo bachwm/bach --clobber repository/{bach-shot-*,bach.db*,bach.files*}
+for old in repository-with-0.1.0/bach-shot-*; do
+  gh release delete-asset v0.4.0 "${old##*/}" --repo bachwm/bach --yes
+done
+```
+
+While the files go up, which takes some seconds, `pacman` may refuse the list. `packaging/arch/bach-shot.version` gets the new number with the next version of Bach.
 
 ## What a person does who gets the files
 
@@ -102,7 +110,7 @@ Then they log out, choose "Bach" at the login screen, and have the desktop. `sud
 
 ## Going back one version
 
-In the folder of the version before, the line with `sed` and the last line again, all packages of Bach together. When Bach then says that a line of a settings file cannot be used, that line came with the newer version. Bach starts without it, and nothing in the file is changed.
+In the folder of the version before, the line with `sed` and the last line again, all packages of Bach together. Older versions have no package of `bach-shot`: leave `shot-,` out of the line for them. When Bach then says that a line of a settings file cannot be used, that line came with the newer version. Bach starts without it, and nothing in the file is changed.
 
 ## Updating Bach through pacman
 
