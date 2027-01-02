@@ -351,6 +351,41 @@ impl Leaving {
     }
 }
 
+#[derive(Debug, Default)]
+pub struct Resetting {
+    crtcs: Vec<u32>,
+}
+
+impl Resetting {
+    pub fn begins(&mut self, frames: &mut Frames, lit: Vec<u32>) -> Result<Dark, String> {
+        for crtc in &lit {
+            frames.light(*crtc)?;
+            frames.submitted(*crtc);
+            frames.switched_off(*crtc);
+        }
+        self.crtcs = lit;
+        Ok(if self.crtcs.is_empty() {
+            Dark::Now
+        } else {
+            Dark::Later
+        })
+    }
+
+    pub fn ends_with(&mut self, crtc: u32) -> bool {
+        let before = self.crtcs.len();
+        self.crtcs.retain(|other| *other != crtc);
+        self.crtcs.is_empty() && before > 0
+    }
+
+    pub fn waits_for(&self, crtc: u32) -> bool {
+        self.crtcs.contains(&crtc)
+    }
+
+    pub fn clear(&mut self) {
+        self.crtcs.clear();
+    }
+}
+
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct Cover {
     pub lock: Option<u64>,
@@ -510,6 +545,21 @@ mod tests {
 
     fn overdue(start: Instant) -> Instant {
         start + DEADLINE + Duration::from_millis(1)
+    }
+
+    #[test]
+    fn a_reset_ends_when_all_that_was_lit_has_said_that_it_is_dark() {
+        let (mut resetting, mut frames) = (Resetting::default(), Frames::default());
+        assert_eq!(resetting.begins(&mut frames, vec![]), Ok(Dark::Now));
+        assert!(!resetting.ends_with(41));
+        let lit = vec![41, 42];
+        assert_eq!(resetting.begins(&mut frames, lit), Ok(Dark::Later));
+        assert!(frames.light(41).is_err() && resetting.waits_for(41));
+        assert_eq!(frames.completed(41), Completion::Stale);
+        assert!(!resetting.ends_with(41) && !resetting.ends_with(41));
+        assert_eq!(frames.light(41), Ok(()));
+        assert_eq!(frames.completed(42), Completion::Stale);
+        assert!(resetting.ends_with(42) && !resetting.ends_with(42));
     }
 
     #[test]

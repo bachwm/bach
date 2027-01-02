@@ -499,6 +499,35 @@ impl Wiring {
     }
 }
 
+pub fn everything_dark(
+    fd: &DrmDeviceFd,
+    lit: &[crtc::Handle],
+    connectors: &[connector::Handle],
+) -> Result<AtomicModeReq, String> {
+    let needed = |names: &Names, name| must(names, name).map_err(|e| e.to_string());
+    let mut request = AtomicModeReq::new();
+    for connector in connectors {
+        let bound = needed(&named(fd, *connector)?, "CRTC_ID")?;
+        request.add_property(*connector, bound, property::Value::CRTC(None));
+    }
+    let planes = fd
+        .plane_handles()
+        .map_err(|e| format!("cannot read the planes of the display: {e}"))?;
+    for plane in planes {
+        let names = named(fd, plane)?;
+        let (bound, shows) = (needed(&names, "CRTC_ID")?, needed(&names, "FB_ID")?);
+        request.add_property(plane, bound, property::Value::CRTC(None));
+        request.add_property(plane, shows, property::Value::Framebuffer(None));
+    }
+    for crtc in lit {
+        let names = named(fd, *crtc)?;
+        let (active, mode) = (needed(&names, "ACTIVE")?, needed(&names, "MODE_ID")?);
+        request.add_property(*crtc, active, property::Value::Boolean(false));
+        request.add_property(*crtc, mode, property::Value::Unknown(0));
+    }
+    Ok(request)
+}
+
 type Names = Vec<(Vec<u8>, property::Handle)>;
 
 fn named<T: ResourceHandle + std::fmt::Debug>(fd: &DrmDeviceFd, of: T) -> Result<Names, String> {
