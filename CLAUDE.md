@@ -33,7 +33,7 @@ This file is a map, the rules and the commands, and stays under 2,500 words (ADR
 - `bach-wm`: the program. It speaks Bach's own protocol `bach-wm-v1` (`crates/bach-core/protocol/bach-wm-v1.xml`), starts programs and answers `bach-wm msg`. Its second program, `bach-wm-autoname`, names workspaces after their apps.
 
 **Lock and login**
-- `bach-guard`: checks passwords through PAM and is the only one that can tell Bach to open a lock whose program speaks `guarded 1`, as ours does. A `plain` lock program opens its lock itself. It is also the text login and the guard of the drawn login.
+- `bach-guard`: checks passwords through PAM and is the only one that can tell Bach to open a lock that Bach started. A lock program run by hand, or by itself with `lock none`, opens its lock itself. It is also the text login and the guard of the drawn login.
 - `bach-lock`: the lock screen and, as a second program, the login screen `bach-login`. It speaks `guarded 1` or `login 1` like any other such program and has no other way to talk to Bach.
 - `bach-secret`: the one buffer in which a password is held.
 

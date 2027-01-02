@@ -159,6 +159,7 @@ pub(super) fn into_memory(bach: &Path, part: Part, first_problem: bool) -> Resul
         login::goes_along(&mut memory, bach)?;
     } else {
         memory.takes(bach, "bach")?;
+        memory.takes(&bach.with_file_name("bach-guard"), "bach-guard")?;
         memory.takes(&bach.with_file_name("bachctl"), "bachctl")?;
     }
     if part == Part::Announced {

@@ -2961,8 +2961,8 @@ replace = """if self.away {"""
 name = "a guarded lock program opens the session by itself"
 file = "crates/bach-model/src/locker.rs"
 caught_by = "scenarios"
-find = """if alive == run && who.contract() == Contract::Plain"""
-replace = """if alive == run && who.contract() != Contract::Plain || alive == run"""
+find = """if alive == run && !who.has_a_guard()"""
+replace = """if alive == run"""
 
 [[bug]]
 name = "a lock program that was never given the lock opens the session"
@@ -2970,11 +2970,11 @@ file = "crates/bach-model/src/locker.rs"
 caught_by = "random"
 find = """
                 self.standing,
-                Standing::Held { run: alive, who }
+                Standing::Held { run: alive, who } if alive == run && !who.has_a_guard()
 """
 replace = """
                 self.alive(),
-                Some((alive, who))
+                Some((alive, who)) if alive == run && !who.has_a_guard()
 """
 
 [[bug]]
@@ -3040,13 +3040,6 @@ replace = """
 """
 
 [[bug]]
-name = "Bach's own lock stands in for a plain program that does not allow it"
-file = "crates/bach-model/src/locker.rs"
-caught_by = "scenarios"
-find = """self.contract() != Some(Contract::Plain) || self.fallback"""
-replace = """self.contract() != Some(Contract::Plain) || self.fallback || self.restarts > 0"""
-
-[[bug]]
 name = "the last start goes to the lock program that keeps failing"
 file = "crates/bach-model/src/locker.rs"
 caught_by = "scenarios"
@@ -3068,25 +3061,18 @@ find = """.get(self.used)"""
 replace = """.get(self.used.min(1))"""
 
 [[bug]]
-name = "a plain lock program runs on through a sleep"
+name = "a lock program taken by hand runs on through a sleep"
 file = "crates/bach-model/src/locker.rs"
 caught_by = "scenarios"
-find = """if who.contract() == Contract::Guarded && !self.heard {"""
+find = """if who.has_a_guard() && !self.heard {"""
 replace = """if !self.heard {"""
 
 [[bug]]
 name = "what was typed at a guarded lock before a sleep is still there after it"
 file = "crates/bach-model/src/locker.rs"
 caught_by = "scenarios"
-find = """if who.contract() == Contract::Guarded && !self.heard {"""
-replace = """if who.contract() == Contract::Guarded {"""
-
-[[bug]]
-name = "a plain lock program is started while the machine goes to sleep"
-file = "crates/bach-model/src/locker.rs"
-caught_by = "scenarios"
-find = """self.asleep && (start != Start::First || who.contract() == Contract::Plain)"""
-replace = """self.asleep && start != Start::First"""
+find = """if who.has_a_guard() && !self.heard {"""
+replace = """if who.has_a_guard() {"""
 
 [[bug]]
 name = "a lock program that never asks for the lock may take twice as long"
@@ -3184,11 +3170,11 @@ replace = """
 """
 
 [[bug]]
-name = "a lock program that does not fit spoils another one of the same contract"
+name = "a lock program that does not fit spoils another one"
 file = "crates/bach-model/src/locker.rs"
 caught_by = "random"
 find = """if named.rules.program.as_ref() == Some(program) {"""
-replace = """if named.rules.contract() == Some(program.contract) {"""
+replace = """if named.rules.program.is_some() {"""
 
 [[bug]]
 name = "a lock program that saved settings name again counts as one that fits"
@@ -3205,22 +3191,24 @@ find = """let known = [&self.configured, &self.kept].into_iter().flatten();"""
 replace = """let known = [&self.configured, &None].into_iter().flatten();"""
 
 [[bug]]
-name = "saved settings blame a lock program for another one of the same contract"
+name = "saved settings blame a lock program for another one"
 file = "crates/bach-model/src/locker.rs"
 caught_by = "scenarios"
 find = """known.filter(|known| known.rules.program == rules.program);"""
-replace = """known.filter(|known| known.rules.contract() == rules.contract());"""
+replace = """known.filter(|known| known.rules.program.is_some() == rules.program.is_some());"""
 
 [[bug]]
-name = "what the last lock found out about a plain program outlives the opening"
+name = "what a lock found out about a program outlives the opening although no settings name it"
 file = "crates/bach-model/src/locker.rs"
 caught_by = "random"
 find = """
         self.kept = None;
-        let plain = self.configured.as_mut();
+        acts
+    }
 """
 replace = """
-        let plain = self.configured.as_mut();
+        acts
+    }
 """
 
 [[bug]]
@@ -3252,8 +3240,8 @@ replace = """
 name = "a lock program that went at a sleep is started again before the machine sleeps"
 file = "crates/bach-model/src/locker.rs"
 caught_by = "random"
-find = """self.asleep && (start != Start::First || who.contract() == Contract::Plain)"""
-replace = """self.asleep && who.contract() == Contract::Plain"""
+find = """self.asleep && start != Start::First"""
+replace = """self.asleep && start == Start::Taken"""
 
 [[bug]]
 name = "Bach's own lock is started although it went away during the pause"
@@ -3313,8 +3301,8 @@ replace = """Ok(self.begin(by_hand, Start::First, now))"""
 name = "a lock taken by hand goes to the program of the settings"
 file = "crates/bach-model/src/locker.rs"
 caught_by = "random"
-find = """let who = by_hand.map(Who::ByHand).or_else(|| self.choice(start));"""
-replace = """let who = self.choice(start).or_else(|| by_hand.map(Who::ByHand));"""
+find = """let who = if by_hand {"""
+replace = """let who = if by_hand && self.choice(start).is_none() {"""
 
 [[bug]]
 name = "Bach's own lock that did not start once never comes again"
@@ -3324,18 +3312,18 @@ find = """self.own = true;"""
 replace = """self.own |= false;"""
 
 [[bug]]
-name = "a plain lock program that did not start once is not started at the next lock"
+name = "the opening forgets that a lock program does not fit"
 file = "crates/bach-model/src/locker.rs"
 caught_by = "scenarios"
-find = """plain.fits = true;"""
-replace = """plain.fits |= false;"""
-
-[[bug]]
-name = "the opening forgets that a guarded lock program does not fit"
-file = "crates/bach-model/src/locker.rs"
-caught_by = "scenarios"
-find = """plain.filter(|named| named.rules.contract() == Some(Contract::Plain))"""
-replace = """plain.filter(|named| named.rules.contract() == Some(Contract::Plain) || !named.fits)"""
+find = """
+        self.guard_checks = true;
+        self.kept = None;
+"""
+replace = """
+        self.guard_checks = true;
+        self.note_the_kept(true);
+        self.kept = None;
+"""
 
 [[bug]]
 name = "Bach's own lock stands in although its guard cannot start"
@@ -3383,15 +3371,15 @@ replace = """
 name = "Bach's own lock cannot be brought in when the settings name no lock program"
 file = "crates/bach-model/src/locker.rs"
 caught_by = "scenarios"
-find = """by_hand.is_none() && self.configured.is_none() && !self.own_works()"""
-replace = """by_hand.is_none() && self.configured.is_none()"""
+find = """!by_hand && self.configured.is_none() && !self.own_works()"""
+replace = """!by_hand && self.configured.is_none()"""
 
 [[bug]]
 name = "a lock is taken although nobody can be started for it"
 file = "crates/bach-model/src/locker.rs"
 caught_by = "scenarios"
-find = """by_hand.is_none() && self.configured.is_none() && !self.own_works()"""
-replace = """by_hand.is_none() && self.configured.is_none() && !self.own_works() && self.away"""
+find = """!by_hand && self.configured.is_none() && !self.own_works()"""
+replace = """!by_hand && self.configured.is_none() && !self.own_works() && self.away"""
 
 [[bug]]
 name = "the program of the next lock is told as if the failures of this one counted"
@@ -3418,15 +3406,15 @@ replace = """Who::Own => {}"""
 name = "a lock program that has the lock after all is still thought not to fit"
 file = "crates/bach-model/src/locker.rs"
 caught_by = "scenarios"
-find = """Who::Named(_) => self.note_the_kept(true),"""
-replace = """Who::Named(_) => {}"""
+find = """Who::Named => self.note_the_kept(true),"""
+replace = """Who::Named => {}"""
 
 [[bug]]
 name = "a lock program run by hand vouches for the one of the settings"
 file = "crates/bach-model/src/locker.rs"
 caught_by = "scenarios"
-find = """Who::ByHand(_) => {}"""
-replace = """Who::ByHand(_) => self.note_the_kept(true),"""
+find = """Who::ByHand => {}"""
+replace = """Who::ByHand => self.note_the_kept(true),"""
 
 [[bug]]
 name = "a guard that runs after all is still thought not to start"
@@ -3511,8 +3499,13 @@ replace = """
 name = "Bach's own lock that the settings name is not started again when it did not start once"
 file = "crates/bach-model/src/locker.rs"
 caught_by = "scenarios"
-find = """kept.map(|kept| kept.rules.contract().map_or(Who::Own, Who::Named))"""
-replace = """kept.and_then(|kept| kept.rules.contract().map(Who::Named))"""
+find = """
+        kept.map(|kept| match kept.rules.program {
+            Some(_) => Who::Named,
+            None => Who::Own,
+        })"""
+replace = """
+        kept.and_then(|kept| kept.rules.program.as_ref().map(|_| Who::Named))"""
 
 [[bug]]
 name = "a window moved while it grows open shows its content at full size at once"

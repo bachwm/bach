@@ -268,7 +268,7 @@ impl Restless {
         let before = self.holder();
         let hears = |program: &Program| match program.by {
             By::Guarded { .. } => program.shield.was_typed_to,
-            By::Bach(_) | By::Hand(_) => true,
+            By::Hand(_) => true,
             By::Itself => false,
         };
         let ends = before.filter(|_| self.program.as_ref().is_some_and(hears));
@@ -362,7 +362,7 @@ impl Restless {
             hired.ends();
         }
         let index = match program.by {
-            By::Bach(index) | By::Guarded { index, .. } => Some(index),
+            By::Guarded { index, .. } => Some(index),
             By::Hand(_) | By::Itself => None,
         };
         drop(program);
@@ -524,7 +524,6 @@ impl Restless {
     pub(super) fn opens(&mut self) {
         self.lets_go();
         let how = match self.program.as_ref().unwrap().by {
-            By::Bach(_) => "plain",
             By::Hand(_) => "by hand",
             By::Guarded { .. } => "guarded",
             By::Itself => "itself",

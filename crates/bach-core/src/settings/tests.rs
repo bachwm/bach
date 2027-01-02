@@ -282,6 +282,54 @@ fn a_deleted_file_means_the_built_in_settings_even_when_a_copy_is_kept() {
     assert_eq!(loaded.settings, Settings::default());
 }
 
+const PLAIN: [&str; 3] = [
+    "version 1\ngrace-period-ms 4500\nlock {\n    program \"my-lock\"\n    contract \"plain\"\n}\n",
+    "version 1\ngrace-period-ms 4500\nlock {\n    program \"my-lock\"\n    contract \"plain\"\n    fallback yes\n}\n",
+    "version 1\ngrace-period-ms 4500\nlock {\n    program \"my-lock\"\n    contract \"plain\"\n}\nmouse {\n",
+];
+
+#[test]
+fn a_start_with_a_plain_lock_program_begins_no_session_and_names_the_line() {
+    for text in PLAIN {
+        let home = Home::new();
+        home.accept("version 1\ngrace-period-ms 4000\n");
+        home.write(text);
+        let loaded = load(&home.paths, false);
+        let why = loaded.no_session.unwrap();
+        let line = format!("{}:5:", home.file().display());
+        assert!(why.starts_with(&line), "{why}");
+        assert!(loaded.layouts.is_none() && loaded.changes.is_none());
+        assert_eq!(loaded.settings, Settings::default());
+        assert_eq!(loaded.accepted, None);
+        assert_eq!(load(&home.paths, true).no_session, None);
+    }
+}
+
+#[test]
+fn a_start_with_a_plain_lock_program_in_the_kept_copy_begins_no_session_either() {
+    for text in PLAIN {
+        let home = Home::new();
+        home.accept("version 1\n");
+        keep(&home.paths, text.as_bytes()).unwrap();
+        home.write("version 1\ngrace-period-ms soon\n");
+        let why = load(&home.paths, false).no_session.unwrap();
+        let line = "the copy of the last settings that worked:5:";
+        assert!(why.starts_with(line), "{why}");
+        home.write("version 1\n");
+        assert_eq!(load(&home.paths, false).no_session, None);
+    }
+}
+
+#[test]
+fn a_file_from_before_with_a_guarded_lock_program_starts_as_it_did() {
+    let home = Home::new();
+    let text = PLAIN[0].replace("plain", "guarded 1");
+    let loaded = home.accept(&text);
+    assert_eq!(loaded.no_session, None);
+    let program = loaded.settings.lock.block().unwrap().program.as_ref();
+    assert_eq!(program.unwrap().program, "my-lock");
+}
+
 #[test]
 fn safe_mode_reads_neither_the_file_nor_the_kept_copy_and_changes_neither() {
     let home = Home::new();
@@ -765,6 +813,7 @@ fn settings_that_come_too_late_are_not_used_and_not_kept() {
         || {
             std::thread::sleep(Duration::from_millis(300));
             Loaded {
+                no_session: None,
                 settings: Settings {
                     grace_period_ms: Some(1),
                     ..Settings::default()
@@ -807,6 +856,7 @@ fn settings_that_come_in_time_are_kept_once() {
     let (say, said) = mpsc::channel();
     let loaded = start_with(
         || Loaded {
+            no_session: None,
             settings: Settings {
                 grace_period_ms: Some(1),
                 ..Settings::default()
@@ -835,6 +885,7 @@ fn settings_that_come_in_time_are_kept_once() {
 
 fn accepted(bytes: &[u8]) -> Loaded {
     Loaded {
+        no_session: None,
         settings: Settings {
             grace_period_ms: Some(1),
             ..Settings::default()
@@ -1375,8 +1426,6 @@ fn the_black_box_is_told_which_settings_were_used_where_they_came_from_and_why()
                 program: "private-lock".to_string(),
                 args: vec!["--private-flag".to_string()],
             }),
-            contract: bach_config::LockContract::Plain,
-            fallback: false,
             key: bach_config::LOCK_KEY,
             after_minutes: None,
             held_off_by: Some(bach_config::HeldOffBy::Nothing),

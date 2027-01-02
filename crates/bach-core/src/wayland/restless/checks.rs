@@ -141,7 +141,6 @@ impl Restless {
         program.shield.hears(server);
         assert_eq!(program.shield.struck, [(A, DOWN), (A, UP)]);
         let kind = match program.by {
-            By::Bach(_) => "HEARS plain",
             By::Hand(_) => "HEARS by hand",
             By::Guarded { .. } => "HEARS guarded",
             By::Itself => "HEARS itself",

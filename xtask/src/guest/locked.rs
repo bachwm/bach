@@ -28,7 +28,6 @@ const LEFT: &str = "272";
 const RIGHT: &str = "273";
 const NO_PROGRAM: &str = "/run/bach-vm-no-such-lock";
 pub const NO_LOCK: &str = "version 1\nwindow-manager none\nlock none\n";
-const PLAIN: &str = "plain";
 pub const RESTARTS: usize = 2;
 pub const READY: &str =
     "lock: open; 5 minutes without use, Ctrl+Alt+Shift+l or `bachctl lock` locks it with `";
@@ -65,7 +64,7 @@ pub const LOCK_KEY: [&str; 4] = ["29", "56", "42", "38"];
 const RETURN: &str = "28 ";
 const STARTS: &str = "starting the lock program";
 const SEAT_ACTIVE: &str = "session: active";
-const RECORDED: [&str; 13] = [
+const RECORDED: [&str; 14] = [
     "the session is locked: `bachctl lock` asked for it",
     "the session is locked: the lock key was pressed",
     STARTS,
@@ -73,30 +72,33 @@ const RECORDED: [&str; 13] = [
     "the lock program has the lock",
     "a program asked for the lock and was refused",
     "the emergency key starts the lock program anew",
-    "the lock program closed its connection: the session stays locked",
+    "the lock program closed its line to Bach: the session stays locked",
     "how the lock program ended: ",
     "the lock program is started again in 1 s",
     "no start of the lock program is left",
     "`bachctl lock take` asked for the lock program anew",
-    "the lock program opened the session",
+    "the password was right: the guard opened the session",
+    VOID,
 ];
+const VOID: &str = "the password was right, but the display was not Bach's own";
 
 pub fn locked(bach: &Path, first_problem: bool) -> Result<Vec<String>, String> {
     make(Path::new(FOLDER))?;
-    let mut problems = kept(bach)?;
-    if first_problem && !problems.is_empty() {
-        return Ok(problems);
-    }
-    problems.extend(missing(bach)?);
-    if first_problem && !problems.is_empty() {
-        return Ok(problems);
-    }
-    problems.extend(by_hand(bach)?);
-    if first_problem && !problems.is_empty() {
-        return Ok(problems);
-    }
     super::guarded::knows_one_password()?;
-    problems.extend(super::guarded::guarded(bach)?);
+    let alone = &super::guarded::without_our_lock(bach)?;
+    let mut problems = kept(alone)?;
+    if first_problem && !problems.is_empty() {
+        return Ok(problems);
+    }
+    problems.extend(missing(alone)?);
+    if first_problem && !problems.is_empty() {
+        return Ok(problems);
+    }
+    problems.extend(by_hand(alone)?);
+    if first_problem && !problems.is_empty() {
+        return Ok(problems);
+    }
+    problems.extend(super::guarded::guarded(alone)?);
     if first_problem && !problems.is_empty() {
         return Ok(problems);
     }
@@ -136,13 +138,14 @@ pub fn settings_of(lock: &str) -> String {
 pub fn with_the_test_program() -> Result<String, String> {
     let words = the_test_program()?;
     let words: Vec<&str> = words.iter().map(String::as_str).collect();
-    Ok(settings_with(&words, PLAIN, RESTARTS))
+    Ok(settings_with(&words, guarded::CONTRACT, RESTARTS))
 }
 
 fn with_the_consoles_closed() -> Result<String, String> {
     let words = words_of_the_test_program()?;
     Ok(settings_of(&format!(
-        "    program {words}\n    contract \"{PLAIN}\"\n    restarts {RESTARTS}\n{CONSOLES_CLOSED}"
+        "    program {words}\n    contract \"{}\"\n    restarts {RESTARTS}\n{CONSOLES_CLOSED}",
+        guarded::CONTRACT
     )))
 }
 
@@ -478,18 +481,18 @@ pub fn never_two_at_once() -> Result<(), String> {
     }
 }
 
-fn starts_recorded() -> Result<usize, String> {
+fn recorded(words: &str) -> Result<usize, String> {
     let recording = fs::read_to_string(BLACK_BOX)
         .map_err(|e| format!("cannot read the black box {BLACK_BOX}: {e}"))?;
-    Ok(recording.matches(STARTS).count())
+    Ok(recording.matches(words).count())
 }
 
-fn started_since(before: usize, when: &str) -> Result<(), String> {
+fn recorded_since(before: usize, words: &str, when: &str) -> Result<(), String> {
     let started = Instant::now();
-    while starts_recorded()? <= before {
+    while recorded(words)? <= before {
         if started.elapsed() > HEARD_WITHIN {
             return Err(format!(
-                "{when}: Bach recorded no new start of its lock program within {} s",
+                "{when}: Bach did not record {words:?} within {} s",
                 HEARD_WITHIN.as_secs()
             ));
         }
@@ -627,18 +630,17 @@ fn given_up(bach: &Path, keyboard: &mut Keyboard, before: &[Drew]) -> Result<Vec
     )
 }
 
-fn stays_locked_while_away(bach: &Path, running: u32) -> Result<u32, String> {
-    let when = "the lock program unlocked while another console was shown";
+fn stays_locked_while_away(bach: &Path, running: u32) -> Result<(), String> {
+    let when = "the right password came while another console was shown";
     let home = active_vt()?;
     switch(home.saturating_add(1))?;
-    let next = seat_given_up(bach)
+    let void = seat_given_up(bach)
         .and_then(|()| unlocks())
-        .and_then(|()| held(bach, Some(running), RESTARTS - 1, when));
+        .and_then(|()| recorded_since(0, VOID, when));
     switch(home)?;
-    let next = next?;
+    void?;
     lock_shown(bach, HELD, 2, locker::PICTURES, &[], when)?;
-    still_held(bach, next, when)?;
-    Ok(next)
+    still_held(bach, running, when)
 }
 
 pub fn seat_given_up(bach: &Path) -> Result<(), String> {
@@ -775,10 +777,11 @@ fn lives(bach: &Path, child: &mut Child, last: &mut Option<u32>) -> Result<(), S
     refused(bach, &["lock", "take"], NOT_LOCKED)?;
     let fifth = locked_by_the_key(bach, &mut keyboard)?;
     drop(keyboard);
-    *last = Some(stays_locked_while_away(bach, fifth)?);
+    stays_locked_while_away(bach, fifth)?;
+    *last = Some(fifth);
     never_two_at_once()?;
     say(
-        "vm-guest: Bach locked the session, started its lock program again after each end, gave up when no restart was left, and only its lock program opened it",
+        "vm-guest: Bach locked the session, started its lock program again after each end, gave up when no restart was left, and only the right password opened it",
     );
     app.stop()
 }
@@ -809,7 +812,8 @@ fn missing(bach: &Path) -> Result<Vec<String>, String> {
     plug(&[(0, true), (1, false), (2, false)])?;
     forget_layouts()?;
     write_settings(&settings_of(&format!(
-        "    program \"{NO_PROGRAM}\"\n    contract \"{PLAIN}\"\n    restarts 1\n{CONSOLES_CLOSED}"
+        "    program \"{NO_PROGRAM}\"\n    contract \"{}\"\n    restarts 1\n{CONSOLES_CLOSED}",
+        guarded::CONTRACT
     )))?;
     let run = session(bach, MISSING_RUN, Ending::Signal("TERM"), NO_BUS, |child| {
         let mut app = App::start(child)?;
@@ -822,10 +826,10 @@ fn missing(bach: &Path) -> Result<Vec<String>, String> {
         let shown = lock_shown(bach, GAVE_UP, 1, 0, &[], when)?;
         consoles.are_closed(bach, when)?;
         another_is_refused(when)?;
-        let starts = starts_recorded()?;
+        let starts = recorded(STARTS)?;
         answered_with("lock take", &bachctl(bach, &["lock", "take"])?, TAKEN)?;
         let when = "`bachctl lock take` asked for a lock program that is not there";
-        started_since(starts, when)?;
+        recorded_since(starts, STARTS, when)?;
         let shown = lock_shown(bach, GAVE_UP, 1, 0, &shown, when)?;
         read_anew(bach, &with_the_consoles_closed()?)?;
         let shown = lock_shown(
@@ -1089,10 +1093,14 @@ mod tests {
 
     #[test]
     fn the_settings_that_name_a_lock_program_can_be_used() {
-        let text = settings_with(&["/bin/xtask", "wayland-lock", "--in", FOLDER], PLAIN, 2);
+        let text = settings_with(
+            &["/bin/xtask", "wayland-lock", "--in", FOLDER],
+            guarded::CONTRACT,
+            2,
+        );
         assert_eq!(
             text,
-            "version 1\nwindow-manager none\nkeyboard {\n    layout \"us,ru\"\n    options \"grp:alt_shift_toggle\"\n}\nlock {\n    program \"/bin/xtask\" \"wayland-lock\" \"--in\" \"/run/bach-vm-lock\"\n    contract \"plain\"\n    restarts 2\n}\n"
+            "version 1\nwindow-manager none\nkeyboard {\n    layout \"us,ru\"\n    options \"grp:alt_shift_toggle\"\n}\nlock {\n    program \"/bin/xtask\" \"wayland-lock\" \"--in\" \"/run/bach-vm-lock\"\n    contract \"guarded 1\"\n    restarts 2\n}\n"
         );
     }
 

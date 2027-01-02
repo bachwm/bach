@@ -432,17 +432,13 @@ version 1
     // your monitors are called. Without this line it is no. Example:
     /-show-on-login yes
 
-    // Another lock screen in place of Bach's own. Example:
-    /-program "hyprlock"
+    // Another lock screen in place of Bach's own, if it is made for Bach: it
+    // draws, and Bach checks the password. For one that checks the password
+    // itself, such as hyprlock or swaylock, write `lock none` in place of this
+    // block and start it with a key or an idle tool. Example:
+    /-program "my-lock"
 
-    // Needed with another program: who checks the password.
-    //   "plain"       the program does, as hyprlock and swaylock do
-    //   "guarded 1"   Bach does; for programs that are made for Bach
+    // Needed with another program: the version of Bach's rules that it knows.
     // Example:
-    /-contract "plain"
-
-    // Only with "plain". yes: Bach's own lock screen comes when the other
-    // program is missing or keeps crashing. Without this line it is no.
-    // Example:
-    /-fallback yes
+    /-contract "guarded 1"
 }
