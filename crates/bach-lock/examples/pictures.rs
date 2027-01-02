@@ -42,6 +42,7 @@ fn field(
         notes,
         more,
         turn: 0,
+        everywhere: false,
     })
 }
 

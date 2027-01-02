@@ -162,6 +162,7 @@ impl Talk {
             notes,
             more,
             turn: self.turn(now),
+            everywhere: self.uncovered,
         }
     }
 
@@ -208,7 +209,7 @@ mod tests {
     use bach_secret::Secret;
 
     use super::*;
-    use crate::look::Faces;
+    use crate::look::{Faces, Scene};
 
     const LAYOUT: &str = "en";
 
@@ -498,6 +499,25 @@ mod tests {
         assert_eq!(told.shows(), ["Checking", warning]);
         told.talk.is_uncovered(false);
         assert_eq!(told.shows(), ["Checking"]);
+    }
+
+    #[test]
+    fn the_warning_stands_on_every_screen_because_one_of_them_may_not_show_it() {
+        let mut told = Told::new();
+        let mut on_another_screen = || {
+            let field = told.talk.field(&told.entry, None, told.begun);
+            let scene = Scene {
+                clock: String::new(),
+                beside: String::new(),
+                date: String::new(),
+                login: None,
+                field: Some(field),
+            };
+            told.talk.is_uncovered(true);
+            scene.beside_the_pointer().field.is_some()
+        };
+        assert!(!on_another_screen());
+        assert!(on_another_screen());
     }
 
     #[test]

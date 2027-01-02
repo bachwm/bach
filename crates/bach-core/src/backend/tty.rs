@@ -2982,7 +2982,10 @@ impl State {
 
     fn warns_of_a_bare_monitor(&mut self, now: Instant) {
         let card = &self.card;
-        let lock = card.lock.number().filter(|_| card.seat_active);
+        let lock = card.lock.number();
+        if lock.is_some() && !card.seat_active {
+            return;
+        }
         let bare = lock.and_then(|lock| card.besides.iter().find(|beside| !beside.covers(lock)));
         let path = bare.map(|beside| beside.path.display().to_string());
         let Some(warns) = self.bare.is(path.is_some(), now) else {

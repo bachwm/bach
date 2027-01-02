@@ -167,11 +167,7 @@ impl Screens {
         let with_field = self
             .under_the_pointer
             .or_else(|| self.lit.keys().next().copied());
-        let others = Scene {
-            field: None,
-            login: None,
-            ..scene.clone()
-        };
+        let others = scene.beside_the_pointer();
         for (name, screen) in &mut self.lit {
             let scene = if with_field == Some(*name) {
                 scene
