@@ -62,6 +62,7 @@ impl Wm {
             .is_some_and(|(focus, stood)| focus == now && stands != stood);
         let wanted = self.settings.mouse_follows_focus && self.drag.is_none();
         if wanted && (leads.focus == Some(now) || moved) {
+            self.pointer_on = None;
             self.leads.to = window
                 .map(PointerTo::Window)
                 .or(output.map(PointerTo::Output));

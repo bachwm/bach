@@ -16,9 +16,9 @@ A launcher that names no screen opens on the one that `bach-wm` names, and that 
 ## Decision
 
 1. **With `focus click`, `bach-wm` names the screen that the person last moved the mouse to,** onto a window or onto a bare part. The focus and the keyboard stay where they are.
-2. **A key or `bach-wm msg` that changes the focus counts as newer.** From then on the screen in focus is named, until the person moves the mouse onto something else. This matters with `mouse-follows-focus no`; otherwise the mouse goes along anyway.
+2. **A key or `bach-wm msg` that changes the focus or brings the mouse along counts as newer, and so does a window dragged to another screen.** From then on the screen in focus is named, until the person moves the mouse onto something else.
 3. **While the monitor of that screen is gone,** the screen in focus is named.
-4. **A new window opens on that screen too and gets the keyboard,** also when an app opens it by itself. A dialog still goes to its parent, a window with a rule where the rule says, and a scratchpad to the screen in focus. A window that opens with `focus no`, or under a fullscreen window on that screen, leaves the focus where it is.
+4. **A new window opens on that screen too and gets the keyboard,** also when an app opens it by itself. A dialog still goes to its parent, a window whose rule names a place goes there and takes the focus along as before, and a scratchpad goes to the screen in focus. A window that opens there with `focus no`, or under a fullscreen window without such a rule, leaves the focus where it is.
 5. With `focus follows-mouse` nothing changes.
 
 This changes ADR 0231 and rule 6 of ADR 0254 and adds to rule 8 of ADR 0263.

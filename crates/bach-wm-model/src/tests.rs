@@ -759,6 +759,30 @@ fn a_window_that_opens_quietly_where_the_mouse_is_leaves_the_focus() {
 }
 
 #[test]
+fn without_focus_following_the_mouse_launchers_go_where_a_key_or_a_drag_takes_the_mouse() {
+    let mut wm = wm();
+    wm.settings.focus_follows_mouse = false;
+    add_output(&mut wm, 2, RIGHT_SCREEN);
+    open(&mut wm, 1);
+    open(&mut wm, 2);
+    wm.pointer_arrived(o(2));
+    assert_eq!(round(&mut wm).0.default_output, Some(o(2)));
+    wm.act(Action::Move(Dir::Left));
+    let (manage, render) = round(&mut wm);
+    assert_eq!(render.pointer, Some(PointerTo::Window(w(2))));
+    assert_eq!(manage.default_output, Some(o(1)));
+    wm.pointer_entered(Some(w(2)));
+    wm.pointer_moved();
+    wm.drag_wanted(Drag::Move);
+    round(&mut wm);
+    wm.drag_at(RIGHT_SCREEN.x + 100, 300);
+    wm.drag_moved(RIGHT_SCREEN.x, 0);
+    wm.drag_released();
+    assert_eq!(wm.focused_output(), Some(o(2)));
+    assert_eq!(round(&mut wm).0.default_output, Some(o(2)));
+}
+
+#[test]
 fn without_focus_following_the_mouse_a_click_focuses() {
     let mut settings = Settings::i3(vec!["kitty".to_string()]);
     settings.focus_follows_mouse = false;
