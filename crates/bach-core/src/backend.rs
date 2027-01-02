@@ -1,7 +1,9 @@
 mod alarms;
 mod beneath;
+mod beside;
 mod button;
 pub mod capture;
+mod carried;
 mod devices;
 mod dumb;
 mod falling;
@@ -19,6 +21,7 @@ mod released;
 mod remode;
 mod rights;
 mod scan;
+mod showing;
 pub mod stage;
 mod switching;
 #[cfg(test)]

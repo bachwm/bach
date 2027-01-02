@@ -17,6 +17,7 @@ pub const WHY_CAP: usize = 200;
 #[derive(Serialize, Deserialize, Debug, Clone, PartialEq, Eq)]
 pub struct ScreenStatus {
     pub connector: u32,
+    pub other_card: Option<String>,
     pub crtc: u32,
     pub width: i32,
     pub height: i32,
@@ -54,6 +55,7 @@ pub enum Showing {
 #[derive(Serialize, Deserialize, Debug, Clone, PartialEq, Eq)]
 pub struct MonitorStatus {
     pub connector: u32,
+    pub other_card: Option<String>,
     pub showing: Showing,
     pub best: Option<ModeSeen>,
     pub failures: u32,
@@ -79,9 +81,17 @@ pub(crate) fn mode(mode: ModeSeen) -> String {
     )
 }
 
+fn connector(number: u32, other_card: Option<&String>) -> String {
+    match other_card {
+        Some(card) => format!("connector {number} of {card}"),
+        None => format!("connector {number}"),
+    }
+}
+
 impl MonitorStatus {
     pub fn line(&self) -> Line {
-        let connector = format!("connector {}: ", self.connector);
+        let connector = connector(self.connector, self.other_card.as_ref());
+        let connector = format!("{connector}: ");
         state(self).after(&connector).line(About::Rest, "  ")
     }
 }
@@ -161,8 +171,13 @@ impl ScreenStatus {
             Mark::WithHelp => ", padlock shown with help",
         };
         format!(
-            "connector {} on CRTC {}: {}x{}, place {place}, {} frames{locked}{bared}, {} {pictures} pictures{mark}",
-            self.connector, self.crtc, self.width, self.height, self.frames, self.pictures
+            "{} on CRTC {}: {}x{}, place {place}, {} frames{locked}{bared}, {} {pictures} pictures{mark}",
+            connector(self.connector, self.other_card.as_ref()),
+            self.crtc,
+            self.width,
+            self.height,
+            self.frames,
+            self.pictures
         )
     }
 }

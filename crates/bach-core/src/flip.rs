@@ -165,6 +165,11 @@ impl Pacer {
         }
     }
 
+    pub fn not_taken(&mut self) {
+        self.outstanding = false;
+        self.phase = Phase::Ready;
+    }
+
     pub fn refused(&mut self, now: Instant) -> bool {
         self.phase = Phase::Refused(now);
         self.refusals = self.refusals.saturating_add(1);

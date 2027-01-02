@@ -29,7 +29,7 @@ use smithay::backend::allocator::dmabuf::{AsDmabuf, Dmabuf};
 use smithay::backend::allocator::dumb::DumbAllocator;
 use smithay::backend::allocator::format::FormatSet;
 use smithay::backend::allocator::gbm::{GbmAllocator, GbmBufferFlags, GbmDevice};
-use smithay::backend::allocator::{Allocator, Buffer, Fourcc};
+use smithay::backend::allocator::{Allocator, Buffer, Fourcc, Modifier};
 use smithay::backend::drm::{DrmDevice, DrmDeviceFd, DrmError, DrmEvent, DrmEventTime};
 use smithay::backend::input::{
     AbsolutePositionEvent, ButtonState, Device, Event as _, GestureBeginEvent, GestureEndEvent,
@@ -59,11 +59,15 @@ use smithay::reexports::rustix::time::{ClockId, clock_gettime};
 use smithay::utils::{DeviceFd, Physical, Rectangle, Size, Transform};
 
 use crate::adapter::driver::{Display, Driver, LIT, UNSURE};
-use crate::adapter::{self, Answer, CardId, Clocks, Copied, Look, Picture, Request, Socket, Unlit};
+use crate::adapter::{
+    self, Answer, CardId, Clocks, Copied, Look, Order, Picture, Request, Socket, Unlit,
+};
 use crate::backend::alarms::{Alarm, Alarms};
 use crate::backend::beneath::Beneath;
+use crate::backend::beside::{self, Beside, News};
 use crate::backend::button::{Button, Deed, Press};
 use crate::backend::capture;
+use crate::backend::carried::Carried;
 use crate::backend::dumb::{self, DumbSurface, GbmSurface, Kms, Label, Memory, Offer, Unshown};
 use crate::backend::falling::{Falling, GivenAway, Step, hears_a_notice};
 use crate::backend::gpu;
@@ -77,13 +81,14 @@ use crate::backend::power::{self, Supply};
 use crate::backend::remode::{self, Lit, Outcome};
 use crate::backend::rights::{self, MemoryFiles};
 use crate::backend::scan;
+use crate::backend::showing::{self, Facts, Said};
 use crate::backend::switching::{Back, Switching};
 use crate::backend::timelines::Timelines;
 use crate::backend::trial;
 use crate::backend::{Ground, Placed, Shown, composed, paint};
 use crate::blackbox::{self, Journal};
 use crate::control::leaving::Leaving;
-use crate::control::{self, Control, ScreenStatus};
+use crate::control::{self, Control, OtherCard, ScreenStatus};
 use crate::control::{Awake, LastUse, Touch, What};
 use crate::escape::Action;
 use crate::flip::{self, Completion, Cover, Frames, Pacer, Tick};
@@ -121,6 +126,10 @@ const LOOKS_TOLD: u64 = 64;
 const UNSCALED: u32 = 120;
 const SCAN_TIMEOUT: u64 = 30_000;
 const NOTICES_QUEUED: usize = 4;
+const NEWS_QUEUED: usize = 256;
+const CARDS_BESIDE: u32 = 3;
+const OTHER_CARD_TIMEOUT: u64 = 12_000;
+const FIRMWARE_PICTURE: [&str; 2] = ["simple-framebuffer", "simpledrm"];
 const DRM_CLASS: &str = "/sys/class/drm";
 const CARDS_KNOWN: usize = 16;
 const PANELS: [&str; 3] = ["eDP-", "LVDS-", "DSI-"];
@@ -132,6 +141,8 @@ const NO_SUPPLY: &str =
 const STIRRED: &str = "a key, a button or the pointer was used";
 const PRESSED: &str = "the power button was pressed";
 const ONLY_CARD: CardId = CardId(1);
+const CARRIED: &str = "another card shows this screen";
+const SHEET: Fourcc = Fourcc::Xrgb8888;
 const NOT_DONE: &str = "what the lid or the power button asked for did not happen";
 const NOT_QUIET: &str = "Bach cannot keep the text console beneath it from taking keys; where the system allows the SysRq keys, what is typed at the lock could stand there";
 const IDLE_TICK: Duration = Duration::from_secs(1);
@@ -162,31 +173,40 @@ pub struct Report {
 enum Buffers {
     Rows(DumbSurface),
     Gbm(GbmSurface),
+    CarriedFromTheCard(Carried<GlesRenderer>),
+    CarriedFromTheCpu(Carried<PixmanRenderer>),
 }
 
 impl Buffers {
-    fn surface(&self) -> &Kms {
+    fn surface(&self) -> Result<&Kms, &'static str> {
         match self {
-            Buffers::Rows(surface) => surface.surface(),
-            Buffers::Gbm(surface) => surface.surface(),
+            Buffers::Rows(surface) => Ok(surface.surface()),
+            Buffers::Gbm(surface) => Ok(surface.surface()),
+            Buffers::CarriedFromTheCard(_) | Buffers::CarriedFromTheCpu(_) => Err(CARRIED),
         }
     }
 
-    fn surface_mut(&mut self) -> &mut Kms {
+    fn surface_mut(&mut self) -> Result<&mut Kms, &'static str> {
         match self {
-            Buffers::Rows(surface) => surface.surface_mut(),
-            Buffers::Gbm(surface) => surface.surface_mut(),
+            Buffers::Rows(surface) => Ok(surface.surface_mut()),
+            Buffers::Gbm(surface) => Ok(surface.surface_mut()),
+            Buffers::CarriedFromTheCard(_) | Buffers::CarriedFromTheCpu(_) => Err(CARRIED),
         }
+    }
+
+    fn by_the_card(&self) -> bool {
+        matches!(self, Buffers::Gbm(_) | Buffers::CarriedFromTheCard(_))
     }
 
     fn flips(&self) -> bool {
-        self.surface().flips()
+        self.surface().map_or(true, Kms::flips)
     }
 
     fn format(&self) -> Fourcc {
         match self {
             Buffers::Rows(surface) => surface.format(),
             Buffers::Gbm(surface) => surface.format(),
+            Buffers::CarriedFromTheCard(_) | Buffers::CarriedFromTheCpu(_) => SHEET,
         }
     }
 
@@ -194,6 +214,7 @@ impl Buffers {
         match self {
             Buffers::Rows(surface) => surface.frame_submitted(),
             Buffers::Gbm(surface) => surface.frame_submitted(),
+            Buffers::CarriedFromTheCard(_) | Buffers::CarriedFromTheCpu(_) => {}
         }
     }
 
@@ -201,6 +222,8 @@ impl Buffers {
         match self {
             Buffers::Rows(surface) => surface.holds(unseen),
             Buffers::Gbm(surface) => surface.holds(unseen),
+            Buffers::CarriedFromTheCard(carried) => carried.holds(unseen),
+            Buffers::CarriedFromTheCpu(carried) => carried.holds(unseen),
         }
     }
 
@@ -208,6 +231,16 @@ impl Buffers {
         match self {
             Buffers::Rows(surface) => surface.forgets(),
             Buffers::Gbm(surface) => surface.forgets(),
+            Buffers::CarriedFromTheCard(carried) => carried.forgets(),
+            Buffers::CarriedFromTheCpu(carried) => carried.forgets(),
+        }
+    }
+
+    fn back(&mut self, rows: Vec<u8>) {
+        match self {
+            Buffers::Rows(_) | Buffers::Gbm(_) => {}
+            Buffers::CarriedFromTheCard(carried) => carried.back(rows),
+            Buffers::CarriedFromTheCpu(carried) => carried.back(rows),
         }
     }
 
@@ -215,6 +248,8 @@ impl Buffers {
         match self {
             Buffers::Rows(surface) => surface.last_drawn(),
             Buffers::Gbm(surface) => surface.last_drawn(),
+            Buffers::CarriedFromTheCard(carried) => carried.last_drawn(),
+            Buffers::CarriedFromTheCpu(carried) => carried.last_drawn(),
         }
     }
 }
@@ -377,6 +412,7 @@ fn gl_on(fd: &DrmDeviceFd) -> Result<Gl, String> {
 }
 
 struct Screen {
+    card: CardId,
     connector: connector::Handle,
     crtc: crtc::Handle,
     surface: Buffers,
@@ -400,6 +436,7 @@ struct Screen {
     refreshed: u64,
     awaited: Option<wayland::Awaited>,
     rest: Resting<Rc<Scenery>>,
+    sent: Option<u64>,
 }
 
 #[derive(Debug, PartialEq)]
@@ -494,6 +531,53 @@ struct Windows {
 }
 
 impl Screen {
+    fn new(
+        card: CardId,
+        (connector, crtc): (connector::Handle, crtc::Handle),
+        surface: Buffers,
+        mode: &DrmMode,
+    ) -> Self {
+        let (width, height) = mode.size();
+        Self {
+            card,
+            connector,
+            crtc,
+            surface,
+            drawn: None,
+            begun: None,
+            lent: None,
+            fresh: card == ONLY_CARD,
+            link_owed: false,
+            width: i32::from(width),
+            height: i32::from(height),
+            refresh: refresh(mode),
+            frames: 0,
+            pictures: 0,
+            locked_frames: 0,
+            shows_locked: false,
+            bared_frames: 0,
+            pacer: Pacer::default(),
+            shown: smooth::Shown::default(),
+            presented: None,
+            refreshed: 0,
+            awaited: None,
+            sight: flip::Sight::default(),
+            rest: Resting::default(),
+            sent: None,
+        }
+    }
+
+    fn socket(&self) -> Socket {
+        Socket {
+            card: self.card,
+            connector: ConnectorId(u32::from(self.connector)),
+        }
+    }
+
+    fn is_on(&self, card: CardId, crtc: crtc::Handle) -> bool {
+        self.card == card && self.crtc == crtc
+    }
+
     fn drew(&mut self, cover: Cover, bared: bool) {
         self.shows_locked = cover.lock.is_some();
         self.locked_frames = self
@@ -544,6 +628,9 @@ struct Card {
     holding: flip::Holding,
     leaving: flip::Leaving,
     frames: Frames,
+    besides: Vec<Beside>,
+    answers: Vec<(CardId, Result<(), Unlit>)>,
+    sent: u64,
     lock: wayland::LockNow,
     lit: u64,
     renderer: PixmanRenderer,
@@ -566,10 +653,10 @@ struct Card {
     remarks: u64,
     shares: u64,
     told: u64,
-    places: BTreeMap<u32, u64>,
-    turns: BTreeMap<u32, Turn>,
-    flips: BTreeSet<u32>,
-    copies: BTreeMap<u32, Copied>,
+    places: BTreeMap<Socket, u64>,
+    turns: BTreeMap<Socket, Turn>,
+    flips: BTreeSet<Socket>,
+    copies: BTreeMap<Socket, Copied>,
     plain: bool,
     arranged: Option<Vec<Spot>>,
     desk: Vec<Spot>,
@@ -605,6 +692,10 @@ struct State {
     copies: Option<settings::Copies>,
     reread: Option<Result<Asking, String>>,
     inventory: Inventory,
+    cards: beside::Tell,
+    unusable: BTreeSet<Dev>,
+    looks: beside::Looks,
+    lock_told: Option<u64>,
     control: Option<Control>,
     control_watch: Option<RegistrationToken>,
     asking: usize,
@@ -826,6 +917,8 @@ pub fn run(
                     if state.card.drives(device_id) {
                         state.card.heard_a_change();
                         state.hears_of_a_plug();
+                    } else {
+                        state.hears_of_a_plug_beside(device_id);
                     }
                 }
                 UdevEvent::Added { device_id, path } => state.device_added(device_id, &path),
@@ -835,20 +928,24 @@ pub fn run(
         .map_err(|e| format!("cannot watch for monitors coming and going: {e}"))?;
     handle
         .insert_source(answers, |told, (), state| match told {
-            Told::Msg(answer) => state
-                .driver
-                .scanned(&mut state.card, answer, Instant::now()),
+            Told::Msg(answer) => state.scanned(answer),
             Told::Closed => state
                 .card
                 .note("the thread that looks for monitors stopped"),
         })
         .map_err(|e| format!("cannot hear what the scans find: {e}"))?;
+    let (cards, heard) = calloop::channel::sync_channel(NEWS_QUEUED);
+    handle
+        .insert_source(heard, |told, (), state| {
+            if let Told::Msg((id, news)) = told {
+                state.hears_a_card(id, news);
+            }
+        })
+        .map_err(|e| format!("cannot hear the other graphics cards: {e}"))?;
     handle
         .insert_source(unspoken, |told, (), state| {
             if let Told::Msg(answer) = told {
-                state
-                    .driver
-                    .scanned(&mut state.card, answer, Instant::now());
+                state.scanned(answer);
             }
         })
         .map_err(|e| format!("cannot hear what the scans find: {e}"))?;
@@ -864,6 +961,9 @@ pub fn run(
     handle
         .insert_source(Timer::from_duration(IDLE_TICK), |_, (), state| {
             state.idle_check(Instant::now());
+            if !state.card.besides.is_empty() || state.looks.waits() {
+                state.cards_follow();
+            }
             TimeoutAction::ToDuration(IDLE_TICK)
         })
         .map_err(|e| format!("cannot set the idle clock: {e}"))?;
@@ -897,6 +997,9 @@ pub fn run(
             holding: flip::Holding::Not,
             leaving: flip::Leaving::default(),
             frames: Frames::default(),
+            besides: Vec::new(),
+            answers: Vec::new(),
+            sent: 0,
             lock: wayland::LockNow::default(),
             lit: 0,
             renderer,
@@ -960,6 +1063,10 @@ pub fn run(
         copies,
         reread,
         inventory,
+        cards,
+        unusable: BTreeSet::new(),
+        looks: beside::Looks::default(),
+        lock_told: None,
         control: None,
         control_watch: None,
         asking: 0,
@@ -1027,6 +1134,7 @@ pub fn run(
             }
         }
     }
+    state.cards_follow();
     state.turn();
     state.card.pulse.beat();
     let run = event_loop.run(None, &mut state, State::after_dispatch);
@@ -1100,8 +1208,12 @@ impl Display for Card {
     }
 
     fn look(&mut self, request: Request) -> bool {
-        match &self.gpu {
-            Some(gpu) => gpu.scans.try_send(request).is_ok(),
+        let scans = match request.card {
+            ONLY_CARD => self.gpu.as_ref().map(|gpu| &gpu.scans),
+            id => self.beside(id).and_then(Beside::scans),
+        };
+        match scans {
+            Some(scans) => scans.try_send(request).is_ok(),
             None => self
                 .quiet
                 .try_send(Answer {
@@ -1119,7 +1231,34 @@ impl Display for Card {
         }
     }
 
-    fn owned(&mut self, _: CardId) -> bool {
+    fn answers_later(&self, card: CardId) -> bool {
+        card != ONLY_CARD
+    }
+
+    fn order(&mut self, id: CardId, order: Order<DrmMode>) {
+        match &order {
+            Order::Reset => self.goes_dark(id),
+            Order::Light { crtc, .. } | Order::Off { crtc } => self
+                .screens
+                .retain(|screen| screen.card != id || u32::from(screen.crtc) != crtc.0),
+            Order::Test { .. } => {}
+        }
+        let lights = matches!(order, Order::Light { .. } | Order::Test { .. });
+        let taken = self
+            .besides
+            .iter_mut()
+            .find(|beside| beside.id == id)
+            .is_some_and(|beside| beside.orders(order));
+        if !taken {
+            let done = if lights { Err(NO_CARD.into()) } else { Ok(()) };
+            self.answers.push((id, done));
+        }
+    }
+
+    fn owned(&mut self, card: CardId) -> bool {
+        if card != ONLY_CARD {
+            return self.seat_active;
+        }
         let Some(gpu) = &self.gpu else {
             return true;
         };
@@ -1141,7 +1280,7 @@ impl Display for Card {
                 .map_err(|e| format!("cannot take the display back: {e}"))?;
         }
         self.dark_after_change.clear();
-        self.screens.clear();
+        self.goes_dark(ONLY_CARD);
         self.leaving.clear();
         self.frames.all_switched_off();
         if let Some(gpu) = &mut self.gpu {
@@ -1168,7 +1307,8 @@ impl Display for Card {
             handle(connector.0).ok_or("a connector without a number")?;
         let crtc: crtc::Handle = handle(crtc.0).ok_or("a CRTC without a number")?;
         let trusted = self.screens.iter().position(|screen| {
-            screen.crtc == crtc
+            screen.card == ONLY_CARD
+                && screen.crtc == crtc
                 && screen.connector == connector
                 && !screen.pacer.given_up()
                 && !screen.pacer.lost()
@@ -1176,7 +1316,7 @@ impl Display for Card {
         if let Some((index, screen)) =
             trusted.and_then(|index| Some((index, self.screens.get(index)?)))
         {
-            if screen.surface.surface().pending_mode() == *mode {
+            if screen.surface.surface()?.pending_mode() == *mode {
                 return Ok(self.retrain(connector)?);
             }
             if !screen.pacer.overdue(Instant::now()) {
@@ -1189,6 +1329,7 @@ impl Display for Card {
         if self
             .screens
             .iter()
+            .filter(|screen| screen.card == ONLY_CARD)
             .any(|screen| screen.crtc == crtc || screen.connector == connector)
         {
             return Err(format!("{connector:?} or {crtc:?} is still in use").into());
@@ -1220,7 +1361,8 @@ impl Display for Card {
             .screens
             .iter()
             .find(|screen| {
-                screen.crtc == held
+                screen.card == ONLY_CARD
+                    && screen.crtc == held
                     && screen.connector == lit
                     && !screen.pacer.given_up()
                     && !screen.pacer.lost()
@@ -1233,7 +1375,7 @@ impl Display for Card {
             &gpu.fd,
             &mut gpu.left_by_a_test,
             (connector, crtc, mode),
-            (lit, held, surface.surface().plane()),
+            (lit, held, surface.surface()?.plane()),
             surface.format(),
             lower,
         )
@@ -1243,7 +1385,11 @@ impl Display for Card {
         let pulse = self.pulse.clone();
         let _busy = pulse.busy(Doing::SwitchingOff);
         let crtc: crtc::Handle = handle(crtc.0).ok_or("a CRTC without a number")?;
-        let Some(index) = self.screens.iter().position(|screen| screen.crtc == crtc) else {
+        let Some(index) = self
+            .screens
+            .iter()
+            .position(|screen| screen.is_on(ONLY_CARD, crtc))
+        else {
             let Some(gpu) = &self.gpu else {
                 return Ok(());
             };
@@ -1261,7 +1407,7 @@ impl Display for Card {
             let now = screen.pacer.waits_for_a_frame();
             dark = screen
                 .surface
-                .surface_mut()
+                .surface_mut()?
                 .switch_off(now)
                 .map_err(|e| format!("cannot switch {crtc:?} off: {e}"))?;
         }
@@ -1271,7 +1417,10 @@ impl Display for Card {
         Ok(())
     }
 
-    fn drain(&mut self, _: CardId) -> bool {
+    fn drain(&mut self, card: CardId) -> bool {
+        if card != ONLY_CARD {
+            return true;
+        }
         let pulse = self.pulse.clone();
         let _busy = pulse.busy(Doing::Looking);
         for _ in 0..DRAIN_READS {
@@ -1301,7 +1450,10 @@ impl Display for Card {
         false
     }
 
-    fn blocked(&self, _: CardId) -> Vec<u32> {
+    fn blocked(&self, card: CardId) -> Vec<u32> {
+        if card != ONLY_CARD {
+            return Vec::new();
+        }
         self.frames.blocked()
     }
 
@@ -1316,26 +1468,20 @@ impl Display for Card {
     fn placed(&mut self, places: &[(Socket, PlaceId)]) {
         self.places = places
             .iter()
-            .map(|(socket, place)| (socket.connector.0, place.0))
+            .map(|(socket, place)| (*socket, place.0))
             .collect();
     }
 
     fn turned(&mut self, turns: &[(Socket, Turn)]) {
-        self.turns = turns
-            .iter()
-            .map(|(socket, turn)| (socket.connector.0, *turn))
-            .collect();
+        self.turns = turns.iter().copied().collect();
     }
 
     fn flipped(&mut self, flips: &[Socket]) {
-        self.flips = flips.iter().map(|socket| socket.connector.0).collect();
+        self.flips = flips.iter().copied().collect();
     }
 
     fn mirrored(&mut self, copies: &[(Socket, Copied)]) {
-        self.copies = copies
-            .iter()
-            .map(|(socket, copied)| (socket.connector.0, *copied))
-            .collect();
+        self.copies = copies.iter().copied().collect();
     }
 
     fn arranged(&mut self, spots: &[Spot]) {
@@ -1386,6 +1532,99 @@ impl Display for Card {
 }
 
 impl Card {
+    fn beside(&self, id: CardId) -> Option<&Beside> {
+        self.besides.iter().find(|beside| beside.id == id)
+    }
+
+    fn name_beside(&self, id: CardId) -> Option<String> {
+        let path = &self.beside(id)?.path;
+        Some(address(Path::new(DRM_CLASS), path).unwrap_or_else(|| path.display().to_string()))
+    }
+
+    fn goes_dark(&mut self, id: CardId) {
+        self.screens.retain(|screen| screen.card != id);
+    }
+
+    fn sheet(&mut self, mode: &DrmMode) -> Result<Buffers, String> {
+        let gpu = self.gpu.as_mut().ok_or(NO_CARD)?;
+        let (width, height) = mode.size();
+        let size = (u32::from(width), u32::from(height));
+        match &gpu.gl {
+            Some(gl) => {
+                let mut modifiers: Vec<Modifier> = gl
+                    .drawing
+                    .formats()
+                    .iter()
+                    .filter(|format| format.code == SHEET)
+                    .map(|format| format.modifier)
+                    .collect();
+                if modifiers.is_empty() {
+                    modifiers.push(Modifier::Invalid);
+                }
+                GbmAllocator::new(gl.gbm.clone(), GbmBufferFlags::RENDERING)
+                    .create_buffer(size.0, size.1, SHEET, &modifiers)
+                    .map_err(|e| format!("cannot make a picture to carry: {e}"))?
+                    .export()
+                    .map_err(|e| format!("cannot share a picture to carry: {e}"))
+                    .map(|sheet| Buffers::CarriedFromTheCard(Carried::onto(sheet)))
+            }
+            None => DumbAllocator::new(gpu.fd.clone())
+                .create_buffer(size.0, size.1, SHEET, &[Modifier::Linear])
+                .map_err(|e| format!("cannot make a picture to carry: {e}"))?
+                .export()
+                .map_err(|e| format!("cannot share a picture to carry: {e}"))
+                .map(|sheet| Buffers::CarriedFromTheCpu(Carried::onto(sheet))),
+        }
+    }
+
+    fn lights_beside(
+        &mut self,
+        id: CardId,
+        (connector, crtc, mode): (ConnectorId, CrtcId, DrmMode),
+    ) -> Result<(), Unlit> {
+        let connector = handle(connector.0).ok_or("a connector without a number")?;
+        let crtc = handle(crtc.0).ok_or("a CRTC without a number")?;
+        let sheet = self.sheet(&mode)?;
+        self.screens
+            .push(Screen::new(id, (connector, crtc), sheet, &mode));
+        self.lit = self.lit.saturating_add(1);
+        Ok(())
+    }
+
+    fn hands_over(&mut self, index: usize, lock: Option<u64>) -> Result<(), Unshown> {
+        let Some(screen) = self.screens.get_mut(index) else {
+            return Ok(());
+        };
+        let taken = match &mut screen.surface {
+            Buffers::CarriedFromTheCard(carried) => {
+                let gl = self.gpu.as_mut().and_then(|gpu| gpu.gl.as_mut());
+                carried.taken(
+                    gl.ok_or_else(|| GPU_DRAWING_GONE.to_string())?
+                        .drawing
+                        .renderer(),
+                )
+            }
+            Buffers::CarriedFromTheCpu(carried) => carried.taken(&mut self.renderer),
+            Buffers::Rows(_) | Buffers::Gbm(_) => return Ok(()),
+        };
+        let (rows, changed) = taken?;
+        self.sent = self.sent.wrapping_add(1);
+        let frame = showing::Frame {
+            crtc: CrtcId(u32::from(screen.crtc)),
+            number: self.sent,
+            lock,
+            rows,
+            changed,
+        };
+        self.besides
+            .iter()
+            .find(|beside| beside.id == screen.card)
+            .ok_or_else(|| NO_CARD.to_string())?
+            .shows(frame)?;
+        screen.sent = Some(self.sent);
+        Ok(())
+    }
+
     fn remark_a_share(&mut self, message: &str) {
         if let Some(journal) = &self.journal {
             journal.record("remark", message);
@@ -1504,7 +1743,6 @@ impl Card {
         crtc: crtc::Handle,
         mode: &DrmMode,
     ) -> Result<(), Unlit> {
-        let (width, height) = mode.size();
         let renderer = &mut self.renderer;
         let pulse = self.pulse.clone();
         let gpu = self.gpu.as_mut().ok_or(NO_CARD)?;
@@ -1568,31 +1806,7 @@ impl Card {
             }
         };
         drop(making);
-        let mut screen = Screen {
-            connector,
-            crtc,
-            surface,
-            drawn: None,
-            begun: None,
-            lent: None,
-            fresh: true,
-            link_owed: false,
-            width: i32::from(width),
-            height: i32::from(height),
-            refresh: refresh(mode),
-            frames: 0,
-            pictures: 0,
-            locked_frames: 0,
-            shows_locked: false,
-            bared_frames: 0,
-            pacer: Pacer::default(),
-            shown: smooth::Shown::default(),
-            presented: None,
-            refreshed: 0,
-            awaited: None,
-            sight: flip::Sight::default(),
-            rest: Resting::default(),
-        };
+        let mut screen = Screen::new(ONLY_CARD, (connector, crtc), surface, mode);
         let lock = self.lock.number();
         let shown = shown_on(
             &self.places,
@@ -1600,7 +1814,7 @@ impl Card {
             &self.flips,
             &self.copies,
             ground(lock, self.plain),
-            u32::from(connector),
+            screen.socket(),
         );
         let gl = self
             .gpu
@@ -1661,7 +1875,7 @@ impl Card {
             .get_mut(index)
             .ok_or("the screen to change is not there")?;
         let (connector, crtc) = (screen.connector, screen.crtc);
-        let on = (connector, crtc, screen.surface.surface().plane());
+        let on = (connector, crtc, screen.surface.surface()?.plane());
         let format = screen.surface.format();
         let pulse = self.pulse.clone();
         let testing = pulse.busy(Doing::Testing);
@@ -1675,7 +1889,7 @@ impl Card {
         let switching_off = pulse.busy(Doing::SwitchingOff);
         screen
             .surface
-            .surface_mut()
+            .surface_mut()?
             .switch_off(true)
             .map_err(|e| format!("{connector:?}: cannot switch it off for its new mode: {e}"))?;
         drop(switching_off);
@@ -1715,13 +1929,19 @@ impl Card {
         self.screens.clear();
         self.leaving.clear();
         self.frames.all_switched_off();
-        let Some(gpu) = &mut self.gpu else {
-            return;
-        };
-        if let Err(error) = gpu.drm.reset_state() {
+        self.besides.iter_mut().for_each(Beside::ends);
+        if let Some(Err(error)) = self.gpu.as_mut().map(|gpu| gpu.drm.reset_state()) {
             self.note(&format!(
                 "cannot switch every screen off at the end: {error}"
             ));
+        }
+        let until = Instant::now() + KEPT_WITHIN;
+        while !self.besides.iter().all(Beside::has_ended) {
+            if Instant::now() >= until {
+                self.note("another graphics card does not answer; its screens may stay lit");
+                return;
+            }
+            std::thread::sleep(HANDOVER_TICK);
         }
     }
 
@@ -1729,7 +1949,7 @@ impl Card {
         self.no_frame_on_its_way(index)?;
         let lock = self.lock.number();
         let mut lit = self.remode(index, lock)?;
-        let old = lit.screen.surface.surface().pending_mode();
+        let old = lit.screen.surface.surface()?.pending_mode();
         let outcome = remode::change(&mut lit, old, *mode);
         self.changed(index, mode, lock, outcome)
     }
@@ -1758,11 +1978,9 @@ impl Card {
 
     fn switching_beside(&self, index: usize, now: Instant) -> bool {
         self.going_dark(now).next().is_some()
-            || self
-                .screens
-                .iter()
-                .enumerate()
-                .any(|(other, screen)| other != index && screen.switch_ends(now).is_some())
+            || self.screens.iter().enumerate().any(|(other, screen)| {
+                other != index && screen.card == ONLY_CARD && screen.switch_ends(now).is_some()
+            })
     }
 
     fn going_dark(&self, now: Instant) -> impl Iterator<Item = Instant> + '_ {
@@ -1772,6 +1990,7 @@ impl Card {
     fn frames_on_their_way(&self, now: Instant) -> bool {
         self.screens
             .iter()
+            .filter(|screen| screen.card == ONLY_CARD)
             .any(|screen| screen.pacer.waits_for_a_frame() && !screen.pacer.overdue(now))
     }
 
@@ -1789,7 +2008,7 @@ impl Card {
             &self.flips,
             &self.copies,
             ground,
-            u32::from(screen.connector),
+            screen.socket(),
         );
         Ok(Remode {
             drm: &gpu.drm,
@@ -1873,7 +2092,7 @@ impl Card {
     }
 
     fn place(&self, screen: &Screen) -> Option<u64> {
-        self.places.get(&u32::from(screen.connector)).copied()
+        self.places.get(&screen.socket()).copied()
     }
 
     fn counts_loaded(&mut self) {
@@ -1928,7 +2147,25 @@ impl Card {
         if self.leaving.completed(&mut self.frames, u32::from(crtc)) != Completion::Frame {
             return None;
         }
-        let index = self.screens.iter().position(|screen| screen.crtc == crtc)?;
+        let index = self
+            .screens
+            .iter()
+            .position(|screen| screen.is_on(ONLY_CARD, crtc))?;
+        self.seen(index, sequence, at)?;
+        let screen = self.screens.get_mut(index)?;
+        let connector = screen.connector;
+        if screen.link_owed && !self.switching_beside(index, Instant::now()) {
+            if let Some(screen) = self.screens.get_mut(index) {
+                screen.link_owed = false;
+            }
+            if let Err(error) = self.retrain(connector) {
+                self.remark(&error);
+            }
+        }
+        Some(index)
+    }
+
+    fn seen(&mut self, index: usize, sequence: Option<u32>, at: Option<Duration>) -> Option<()> {
         let screen = self.screens.get_mut(index)?;
         let now = Instant::now();
         let clock = (at.unwrap_or_else(monotonic), screen.refresh);
@@ -1945,23 +2182,13 @@ impl Card {
             };
             self.arrived.push((awaited, arrival));
         }
-        let place = self.places.get(&u32::from(screen.connector)).copied();
+        let place = self.places.get(&screen.socket()).copied();
         self.lately.refreshed(place, more);
         screen.surface.frame_submitted();
         screen.sight.completed(now);
         screen.presented = at;
         self.weighs(index, now);
-        let screen = self.screens.get_mut(index)?;
-        let connector = screen.connector;
-        if screen.link_owed && !self.switching_beside(index, Instant::now()) {
-            if let Some(screen) = self.screens.get_mut(index) {
-                screen.link_owed = false;
-            }
-            if let Err(error) = self.retrain(connector) {
-                self.remark(&error);
-            }
-        }
-        Some(index)
+        Some(())
     }
 }
 
@@ -2740,6 +2967,15 @@ impl State {
         }
     }
 
+    fn tells_the_cards_of_the_lock(&mut self) {
+        let lock = self.card.lock.number();
+        if std::mem::replace(&mut self.lock_told, lock) != lock {
+            for beside in &self.card.besides {
+                beside.looks();
+            }
+        }
+    }
+
     fn lock_follows(&mut self) {
         let Some(server) = self.server.as_mut() else {
             return;
@@ -2749,8 +2985,14 @@ impl State {
         };
         let card = &self.card;
         let sure = card.active() && (self.driver.certain() || self.driver.dark_while_asleep());
-        let screens = card.screens.iter().map(|screen| screen.sight);
-        if flip::lock_seen(lock, card.gpu.is_some(), sure, &card.leaving, screens) {
+        let screens = card
+            .screens
+            .iter()
+            .filter(|screen| screen.card == ONLY_CARD)
+            .map(|screen| screen.sight);
+        if flip::lock_seen(lock, card.gpu.is_some(), sure, &card.leaving, screens)
+            && card.besides.iter().all(|beside| beside.covers(lock))
+        {
             server.lock_shown();
         }
     }
@@ -2764,10 +3006,10 @@ impl State {
             .screens
             .iter()
             .filter_map(|screen| {
-                let connector = u32::from(screen.connector);
-                match card.copies.get(&connector) {
+                let socket = screen.socket();
+                match card.copies.get(&socket) {
                     Some(copied) => Some(copied.place.0),
-                    None => card.places.get(&connector).copied(),
+                    None => card.places.get(&socket).copied(),
                 }
             })
             .collect();
@@ -2900,7 +3142,7 @@ impl State {
             .card
             .screens
             .iter()
-            .any(|screen| matches!(screen.surface, Buffers::Rows(_)));
+            .any(|screen| !screen.surface.by_the_card());
         let gpu = self.card.gpu.as_mut().filter(|_| !by_the_cpu);
         let mut drawing = gpu.and_then(|gpu| Some((gpu.device_id, &gpu.fd, gpu.gl.as_mut()?)));
         let shaping = drawing.as_mut().map(|(_, _, gl)| gl.drawing.renderer());
@@ -2967,6 +3209,7 @@ impl State {
     }
 
     fn after_dispatch(&mut self) {
+        self.tells_the_cards_of_the_lock();
         self.sleep_follows();
         self.ends_a_turn();
         self.console_beneath_forgets();
@@ -3246,7 +3489,7 @@ impl State {
                         turn: lit.turn,
                         flipped: lit.flipped,
                     })
-                    .or_else(|| self.mirror_shown(socket.connector.0));
+                    .or_else(|| self.mirror_shown(*socket));
                 wayland::Head {
                     port: called.port.clone(),
                     called: called.name.clone(),
@@ -3270,13 +3513,13 @@ impl State {
             .collect()
     }
 
-    fn mirror_shown(&self, connector: u32) -> Option<wayland::HeadShown> {
+    fn mirror_shown(&self, socket: Socket) -> Option<wayland::HeadShown> {
         let card = &self.card;
-        let copied = card.copies.get(&connector)?;
+        let copied = card.copies.get(&socket)?;
         let screen = card
             .screens
             .iter()
-            .find(|screen| u32::from(screen.connector) == connector)?;
+            .find(|screen| screen.socket() == socket)?;
         let spot = card.desk.iter().find(|spot| spot.place == copied.place)?;
         Some(wayland::HeadShown {
             mode: wayland::HeadMode {
@@ -3286,8 +3529,8 @@ impl State {
             },
             at: spot.at,
             scale: UNSCALED,
-            turn: card.turns.get(&connector).copied().unwrap_or_default(),
-            flipped: card.flips.contains(&connector),
+            turn: card.turns.get(&socket).copied().unwrap_or_default(),
+            flipped: card.flips.contains(&socket),
         })
     }
 
@@ -3313,20 +3556,18 @@ impl State {
         card.desk
             .iter()
             .filter_map(|spot| {
-                let connector = card
+                let socket = card
                     .places
                     .iter()
-                    .find(|(connector, place)| {
-                        **place == spot.place.0 && !card.copies.contains_key(connector)
+                    .find(|(socket, place)| {
+                        **place == spot.place.0 && !card.copies.contains_key(socket)
                     })
-                    .map(|(connector, _)| *connector)?;
+                    .map(|(socket, _)| *socket)?;
                 let screen = card
                     .screens
                     .iter()
-                    .find(|screen| u32::from(screen.connector) == connector)?;
-                let (_, named) = called
-                    .iter()
-                    .find(|(socket, _)| socket.connector.0 == connector)?;
+                    .find(|screen| screen.socket() == socket)?;
+                let (_, named) = called.iter().find(|(called, _)| *called == socket)?;
                 let scale = looks
                     .iter()
                     .find(|(place, _)| *place == spot.place)
@@ -3344,8 +3585,8 @@ impl State {
                     at: spot.at,
                     size: spot.size,
                     scale,
-                    turn: card.turns.get(&connector).copied().unwrap_or_default(),
-                    flipped: card.flips.contains(&connector),
+                    turn: card.turns.get(&socket).copied().unwrap_or_default(),
+                    flipped: card.flips.contains(&socket),
                 })
             })
             .collect()
@@ -3506,6 +3747,9 @@ impl State {
         self.given_away
             .happens(self.shows_the_session(), Instant::now());
         self.card.seat_active = false;
+        for beside in &self.card.besides {
+            beside.holds(false);
+        }
         self.life_with(|life, _, _| life.display_away(true));
         if let Some(server) = self.server.as_mut() {
             server.screens_out_of_sight();
@@ -3542,10 +3786,14 @@ impl State {
         self.lid_and_button_rest();
         let _ = self.hands_back();
         self.card.seat_active = true;
+        for beside in &self.card.besides {
+            beside.holds(true);
+        }
         self.life_with(Life::display_back);
         if self.card.gpu.is_none() {
             self.take_a_card();
         }
+        self.cards_follow();
     }
 
     fn take_a_card(&mut self) -> bool {
@@ -3555,7 +3803,23 @@ impl State {
         let candidates =
             self.inventory
                 .candidates(Path::new(DRM_CLASS), primary.as_deref(), &eligible);
-        first_opened(&candidates, |path| self.card_added(path))
+        let mut shown = false;
+        let taken = first_opened(&candidates, |path| {
+            let beside = self
+                .card
+                .besides
+                .iter_mut()
+                .find(|beside| beside.path == path);
+            if let Some(beside) = beside {
+                if !shown && !beside.is_ending() {
+                    beside.ends();
+                }
+                shown = true;
+                return false;
+            }
+            !shown && self.card_added(path)
+        });
+        taken || shown
     }
 
     fn device_added(&mut self, device: Dev, path: &Path) {
@@ -3566,9 +3830,8 @@ impl State {
         self.inventory.added(device, path);
         if self.card.gpu.is_none() {
             self.take_a_card();
-        } else {
-            self.card_added(path);
         }
+        self.hears_of_a_plug_beside(device);
     }
 
     fn device_removed(&mut self, device: Dev) {
@@ -3576,24 +3839,13 @@ impl State {
         if self.card.drives(device) {
             self.card_removed();
         }
+        self.card_beside_removed(device);
         if self.card.gpu.is_none() {
             self.take_a_card();
         }
     }
 
     fn card_added(&mut self, path: &Path) -> bool {
-        if let Some(gpu) = &self.card.gpu {
-            if gpu.path == path {
-                return true;
-            }
-            let message = format!(
-                "another graphics card appeared at {}; Bach drives one card at a time and stays with {}",
-                path.display(),
-                gpu.path.display()
-            );
-            self.card.remark(&message);
-            return false;
-        }
         let opened = open_gpu(
             &self.handle,
             &mut self.session,
@@ -3662,6 +3914,355 @@ impl State {
         let now = Instant::now();
         self.driver.card_replaced(&mut self.card, ONLY_CARD, now);
         self.hears_of_a_plug();
+        let besides: Vec<CardId> = self.card.besides.iter().map(|beside| beside.id).collect();
+        for id in besides {
+            self.taken_anew(id);
+        }
+    }
+
+    fn taken_anew(&mut self, id: CardId) {
+        self.card.goes_dark(id);
+        let now = Instant::now();
+        self.driver.card_replaced(&mut self.card, id, now);
+        self.driver.hotplug(id, now);
+    }
+
+    fn hears_of_a_plug_beside(&mut self, device: Dev) {
+        self.unusable.remove(&device);
+        let now = Instant::now();
+        let mut besides = self.card.besides.iter();
+        match besides.find(|beside| beside.device == device && !beside.is_ending()) {
+            Some(beside) => {
+                self.driver.hotplug(beside.id, now);
+                self.lid.waits_for_a_monitor(now);
+            }
+            None => self.looks.word(device, now),
+        }
+        self.cards_follow();
+    }
+
+    fn scanned(&mut self, answer: Answer<DrmMode>) {
+        if answer.probed_all && answer.picture.is_ok() {
+            let mut besides = self.card.besides.iter_mut();
+            if let Some(beside) = besides.find(|beside| beside.id == answer.card) {
+                beside.looked = true;
+            }
+        }
+        self.driver.scanned(&mut self.card, answer, Instant::now());
+    }
+
+    fn looks_at_every_card(&mut self) {
+        let now = Instant::now();
+        for device in self.inventory.known.keys() {
+            self.looks.word(*device, now);
+        }
+        self.cards_follow();
+    }
+
+    fn cards_follow(&mut self) {
+        let Some(driven) = self.card.gpu.as_ref().map(|gpu| gpu.path.clone()) else {
+            return;
+        };
+        if self.standing.safe_mode || self.server.is_none() || !self.card.seat_active {
+            return;
+        }
+        let class = Path::new(DRM_CLASS);
+        let now = Instant::now();
+        let card = &mut self.card;
+        for beside in &mut card.besides {
+            if !beside.looked || beside.is_ending() {
+                continue;
+            }
+            let lit = card.screens.iter().any(|screen| screen.card == beside.id);
+            let monitor = lit || hangs_on(class, &beside.path).monitor;
+            self.looks.finds(beside.device, monitor, now);
+            if !monitor {
+                beside.ends();
+            }
+        }
+        let eligible = udev::all_gpus(self.session.seat()).unwrap_or_default();
+        for (device, path) in self.inventory.beside(class, &eligible) {
+            let monitor = hangs_on(class, &path).monitor;
+            if has_unknown_sockets(class, &path) {
+                self.looks.unknown(device, now);
+            }
+            let used = path == driven
+                || self.unusable.contains(&device)
+                || self
+                    .card
+                    .besides
+                    .iter()
+                    .any(|beside| beside.device == device || beside.path == path);
+            if !used && (monitor || self.looks.is_due(device, now)) {
+                self.looks.opens(device);
+                self.card_beside(device, path);
+            }
+        }
+    }
+
+    fn card_beside(&mut self, device: Dev, path: PathBuf) {
+        let free = (2..2 + CARDS_BESIDE)
+            .map(CardId)
+            .find(|id| self.card.beside(*id).is_none());
+        let Some(id) = free else {
+            self.unusable.insert(device);
+            self.card.remark(&format!(
+                "{} is left alone: Bach drives at most {} graphics cards",
+                path.display(),
+                CARDS_BESIDE + 1
+            ));
+            return;
+        };
+        let facts = Arc::new(Facts::beside(self.card.lock.clone()));
+        let node = beside::render_node(Path::new(DRM_CLASS), &path);
+        match beside::start(id, node, Arc::clone(&facts), self.cards.clone()) {
+            Ok(words) => self
+                .card
+                .besides
+                .push(Beside::new(id, (device, path), words, facts)),
+            Err(error) => {
+                self.unusable.insert(device);
+                self.card.remark(&error);
+            }
+        }
+    }
+
+    fn card_beside_opened(&mut self, id: CardId) -> Result<(), String> {
+        let card = &mut self.card;
+        let Some(beside) = card.besides.iter_mut().find(|beside| beside.id == id) else {
+            return Ok(());
+        };
+        if beside.is_ending() {
+            return Ok(());
+        }
+        let asking = card.pulse.busy(Doing::Seat);
+        let seat = self
+            .session
+            .open(
+                &beside.path,
+                OFlags::RDWR | OFlags::CLOEXEC | OFlags::NOCTTY | OFlags::NONBLOCK,
+            )
+            .map_err(|e| format!("cannot open it: {e}"))?;
+        drop(asking);
+        let retired = Arc::new(AtomicBool::new(false));
+        let begun = beside::of_the_seat(&seat).and_then(|fd| {
+            let name = bus(Path::new(DRM_CLASS), &beside.path);
+            let scans = scan::start(fd.clone(), name, card.tell.clone(), Arc::clone(&retired))?;
+            Ok((fd, scans))
+        });
+        let (fd, scans) = match begun {
+            Ok(begun) => begun,
+            Err(why) => {
+                let _ = self.session.close(seat);
+                return Err(why);
+            }
+        };
+        beside.begins(
+            beside::Opened {
+                seat,
+                scans,
+                retired,
+            },
+            fd,
+        )?;
+        let path = beside.path.display().to_string();
+        card.remark(&format!("showing on the graphics card at {path} as well"));
+        self.driver.opens(
+            id,
+            Config {
+                command_timeout: OTHER_CARD_TIMEOUT,
+                scan_timeout: SCAN_TIMEOUT,
+                ..Config::default()
+            },
+        );
+        self.taken_anew(id);
+        Ok(())
+    }
+
+    fn card_beside_removed(&mut self, device: Dev) {
+        self.unusable.remove(&device);
+        self.looks.forgets(device);
+        let gone = self
+            .card
+            .besides
+            .iter_mut()
+            .find(|beside| beside.device == device);
+        if let Some(beside) = gone {
+            beside.is_gone();
+            let id = beside.id;
+            self.taken_anew(id);
+            self.lock_follows();
+        }
+    }
+
+    fn card_beside_given_up(&mut self, id: CardId, why: &str) {
+        let mut besides = self.card.besides.iter_mut();
+        let Some(beside) = besides.find(|beside| beside.id == id) else {
+            return;
+        };
+        self.unusable.insert(beside.device);
+        beside.ends();
+        let path = beside.path.display().to_string();
+        self.card
+            .note(&format!("the graphics card at {path} is not used: {why}"));
+    }
+
+    fn card_beside_ended(&mut self, id: CardId, why: Option<String>) {
+        if let Some(why) = why {
+            self.card_beside_given_up(id, &why);
+        }
+        let Some(index) = self.card.besides.iter().position(|beside| beside.id == id) else {
+            return;
+        };
+        let beside = self.card.besides.swap_remove(index);
+        let path = beside.path.display();
+        self.card
+            .remark(&format!("nothing is shown on the graphics card at {path}"));
+        if let Some(opened) = beside.opened {
+            opened.retired.store(true, Ordering::Release);
+            drop(opened.scans);
+            let pulse = self.card.pulse.clone();
+            let _busy = pulse.busy(Doing::Seat);
+            if let Err(error) = self.session.close(opened.seat) {
+                self.card
+                    .remark(&format!("the seat would not take back {path}: {error}"));
+            }
+        }
+        self.taken_anew(id);
+        if self.card.gpu.is_none() {
+            self.take_a_card();
+        }
+        self.cards_follow();
+        self.lock_follows();
+    }
+
+    fn hears_a_card(&mut self, id: CardId, news: News) {
+        self.sleep_follows();
+        match news {
+            News::Awake => {
+                if let Err(why) = self.card_beside_opened(id) {
+                    self.card_beside_given_up(id, &why);
+                }
+            }
+            News::Ended(why) => self.card_beside_ended(id, why),
+            News::Said(said) => self.card_said(id, said),
+        }
+    }
+
+    fn card_said(&mut self, id: CardId, said: Said) {
+        let now = Instant::now();
+        let on = |crtc: CrtcId| {
+            move |screen: &Screen| screen.card == id && u32::from(screen.crtc) == crtc.0
+        };
+        match said {
+            Said::Answered(done) => self.card_answered(id, done),
+            Said::Shown {
+                crtc, frame: None, ..
+            } => {
+                if let Some(screen) = self.card.screens.iter_mut().find(|screen| on(crtc)(screen)) {
+                    screen.rest.forget();
+                }
+            }
+            Said::Shown {
+                crtc,
+                frame,
+                at,
+                sequence,
+            } => {
+                let shown = |screen: &Screen| on(crtc)(screen) && screen.sent == frame;
+                if let Some(index) = self.card.screens.iter().position(shown) {
+                    if let Some(screen) = self.card.screens.get_mut(index) {
+                        screen.sent = None;
+                    }
+                    self.card.seen(index, sequence, at);
+                    self.tells_presented();
+                    self.lock_follows();
+                    self.render(index);
+                }
+            }
+            Said::Unshown { crtc, frame, why } => {
+                let unshown = |screen: &Screen| on(crtc)(screen) && screen.sent == Some(frame);
+                if let Some(index) = self.card.screens.iter().position(unshown) {
+                    if let Some(screen) = self.card.screens.get_mut(index) {
+                        screen.sent = None;
+                        screen.awaited = None;
+                        screen.pacer.not_taken();
+                        screen.surface.forgets();
+                    }
+                    match why {
+                        Some(why) => {
+                            self.frame_failed(index, format!("cannot show a frame: {why}"));
+                        }
+                        None => self.frame_busy(index),
+                    }
+                }
+            }
+            Said::Back { crtc, rows } => {
+                if let Some(screen) = self.card.screens.iter_mut().find(|screen| on(crtc)(screen)) {
+                    screen.surface.back(rows);
+                }
+            }
+            Said::Covered(lock) => {
+                if let Some(beside) = self.card.besides.iter_mut().find(|beside| beside.id == id) {
+                    beside.covered = Some(lock);
+                }
+                self.lock_follows();
+            }
+            Said::Dark { crtc, why } => {
+                self.card.screens.retain(|screen| !on(crtc)(screen));
+                self.card
+                    .note(&format!("a screen of another graphics card is dark: {why}"));
+                self.driver.lost(id, crtc, now);
+            }
+            Said::Bare { crtc: _, why } => self.card.note(&format!(
+                "a monitor may still show the session at the lock: {why}"
+            )),
+        }
+    }
+
+    fn card_answered(&mut self, id: CardId, done: Result<(), Unlit>) {
+        let Some(beside) = self.card.besides.iter_mut().find(|beside| beside.id == id) else {
+            return;
+        };
+        match beside.answered() {
+            beside::Heard::Nothing => {}
+            beside::Heard::Anew => {
+                let path = beside.path.display().to_string();
+                self.card
+                    .remark(&format!("the graphics card at {path} answers again"));
+                self.taken_anew(id);
+            }
+            beside::Heard::Done(lights) => {
+                let done = match lights {
+                    Some(lights) => done.and_then(|()| self.card.lights_beside(id, lights)),
+                    None => done,
+                };
+                self.driver.answered(&mut self.card, id, done);
+            }
+        }
+    }
+
+    fn looks_after_the_cards(&mut self, now: Instant) {
+        for (id, done) in std::mem::take(&mut self.card.answers) {
+            self.driver.answered(&mut self.card, id, done);
+        }
+        let silent: Vec<(CardId, String)> = self
+            .card
+            .besides
+            .iter_mut()
+            .filter_map(|beside| {
+                beside
+                    .falls_silent(now)
+                    .then(|| (beside.id, beside.path.display().to_string()))
+            })
+            .collect();
+        for (id, path) in silent {
+            self.card.note(&format!(
+                "the graphics card at {path} does not answer for {} seconds; its monitors count as gone",
+                beside::PATIENCE.as_secs()
+            ));
+            self.taken_anew(id);
+        }
     }
 
     fn hears_of_a_plug(&mut self) {
@@ -3816,6 +4417,7 @@ impl State {
         self.lid_and_button_rest();
         self.life_with(hears);
         self.greeting_with(Greeting::woke);
+        self.looks_at_every_card();
         self.heard = true;
     }
 
@@ -3899,6 +4501,7 @@ impl State {
             self.regain();
         }
         self.driver.tick(&mut self.card, now);
+        self.looks_after_the_cards(now);
         self.tells_the_login();
         self.tells_presented();
         if !self.driver.draws(ONLY_CARD) {
@@ -3916,12 +4519,16 @@ impl State {
         for index in 0..self.card.screens.len() {
             let tick = self.card.screens.get_mut(index).map(|screen| {
                 screen.waits_for_apps(now);
-                (screen.pacer.tick(ours, now), screen.frames, screen.crtc)
+                (
+                    screen.pacer.tick(ours, now),
+                    screen.frames,
+                    (screen.card, screen.crtc),
+                )
             });
             match tick {
                 Some((Tick::Draw, _, _)) => self.render(index),
-                Some((Tick::Stall, frames, crtc)) => {
-                    let drained = self.card.drain(ONLY_CARD);
+                Some((Tick::Stall, frames, (card, crtc))) => {
+                    let drained = self.card.drain(card);
                     let now = Instant::now();
                     if self
                         .card
@@ -3954,9 +4561,9 @@ impl State {
                         .is_some_and(|screen| screen.pacer.switching());
                     let crtc = CrtcId(u32::from(crtc));
                     let taken = if lost {
-                        self.driver.lost(ONLY_CARD, crtc, now)
+                        self.driver.lost(card, crtc, now)
                     } else {
-                        self.driver.stalled(ONLY_CARD, crtc, now)
+                        self.driver.stalled(card, crtc, now)
                     };
                     let next = if taken {
                         "it is switched off and set up again"
@@ -3982,14 +4589,18 @@ impl State {
     fn render(&mut self, index: usize) {
         self.sleep_follows();
         let now = Instant::now();
-        if !self.driver.draws(ONLY_CARD)
-            || !self.card.active()
-            || self.card.holding.holds_frames(self.driver.due(now))
-            || self.card.switching_beside(index, now)
-        {
+        let ready = self.card.screens.get(index);
+        let waits = match ready.map(|screen| screen.card) {
+            Some(ONLY_CARD) => {
+                self.card.holding.holds_frames(self.driver.due(now))
+                    || self.card.switching_beside(index, now)
+            }
+            Some(id) => !self.driver.draws(id),
+            None => true,
+        };
+        if waits || !self.driver.draws(ONLY_CARD) || !self.card.active() {
             return;
         }
-        let ready = self.card.screens.get(index);
         if !ready.is_some_and(|screen| screen.pacer.can_draw() && screen.drawn.is_none()) {
             return;
         }
@@ -4040,7 +4651,7 @@ impl State {
                 &card.flips,
                 &card.copies,
                 ground(locked, card.plain),
-                u32::from(screen.connector),
+                screen.socket(),
             )
         };
         let scenery = Rc::new(Scenery {
@@ -4360,14 +4971,13 @@ impl State {
     fn windows_on(&mut self, index: usize) -> Option<Windows> {
         let server = self.server.as_mut()?;
         let screen = self.card.screens.get(index)?;
-        let connector = u32::from(screen.connector);
         let shown = shown_on(
             &self.card.places,
             &self.card.turns,
             &self.card.flips,
             &self.card.copies,
             Ground::default(),
-            connector,
+            screen.socket(),
         );
         let (place, turn, flipped) = (shown.place?, shown.turn, shown.flipped);
         let spot = self.card.desk.iter().find(|spot| spot.place.0 == place)?;
@@ -4384,8 +4994,12 @@ impl State {
         };
         let strain = &self.card.strain;
         server.draws_effects(strain.looks());
-        let by_the_card = |screen: &Screen| matches!(screen.surface, Buffers::Gbm(_));
-        server.moves(strain.animations() && self.card.screens.iter().all(by_the_card));
+        let by_the_card = self
+            .card
+            .screens
+            .iter()
+            .all(|screen| screen.surface.by_the_card());
+        server.moves(strain.animations() && by_the_card);
         if let Some(gl) = self.card.gpu.as_mut().and_then(|gpu| gpu.gl.as_mut()) {
             server.keeps_the_closed(gl.drawing.renderer(), &mut gl.textures);
             server.keeps_the_resized(gl.drawing.renderer(), &mut gl.textures);
@@ -4435,7 +5049,10 @@ impl State {
 
     fn frame_failed(&mut self, index: usize, error: String) {
         self.motion_ends();
-        let owned = self.card.owned(ONLY_CARD);
+        let Some(id) = self.card.screens.get(index).map(|screen| screen.card) else {
+            return;
+        };
+        let owned = self.card.owned(id);
         let card = &mut self.card;
         let Some(screen) = card.screens.get_mut(index) else {
             return;
@@ -4449,12 +5066,12 @@ impl State {
             screen.pacer.refused_by_the_seat(now);
             false
         };
-        if counted && self.driver.failing(ONLY_CARD, crtc, now, &error) {
+        if counted && self.driver.failing(id, crtc, now, &error) {
             screen.pacer.give_up();
             let connector = u32::from(screen.connector);
             card.note(&flip::kept_failing(index + 1, connector, &error));
         }
-        self.driver.doubt_as(card, ONLY_CARD, now, error, owned);
+        self.driver.doubt_as(card, id, now, error, owned);
     }
 
     fn look_at_kept_frames(&mut self) {
@@ -4497,8 +5114,12 @@ impl State {
                 .screens
                 .get(index)
                 .is_some_and(|screen| screen.surface.flips());
-            let waits =
-                card.holding.holds_frames(due && flips) || card.switching_beside(index, now);
+            let own = card
+                .screens
+                .get(index)
+                .is_some_and(|screen| screen.card == ONLY_CARD);
+            let waits = own
+                && (card.holding.holds_frames(due && flips) || card.switching_beside(index, now));
             let Some(screen) = card.screens.get_mut(index) else {
                 continue;
             };
@@ -4508,6 +5129,9 @@ impl State {
             if !ours || screen.sight.drawn_before(lock) {
                 screen.drawn = None;
                 screen.rest.forget();
+                if !own {
+                    screen.surface.forgets();
+                }
                 continue;
             }
             if waits {
@@ -4524,17 +5148,21 @@ impl State {
                 gpu::Waited::Done => {
                     let awaited = drawn.awaited.take();
                     screen.drawn = None;
-                    let Buffers::Gbm(surface) = &mut screen.surface else {
-                        continue;
-                    };
                     let pulse = card.pulse.clone();
-                    let switching = !surface.flips();
+                    let switching = !flips;
                     let _busy = pulse.busy(if switching {
                         Doing::Switching
                     } else {
                         Doing::Drawing
                     });
-                    match surface.queue_buffer(None) {
+                    let handed = match &mut screen.surface {
+                        Buffers::Gbm(surface) => surface.queue_buffer(None),
+                        _ => card.hands_over(index, lock),
+                    };
+                    let Some(screen) = card.screens.get_mut(index) else {
+                        continue;
+                    };
+                    match handed {
                         Ok(()) => {
                             screen.awaited = awaited;
                             if switching {
@@ -4542,10 +5170,22 @@ impl State {
                             } else {
                                 screen.pacer.submitted(now);
                             }
-                            card.frame_submitted(index);
+                            if own {
+                                card.frame_submitted(index);
+                            } else {
+                                screen.sight.submitted();
+                            }
                         }
-                        Err(Unshown::Busy) => self.frame_busy(index),
+                        Err(Unshown::Busy) => {
+                            if !own {
+                                screen.surface.forgets();
+                            }
+                            self.frame_busy(index);
+                        }
                         Err(Unshown::Failed(why)) => {
+                            if !own {
+                                screen.surface.forgets();
+                            }
                             self.frame_failed(index, format!("cannot show a frame: {why}"));
                         }
                     }
@@ -4613,6 +5253,16 @@ impl State {
     }
 
     fn cpu_screens_instead(&mut self, now: Instant, why: &str) {
+        let carried: BTreeSet<CardId> = self
+            .card
+            .screens
+            .iter()
+            .filter(|screen| matches!(screen.surface, Buffers::CarriedFromTheCard(_)))
+            .map(|screen| screen.card)
+            .collect();
+        for id in carried {
+            self.taken_anew(id);
+        }
         for screen in &mut self.card.screens {
             screen.drawn = None;
             screen.rest.forget();
@@ -4769,7 +5419,7 @@ impl State {
             .screens
             .iter()
             .map(|screen| {
-                let place = card.places.get(&u32::from(screen.connector)).copied();
+                let place = card.places.get(&screen.socket()).copied();
                 let latest = match screen.surface.last_drawn() {
                     None => control::Latest::Nothing,
                     Some((_, true)) => control::Latest::Withheld,
@@ -4796,13 +5446,13 @@ impl State {
                 return refused(&format!("screen {} lost its last picture", shot.screen));
             };
             let size = buffer.size();
-            let copied = match (&screen.surface, gl.as_mut()) {
-                (Buffers::Rows(_), _) => copied(&mut card.renderer, &mut buffer, &file, shot.at),
-                (Buffers::Gbm(_), Some(gl)) => {
+            let copied = match (screen.surface.by_the_card(), gl.as_mut()) {
+                (false, _) => copied(&mut card.renderer, &mut buffer, &file, shot.at),
+                (true, Some(gl)) => {
                     gpu::copy_asked(gl.drawing.renderer(), &mut buffer, size, Fourcc::Abgr8888)
                         .map(|picture| asked.push((shot.at, picture)))
                 }
-                (Buffers::Gbm(_), None) => Err(GPU_DRAWING_GONE.to_string()),
+                (true, None) => Err(GPU_DRAWING_GONE.to_string()),
             };
             if let Err(why) = copied {
                 return refused(&format!("screen {}: {why}", shot.screen));
@@ -4954,7 +5604,10 @@ impl State {
                     return control::Said::Told(self.logout(asked));
                 }
                 control::Request::Status => self.status().told(),
-                control::Request::OutputRetry => control::retried(self.driver.retry(now)),
+                control::Request::OutputRetry => {
+                    self.looks_at_every_card();
+                    control::retried(self.driver.retry(now))
+                }
                 control::Request::ScreensOff => {
                     control::switched(true, self.goes_dark(now, ASKED_BY_BACHCTL))
                 }
@@ -5134,7 +5787,7 @@ impl State {
                 .called()
                 .iter()
                 .find(|(_, called)| Some(&called.port) == monitor.port.as_ref())
-                .and_then(|(socket, _)| card.copies.get(&socket.connector.0))
+                .and_then(|(socket, _)| card.copies.get(socket))
                 .and_then(|copied| self.driver.number_of(copied.place.0));
             monitor.shows = heads
                 .iter()
@@ -5197,13 +5850,17 @@ impl State {
             other_cards: self.inventory.others(
                 Path::new(DRM_CLASS),
                 self.card.gpu.as_ref().map(|gpu| gpu.path.as_path()),
+                |path| {
+                    let mut besides = self.card.besides.iter();
+                    besides.any(|beside| beside.path == path && beside.is_in_use())
+                },
             ),
             drawing: self.card.gpu.as_ref().map(|gpu| {
                 let by_the_cpu = self
                     .card
                     .screens
                     .iter()
-                    .filter(|screen| matches!(screen.surface, Buffers::Rows(_)))
+                    .filter(|screen| !screen.surface.by_the_card())
                     .count();
                 control::Drawing {
                     chosen: gpu.chosen.clone(),
@@ -5215,13 +5872,14 @@ impl State {
             power: self.driver.power(),
             lid: self.driver.lid_told(),
             settings: self.standing,
-            monitors: self.driver.monitors(),
+            monitors: self.driver.monitors(|card| self.card.name_beside(card)),
             screens: self
                 .card
                 .screens
                 .iter()
                 .map(|screen| ScreenStatus {
                     connector: u32::from(screen.connector),
+                    other_card: self.card.name_beside(screen.card),
                     crtc: u32::from(screen.crtc),
                     width: screen.width,
                     height: screen.height,
@@ -5363,21 +6021,21 @@ pub(super) fn handle<H: From<RawResourceHandle>>(number: u32) -> Option<H> {
 }
 
 fn shown_on(
-    places: &BTreeMap<u32, u64>,
-    turns: &BTreeMap<u32, Turn>,
-    flips: &BTreeSet<u32>,
-    copies: &BTreeMap<u32, Copied>,
+    places: &BTreeMap<Socket, u64>,
+    turns: &BTreeMap<Socket, Turn>,
+    flips: &BTreeSet<Socket>,
+    copies: &BTreeMap<Socket, Copied>,
     ground: Ground,
-    connector: u32,
+    socket: Socket,
 ) -> Shown {
-    let copied = copies.get(&connector);
+    let copied = copies.get(&socket);
     Shown {
         place: match copied {
             Some(copied) => Some(copied.place.0),
-            None => places.get(&connector).copied(),
+            None => places.get(&socket).copied(),
         },
-        turn: turns.get(&connector).copied().unwrap_or_default(),
-        flipped: flips.contains(&connector),
+        turn: turns.get(&socket).copied().unwrap_or_default(),
+        flipped: flips.contains(&socket),
         copied: copied.map(|copied| copied.picture),
         ground,
         padlock: 0,
@@ -5419,17 +6077,17 @@ impl Lit for Remode<'_> {
         let on = (
             self.screen.connector,
             self.screen.crtc,
-            surface.surface().plane(),
+            surface.surface()?.plane(),
         );
         trial::lit_screen(self.drm, self.fd, self.left, on, surface.format(), &mode)
     }
 
     fn ask(&mut self, mode: DrmMode) -> Result<(), String> {
-        self.screen.surface.surface_mut().use_mode(mode)
+        self.screen.surface.surface_mut()?.use_mode(mode)
     }
 
     fn show(&mut self) -> Result<(), String> {
-        let (width, height) = self.screen.surface.surface().pending_mode().size();
+        let (width, height) = self.screen.surface.surface()?.pending_mode().size();
         let size = Size::from((i32::from(width), i32::from(height)));
         let (frames, shown) = (self.screen.frames, self.shown);
         let _busy = self.pulse.busy(Doing::Switching);
@@ -5447,7 +6105,7 @@ impl Lit for Remode<'_> {
                     painted(cpu, buffer, &scene).map(drop)
                 })
             }
-            Buffers::Gbm(_) => Err(NOT_IN_PLACE.to_string()),
+            _ => Err(NOT_IN_PLACE.to_string()),
         };
         showed.map_err(|e| format!("cannot show a frame in the new mode: {e}"))
     }
@@ -5497,9 +6155,14 @@ fn draw(
     let switching = !screen.surface.flips();
     let made = match &mut screen.surface {
         Buffers::Rows(surface) => frame.drawn(surface, cpu, kept, captures),
+        Buffers::CarriedFromTheCpu(carried) => frame.drawn(carried, cpu, kept, captures),
         Buffers::Gbm(surface) => {
             let gl = gl.ok_or_else(|| Undrawn::Failed(GPU_DRAWING_GONE.to_string()))?;
             frame.drawn(surface, gl, kept, captures)
+        }
+        Buffers::CarriedFromTheCard(carried) => {
+            let gl = gl.ok_or_else(|| Undrawn::Failed(GPU_DRAWING_GONE.to_string()))?;
+            frame.drawn(carried, gl, kept, captures)
         }
     }?;
     if made.handed == Handed::Over {
@@ -5512,6 +6175,116 @@ fn draw(
     screen.frames = screen.frames.wrapping_add(1);
     screen.shown.frames.drew(pixels(made.size), pixels(size));
     Ok(made)
+}
+
+trait Target<R> {
+    fn takes<T>(
+        &mut self,
+        reads: impl FnOnce(&mut Memory, &Label) -> T,
+    ) -> Result<(Dmabuf, T), String>;
+    fn remembers(&mut self, says: impl FnOnce(&mut Memory, &Label));
+    fn hands_over(
+        &mut self,
+        renderer: &mut R,
+        done: SyncPoint,
+        only: Option<Rectangle<i32, Physical>>,
+        pulse: &Pulse,
+    ) -> Result<Option<SyncPoint>, Undrawn>;
+}
+
+impl<K: dumb::Kind, R> Target<R> for dumb::Surface<K>
+where
+    <K::Allocator as Allocator>::Error: std::fmt::Display,
+    <K::Buffer as AsDmabuf>::Error: std::fmt::Display,
+{
+    fn takes<T>(
+        &mut self,
+        reads: impl FnOnce(&mut Memory, &Label) -> T,
+    ) -> Result<(Dmabuf, T), String> {
+        self.next_buffer_with(reads)
+    }
+
+    fn remembers(&mut self, says: impl FnOnce(&mut Memory, &Label)) {
+        self.remembers(says);
+    }
+
+    fn hands_over(
+        &mut self,
+        _: &mut R,
+        done: SyncPoint,
+        _: Option<Rectangle<i32, Physical>>,
+        pulse: &Pulse,
+    ) -> Result<Option<SyncPoint>, Undrawn> {
+        let switching = !self.flips();
+        let handover = if switching {
+            gpu::Handover::Modeset
+        } else {
+            gpu::Handover::Flip {
+                takes_fences: self.takes_fences(),
+            }
+        };
+        let fence = match gpu::drawn(&done, handover) {
+            gpu::Drawn::Done => None,
+            gpu::Drawn::Fenced(fence) => Some(fence),
+            gpu::Drawn::Later => return Ok(Some(done)),
+        };
+        let _busy = switching.then(|| pulse.busy(Doing::Switching));
+        self.queue_buffer(fence).map_err(not_shown)?;
+        Ok(None)
+    }
+}
+
+impl Target<GlesRenderer> for Carried<GlesRenderer> {
+    fn takes<T>(
+        &mut self,
+        reads: impl FnOnce(&mut Memory, &Label) -> T,
+    ) -> Result<(Dmabuf, T), String> {
+        Ok(self.next_buffer_with(reads))
+    }
+
+    fn remembers(&mut self, says: impl FnOnce(&mut Memory, &Label)) {
+        self.remembers(says);
+    }
+
+    fn hands_over(
+        &mut self,
+        renderer: &mut GlesRenderer,
+        _: SyncPoint,
+        only: Option<Rectangle<i32, Physical>>,
+        _: &Pulse,
+    ) -> Result<Option<SyncPoint>, Undrawn> {
+        self.asks(renderer, only).map_err(Undrawn::Failed)?;
+        gpu::asked_until(renderer, gpu::fence)
+            .map(Some)
+            .map_err(|unpainted| match unpainted {
+                gpu::Unpainted::Failed(why) => Undrawn::Failed(why),
+                gpu::Unpainted::NoFence => Undrawn::NoGpu(gpu::NO_SYNC),
+            })
+    }
+}
+
+impl Target<PixmanRenderer> for Carried<PixmanRenderer> {
+    fn takes<T>(
+        &mut self,
+        reads: impl FnOnce(&mut Memory, &Label) -> T,
+    ) -> Result<(Dmabuf, T), String> {
+        Ok(self.next_buffer_with(reads))
+    }
+
+    fn remembers(&mut self, says: impl FnOnce(&mut Memory, &Label)) {
+        self.remembers(says);
+    }
+
+    fn hands_over(
+        &mut self,
+        renderer: &mut PixmanRenderer,
+        done: SyncPoint,
+        only: Option<Rectangle<i32, Physical>>,
+        _: &Pulse,
+    ) -> Result<Option<SyncPoint>, Undrawn> {
+        self.asks(renderer, only).map_err(Undrawn::Failed)?;
+        Ok(Some(done))
+    }
 }
 
 struct ToDraw<'a> {
@@ -5531,16 +6304,14 @@ struct Kept<'a> {
 }
 
 impl ToDraw<'_> {
-    fn drawn<K: dumb::Kind, R: Draws>(
+    fn drawn<R: Draws>(
         &self,
-        surface: &mut dumb::Surface<K>,
+        surface: &mut impl Target<R>,
         brush: Brush<'_, R>,
         kept: Kept<'_>,
         captures: &mut Captures,
     ) -> Result<Made, Undrawn>
     where
-        <K::Allocator as Allocator>::Error: std::fmt::Display,
-        <K::Buffer as AsDmabuf>::Error: std::fmt::Display,
         R::Error: std::fmt::Display,
         R::TextureId: Clone,
     {
@@ -5558,13 +6329,12 @@ impl ToDraw<'_> {
             canvas,
             mut lent,
         } = brush;
-        let switching = !surface.flips();
         let on = |windows: &Windows, only| wayland::Onto {
             only,
             ..windows.onto
         };
         let (mut buffer, only) = surface
-            .next_buffer_with(|memory, label| scenery.part_over(memory, label, next))
+            .takes(|memory, label| scenery.part_over(memory, label, next))
             .map_err(|e| Undrawn::Failed(format!("cannot get a buffer: {e}")))?;
         let readied = match windows {
             Some(windows) => wayland::imported_beside(
@@ -5598,25 +6368,9 @@ impl ToDraw<'_> {
         let unshown = readied.left_out.or(drawn.refused);
         let went = Went::of(readied.complete && unshown.is_none(), readied.only);
         surface.remembers(|memory, label| went.leaves(scenery, memory, label));
-        let handover = if switching {
-            gpu::Handover::Modeset
-        } else {
-            gpu::Handover::Flip {
-                takes_fences: surface.takes_fences(),
-            }
-        };
-        let fence = match gpu::drawn(&done, handover) {
-            gpu::Drawn::Done => Some(None),
-            gpu::Drawn::Fenced(fence) => Some(Some(fence)),
-            gpu::Drawn::Later => None,
-        };
-        let handed = match fence {
-            Some(fence) => {
-                let _busy = switching.then(|| pulse.busy(Doing::Switching));
-                surface.queue_buffer(fence).map_err(not_shown)?;
-                Handed::Over
-            }
-            None => {
+        let handed = match surface.hands_over(renderer, done, readied.only, pulse)? {
+            None => Handed::Over,
+            Some(done) => {
                 *kept.drawn = Some(Unfinished {
                     done,
                     since: Instant::now(),
@@ -5783,7 +6537,7 @@ fn painted(
     Ok((done, drawn))
 }
 
-fn lit_by<K: dumb::Kind>(
+pub(super) fn lit_by<K: dumb::Kind>(
     drm: &mut DrmDevice,
     (fd, unfreed): (&DrmDeviceFd, &kms::Unfreed),
     (connector, crtc, mode): (connector::Handle, crtc::Handle, &DrmMode),
@@ -5851,27 +6605,42 @@ fn address(class: &Path, node: &Path) -> Option<String> {
     Some(device.file_name()?.to_str()?.to_string())
 }
 
-fn hangs_on(class: &Path, node: &Path) -> Hangs {
-    let mut hangs = Hangs::default();
+fn sockets(class: &Path, node: &Path) -> Vec<(String, String)> {
     let Some(card) = node.file_name().and_then(|name| name.to_str()) else {
-        return hangs;
+        return Vec::new();
     };
-    let sockets = std::fs::read_dir(class.join(card)).into_iter().flatten();
-    for socket in sockets.flatten() {
-        let name = socket.file_name();
-        let Some(kind) = name
-            .to_str()
-            .and_then(|name| name.strip_prefix(card)?.strip_prefix('-'))
-        else {
-            continue;
-        };
-        let status = std::fs::read_to_string(socket.path().join("status"));
-        if status.is_ok_and(|status| status.trim() == "connected") {
-            hangs.monitor = true;
-            hangs.panel |= PANELS.iter().any(|panel| kind.starts_with(panel));
-        }
+    let listed = std::fs::read_dir(class.join(card)).into_iter().flatten();
+    listed
+        .flatten()
+        .filter_map(|socket| {
+            let name = socket.file_name();
+            let kind = name.to_str()?.strip_prefix(card)?.strip_prefix('-')?;
+            let status = std::fs::read_to_string(socket.path().join("status")).ok()?;
+            Some((kind.to_string(), status.trim().to_string()))
+        })
+        .collect()
+}
+
+fn hangs_on(class: &Path, node: &Path) -> Hangs {
+    let sockets = sockets(class, node);
+    let mut used = sockets.iter().filter(|(_, status)| status == "connected");
+    Hangs {
+        monitor: used.clone().next().is_some(),
+        panel: used.any(|(kind, _)| PANELS.iter().any(|panel| kind.starts_with(panel))),
     }
-    hangs
+}
+
+fn has_unknown_sockets(class: &Path, node: &Path) -> bool {
+    sockets(class, node)
+        .iter()
+        .any(|(_, status)| status == "unknown")
+}
+
+fn left_by_the_firmware(class: &Path, node: &Path) -> bool {
+    node.file_name()
+        .and_then(|name| std::fs::read_link(class.join(name).join("device/driver")).ok())
+        .and_then(|driver| driver.file_name().map(std::ffi::OsStr::to_os_string))
+        .is_some_and(|driver| FIRMWARE_PICTURE.iter().any(|name| driver == *name))
 }
 
 struct Inventory {
@@ -5922,6 +6691,14 @@ impl Inventory {
         )
     }
 
+    fn beside(&self, class: &Path, eligible: &[PathBuf]) -> Vec<(Dev, PathBuf)> {
+        self.known
+            .iter()
+            .filter(|(_, path)| eligible.contains(path) && !left_by_the_firmware(class, path))
+            .map(|(device, path)| (*device, path.clone()))
+            .collect()
+    }
+
     fn passed_over(&self, class: &Path, driven: Option<&Path>) -> Option<String> {
         let driven = address(class, driven?);
         self.named
@@ -5929,13 +6706,25 @@ impl Inventory {
             .filter(|named| driven.as_ref() != Some(named))
     }
 
-    fn others(&self, class: &Path, driven: Option<&Path>) -> Vec<(String, bool)> {
+    fn others(
+        &self,
+        class: &Path,
+        driven: Option<&Path>,
+        shows: impl Fn(&Path) -> bool,
+    ) -> Vec<(String, OtherCard)> {
         self.known
             .values()
             .filter(|path| Some(path.as_path()) != driven)
             .map(|path| {
                 let named = address(class, path).unwrap_or_else(|| path.display().to_string());
-                (named, hangs_on(class, path).monitor)
+                let other = if shows(path) {
+                    OtherCard::Shows
+                } else if hangs_on(class, path).monitor {
+                    OtherCard::StaysDark
+                } else {
+                    OtherCard::Empty
+                };
+                (named, other)
             })
             .collect()
     }
@@ -6214,9 +7003,14 @@ mod tests {
     #[test]
     fn a_screen_that_mirrors_shows_the_place_and_the_size_of_what_it_copies_with_its_own_turn_and_flip()
      {
-        let places = BTreeMap::from([(7, 1), (8, 2)]);
-        let turns = BTreeMap::from([(8, Turn::Right)]);
-        let flips = BTreeSet::from([8]);
+        let on = |card, connector| Socket {
+            card: CardId(card),
+            connector: ConnectorId(connector),
+        };
+        let (seven, eight) = (on(1, 7), on(1, 8));
+        let places = BTreeMap::from([(seven, 1), (eight, 2), (on(2, 7), 3)]);
+        let turns = BTreeMap::from([(eight, Turn::Right)]);
+        let flips = BTreeSet::from([eight]);
         let picture = bach_model::Size {
             width: 1920,
             height: 1080,
@@ -6225,9 +7019,9 @@ mod tests {
             place: PlaceId(1),
             picture,
         };
-        let copies = BTreeMap::from([(8, copied)]);
+        let copies = BTreeMap::from([(eight, copied)]);
         assert_eq!(
-            shown_on(&places, &turns, &flips, &copies, Ground::Numbered, 7),
+            shown_on(&places, &turns, &flips, &copies, Ground::Numbered, seven),
             Shown {
                 place: Some(1),
                 turn: Turn::Upright,
@@ -6240,7 +7034,7 @@ mod tests {
             }
         );
         assert_eq!(
-            shown_on(&places, &turns, &flips, &copies, Ground::Numbered, 8),
+            shown_on(&places, &turns, &flips, &copies, Ground::Numbered, eight),
             Shown {
                 place: Some(1),
                 turn: Turn::Right,
@@ -6259,7 +7053,7 @@ mod tests {
                 &flips,
                 &BTreeMap::new(),
                 Ground::Numbered,
-                8
+                eight
             ),
             Shown {
                 place: Some(2),
@@ -6273,11 +7067,11 @@ mod tests {
             }
         );
         assert_eq!(
-            shown_on(&places, &turns, &flips, &copies, Ground::Numbered, 9),
+            shown_on(&places, &turns, &flips, &copies, Ground::Numbered, on(1, 9)),
             Shown::default()
         );
         assert_eq!(
-            shown_on(&places, &turns, &flips, &copies, Ground::Black, 9),
+            shown_on(&places, &turns, &flips, &copies, Ground::Black, on(1, 9)),
             Shown {
                 ground: Ground::Black,
                 ..Shown::default()
@@ -6288,12 +7082,16 @@ mod tests {
             at: bach_model::Point::default(),
             size: picture,
         };
-        let answers = |copies: &BTreeMap<u32, Copied>, connector| {
-            shown_on(&places, &turns, &flips, copies, Ground::Numbered, connector).answers_for(spot)
+        let answers = |copies: &BTreeMap<Socket, Copied>, socket| {
+            shown_on(&places, &turns, &flips, copies, Ground::Numbered, socket).answers_for(spot)
         };
-        assert_eq!(answers(&copies, 7), Some(spot));
-        assert_eq!(answers(&copies, 8), None);
-        assert_eq!(answers(&BTreeMap::new(), 8), Some(spot));
+        assert_eq!(answers(&copies, seven), Some(spot));
+        assert_eq!(answers(&copies, eight), None);
+        assert_eq!(answers(&BTreeMap::new(), eight), Some(spot));
+        assert_eq!(
+            shown_on(&places, &turns, &flips, &copies, Ground::Numbered, on(2, 7)).place,
+            Some(3)
+        );
     }
 
     #[test]
@@ -6383,10 +7181,14 @@ mod tests {
             Some("0000:01:00.0".to_string())
         );
         assert_eq!(
-            Inventory::new((0..3).map(|n| (n, path(n))), None).others(&class, Some(&path(1))),
+            Inventory::new((0..3).map(|n| (n, path(n))), None).others(
+                &class,
+                Some(&path(1)),
+                |_| false
+            ),
             [
-                ("0000:01:00.0".to_string(), true),
-                ("0000:0f:00.0".to_string(), false)
+                ("0000:01:00.0".to_string(), OtherCard::StaysDark),
+                ("0000:0f:00.0".to_string(), OtherCard::Empty)
             ]
         );
         std::fs::remove_dir_all(&base).unwrap();

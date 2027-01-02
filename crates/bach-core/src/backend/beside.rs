@@ -1,0 +1,731 @@
+use std::collections::{BTreeMap, VecDeque};
+use std::fs::File;
+use std::os::fd::{AsFd, OwnedFd};
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
+use std::sync::atomic::AtomicBool;
+use std::thread::JoinHandle;
+use std::time::{Duration, Instant};
+
+use bach_model::{ConnectorId, CrtcId};
+use calloop::channel::{Channel, Event as Told, SyncSender};
+use calloop::{EventLoop, LoopHandle, RegistrationToken};
+use smithay::backend::allocator::dumb::DumbAllocator;
+use smithay::backend::drm::{DrmDevice, DrmDeviceFd, DrmEvent, DrmEventMetadata, DrmEventTime};
+use smithay::reexports::drm::control::{
+    Device as ControlDevice, Event as DrmControlEvent, Mode as DrmMode, connector, crtc,
+};
+
+use crate::adapter::{CardId, Order, Request, Unlit};
+use crate::backend::dumb::{self, DumbSurface, Unshown};
+use crate::backend::kms;
+use crate::backend::showing::{Facts, Flip, Frame, Glass, Part, Picture, Said, Shows};
+use crate::backend::trial;
+use crate::backend::tty::{handle, lit_by};
+
+pub const WORDS_QUEUED: usize = 32;
+pub const PATIENCE: Duration = Duration::from_secs(10);
+const FIRST_PAUSE: Duration = Duration::from_secs(2);
+const LONGEST_PAUSE: Duration = Duration::from_secs(600);
+const KEPT_CHANGES: usize = 4;
+const AGAIN: Duration = Duration::from_millis(16);
+const DRAIN_READS: usize = 32;
+pub const PIXEL: usize = 4;
+
+pub type Lights = (ConnectorId, CrtcId, DrmMode);
+
+pub enum Word {
+    Begin(DrmDeviceFd),
+    Order(Order<DrmMode>),
+    Frame(Frame),
+    Look,
+    End,
+}
+
+#[derive(Debug)]
+pub enum News {
+    Awake,
+    Said(Said),
+    Ended(Option<String>),
+}
+
+pub type Tell = SyncSender<(CardId, News)>;
+
+pub fn start(
+    card: CardId,
+    render_node: Option<PathBuf>,
+    facts: Arc<Facts>,
+    tell: Tell,
+) -> Result<(SyncSender<Word>, JoinHandle<()>), String> {
+    let (words, heard) = calloop::channel::sync_channel(WORDS_QUEUED);
+    let thread = std::thread::Builder::new()
+        .name("bach-card".to_string())
+        .spawn(move || {
+            let awake = render_node.and_then(|node| File::open(node).ok());
+            let why = match tell.try_send((card, News::Awake)) {
+                Ok(()) => serve(card, heard, &facts, &tell, awake).err(),
+                Err(_) => None,
+            };
+            let _ = tell.try_send((card, News::Ended(why)));
+        })
+        .map_err(|e| format!("cannot start the thread of a graphics card: {e}"))?;
+    Ok((words, thread))
+}
+
+#[derive(Default)]
+pub struct Looks(BTreeMap<u64, Look>);
+
+#[derive(Default)]
+struct Look {
+    due: Option<Instant>,
+    rests_until: Option<Instant>,
+    pause: Option<Duration>,
+}
+
+impl Looks {
+    pub fn unknown(&mut self, device: u64, now: Instant) {
+        self.0.entry(device).or_insert_with(|| Look {
+            due: Some(now),
+            ..Look::default()
+        });
+    }
+
+    pub fn word(&mut self, device: u64, now: Instant) {
+        let look = self.0.entry(device).or_default();
+        look.due = Some(look.rests_until.map_or(now, |until| until.max(now)));
+    }
+
+    pub fn is_due(&self, device: u64, now: Instant) -> bool {
+        self.0
+            .get(&device)
+            .and_then(|look| look.due)
+            .is_some_and(|due| due <= now)
+    }
+
+    pub fn waits(&self) -> bool {
+        self.0.values().any(|look| look.due.is_some())
+    }
+
+    pub fn opens(&mut self, device: u64) {
+        self.0.entry(device).or_default().due = None;
+    }
+
+    pub fn finds(&mut self, device: u64, monitor: bool, now: Instant) {
+        let look = self.0.entry(device).or_default();
+        if monitor {
+            *look = Look::default();
+            return;
+        }
+        let pause = look.pause.map_or(FIRST_PAUSE, |pause| pause * 2);
+        look.pause = Some(pause.min(LONGEST_PAUSE));
+        look.rests_until = now.checked_add(pause.min(LONGEST_PAUSE));
+    }
+
+    pub fn forgets(&mut self, device: u64) {
+        self.0.remove(&device);
+    }
+}
+
+pub struct Opened {
+    pub seat: OwnedFd,
+    pub scans: std::sync::mpsc::SyncSender<Request>,
+    pub retired: Arc<AtomicBool>,
+}
+
+pub struct Beside {
+    pub id: CardId,
+    pub device: u64,
+    pub path: PathBuf,
+    pub opened: Option<Opened>,
+    pub covered: Option<u64>,
+    pub looked: bool,
+    words: SyncSender<Word>,
+    thread: JoinHandle<()>,
+    facts: Arc<Facts>,
+    asked: Option<(Instant, Option<Lights>)>,
+    skips: u32,
+    silent: bool,
+    gone: bool,
+    ending: bool,
+}
+
+pub enum Heard {
+    Nothing,
+    Anew,
+    Done(Option<Lights>),
+}
+
+impl Beside {
+    pub fn new(
+        id: CardId,
+        (device, path): (u64, PathBuf),
+        (words, thread): (SyncSender<Word>, JoinHandle<()>),
+        facts: Arc<Facts>,
+    ) -> Self {
+        Self {
+            id,
+            device,
+            path,
+            opened: None,
+            covered: None,
+            looked: false,
+            words,
+            thread,
+            facts,
+            asked: None,
+            skips: 0,
+            silent: false,
+            gone: false,
+            ending: false,
+        }
+    }
+
+    fn talks(&self) -> bool {
+        !self.silent && !self.gone && !self.ending
+    }
+
+    pub fn is_in_use(&self) -> bool {
+        self.opened.is_some() && !self.silent && !self.gone
+    }
+
+    pub fn has_ended(&self) -> bool {
+        self.thread.is_finished()
+    }
+
+    pub fn is_ending(&self) -> bool {
+        self.ending
+    }
+
+    pub fn scans(&self) -> Option<&std::sync::mpsc::SyncSender<Request>> {
+        let opened = self.opened.as_ref().filter(|_| self.talks())?;
+        Some(&opened.scans)
+    }
+
+    pub fn begins(&mut self, opened: Opened, fd: DrmDeviceFd) -> Result<(), String> {
+        self.opened = Some(opened);
+        self.words
+            .try_send(Word::Begin(fd))
+            .map_err(|_| "its thread does not listen".to_string())
+    }
+
+    pub fn orders(&mut self, order: Order<DrmMode>) -> bool {
+        if self.opened.is_none() || !self.talks() {
+            return false;
+        }
+        let lights = match &order {
+            Order::Light {
+                connector,
+                crtc,
+                mode,
+            } => Some((*connector, *crtc, *mode)),
+            _ => None,
+        };
+        let taken = self.words.try_send(Word::Order(order)).is_ok();
+        if taken {
+            self.skips += u32::from(self.asked.is_some());
+            self.asked = Some((Instant::now(), lights));
+        }
+        taken
+    }
+
+    pub fn answered(&mut self) -> Heard {
+        if self.skips > 0 {
+            self.skips -= 1;
+            return Heard::Nothing;
+        }
+        let asked = self.asked.take();
+        if std::mem::take(&mut self.silent) {
+            return Heard::Anew;
+        }
+        match asked {
+            Some((_, lights)) => Heard::Done(lights),
+            None => Heard::Nothing,
+        }
+    }
+
+    pub fn falls_silent(&mut self, now: Instant) -> bool {
+        let late = self
+            .asked
+            .as_ref()
+            .is_some_and(|(since, _)| now.saturating_duration_since(*since) > PATIENCE);
+        if !late || self.silent {
+            return false;
+        }
+        self.silent = true;
+        true
+    }
+
+    pub fn shows(&self, frame: Frame) -> Result<(), Unshown> {
+        self.words
+            .try_send(Word::Frame(frame))
+            .map_err(|_| Unshown::Busy)
+    }
+
+    pub fn looks(&self) {
+        let _ = self.words.try_send(Word::Look);
+    }
+
+    pub fn holds(&self, ours: bool) {
+        self.facts.holds(ours);
+    }
+
+    pub fn ends(&mut self) {
+        self.ending = self.words.try_send(Word::End).is_ok();
+    }
+
+    pub fn is_gone(&mut self) {
+        self.gone = true;
+        self.ends();
+    }
+
+    pub fn covers(&self, lock: u64) -> bool {
+        self.gone || self.opened.is_none() || self.covered == Some(lock)
+    }
+}
+
+struct Work {
+    handle: LoopHandle<'static, Work>,
+    card: CardId,
+    facts: Arc<Facts>,
+    tell: Tell,
+    awake: Option<File>,
+    shows: Option<(Shows<Panes>, RegistrationToken)>,
+    ends: Option<Result<(), String>>,
+}
+
+fn serve(
+    card: CardId,
+    heard: Channel<Word>,
+    facts: &Arc<Facts>,
+    tell: &Tell,
+    awake: Option<File>,
+) -> Result<(), String> {
+    let mut event_loop: EventLoop<'static, Work> =
+        EventLoop::try_new().map_err(|e| format!("cannot wait for a graphics card: {e}"))?;
+    let handle = event_loop.handle();
+    handle
+        .insert_source(heard, |told, (), work| match told {
+            Told::Msg(word) => work.hears(word),
+            Told::Closed => work.ends = Some(Ok(())),
+        })
+        .map_err(|e| format!("cannot hear what to show: {e}"))?;
+    let mut work = Work {
+        handle,
+        card,
+        facts: Arc::clone(facts),
+        tell: tell.clone(),
+        awake,
+        shows: None,
+        ends: None,
+    };
+    loop {
+        let owes = work
+            .shows
+            .as_ref()
+            .is_some_and(|(shows, _)| shows.owes_black(facts));
+        event_loop
+            .dispatch(owes.then_some(AGAIN), &mut work)
+            .map_err(|e| format!("cannot wait for a graphics card: {e}"))?;
+        if owes {
+            work.does(Shows::looks);
+        }
+        if let Some(ends) = work.ends.take() {
+            return ends;
+        }
+    }
+}
+
+impl Work {
+    fn hears(&mut self, word: Word) {
+        match word {
+            Word::Begin(fd) => {
+                if let Err(why) = self.begins(fd) {
+                    self.ends = Some(Err(why));
+                }
+            }
+            Word::Order(order) => self.does(|shows, facts| shows.ordered(order, facts)),
+            Word::Frame(frame) => self.does(|shows, facts| shows.framed(frame, facts)),
+            Word::Look => self.does(Shows::looks),
+            Word::End => {
+                self.does(|shows, facts| {
+                    let _ = shows.ordered(Order::Reset, facts);
+                    Vec::new()
+                });
+                self.ends = Some(Ok(()));
+            }
+        }
+    }
+
+    fn begins(&mut self, fd: DrmDeviceFd) -> Result<(), String> {
+        let (drm, events) =
+            DrmDevice::new(fd.clone(), false).map_err(|e| format!("cannot drive it: {e}"))?;
+        let token = self
+            .handle
+            .insert_source(events, |event, seen, work| match event {
+                DrmEvent::VBlank(crtc) => {
+                    let flip = flip(crtc, seen.as_ref());
+                    work.does(|shows, facts| shows.flipped(flip, facts));
+                }
+                DrmEvent::Error(error) => {
+                    work.ends = Some(Err(format!("display error: {error}")));
+                }
+            })
+            .map_err(|e| format!("cannot watch it: {e}"))?;
+        self.awake = None;
+        self.shows = Some((Shows::new(Panes::on(drm, fd)), token));
+        Ok(())
+    }
+
+    fn does(&mut self, what: impl FnOnce(&mut Shows<Panes>, &Facts) -> Vec<Said>) {
+        let Some((shows, _)) = &mut self.shows else {
+            return;
+        };
+        for said in what(shows, &self.facts) {
+            if self.tell.try_send((self.card, News::Said(said))).is_err() {
+                self.ends = Some(Err("nobody hears what it says".to_string()));
+                return;
+            }
+        }
+    }
+}
+
+fn flip(crtc: crtc::Handle, seen: Option<&DrmEventMetadata>) -> Flip {
+    Flip {
+        crtc: CrtcId(u32::from(crtc)),
+        at: seen.and_then(|seen| match seen.time {
+            DrmEventTime::Monotonic(at) => Some(at),
+            DrmEventTime::Realtime(_) => None,
+        }),
+        sequence: seen.map(|seen| seen.sequence),
+    }
+}
+
+struct Pane {
+    connector: connector::Handle,
+    crtc: crtc::Handle,
+    surface: DumbSurface,
+    whole: Part,
+    changes: Changes,
+}
+
+struct Panes {
+    drm: DrmDevice,
+    fd: DrmDeviceFd,
+    unfreed: kms::Unfreed,
+    left_by_a_test: trial::Left,
+    panes: Vec<Pane>,
+}
+
+impl Panes {
+    fn on(drm: DrmDevice, fd: DrmDeviceFd) -> Self {
+        Self {
+            drm,
+            fd,
+            unfreed: kms::Unfreed::default(),
+            left_by_a_test: trial::Left::default(),
+            panes: Vec::new(),
+        }
+    }
+
+    fn pane(&mut self, crtc: CrtcId) -> Option<&mut Pane> {
+        self.panes
+            .iter_mut()
+            .find(|pane| u32::from(pane.crtc) == crtc.0)
+    }
+}
+
+fn handles(
+    connector: ConnectorId,
+    crtc: CrtcId,
+) -> Result<(connector::Handle, crtc::Handle), String> {
+    Ok((
+        handle(connector.0).ok_or("a connector without a number")?,
+        handle(crtc.0).ok_or("a CRTC without a number")?,
+    ))
+}
+
+impl Glass for Panes {
+    type Mode = DrmMode;
+
+    fn reset(&mut self) -> Result<(), String> {
+        self.drm
+            .activate(false)
+            .map_err(|e| format!("cannot take the display back: {e}"))?;
+        self.panes.clear();
+        self.drm
+            .reset_state()
+            .map_err(|e| format!("cannot switch every screen off: {e}"))
+    }
+
+    fn light(&mut self, (on, to): (ConnectorId, CrtcId), mode: &DrmMode) -> Result<(), Unlit> {
+        let (connector, crtc) = handles(on, to)?;
+        if self
+            .panes
+            .iter()
+            .any(|pane| pane.crtc == crtc || pane.connector == connector)
+        {
+            return Err(format!("{connector:?} or {crtc:?} is still in use").into());
+        }
+        trial::new_screen(
+            &self.drm,
+            &self.fd,
+            &mut self.left_by_a_test,
+            connector,
+            crtc,
+            mode,
+        )?;
+        let fd = self.fd.clone();
+        let surface = lit_by::<dumb::Rows>(
+            &mut self.drm,
+            (&self.fd, &self.unfreed),
+            (connector, crtc, mode),
+            dumb::offered,
+            move || DumbAllocator::new(fd.clone()),
+            |_| Ok(()),
+        )?;
+        let (width, height) = mode.size();
+        self.panes.push(Pane {
+            connector,
+            crtc,
+            surface,
+            whole: Part {
+                x: 0,
+                y: 0,
+                width: usize::from(width),
+                height: usize::from(height),
+            },
+            changes: Changes::default(),
+        });
+        Ok(())
+    }
+
+    fn off(&mut self, crtc: CrtcId) -> Result<(), String> {
+        let Some(index) = self
+            .panes
+            .iter()
+            .position(|pane| u32::from(pane.crtc) == crtc.0)
+        else {
+            return Ok(());
+        };
+        if let Some(pane) = self.panes.get_mut(index) {
+            pane.surface.surface_mut().switch_off(true)?;
+        }
+        self.panes.swap_remove(index);
+        Ok(())
+    }
+
+    fn fits(
+        &mut self,
+        new: &(ConnectorId, CrtcId, DrmMode),
+        lowered: &(ConnectorId, CrtcId, DrmMode),
+    ) -> Result<(), Unlit> {
+        let (connector, crtc) = handles(new.0, new.1)?;
+        let (lit, held) = handles(lowered.0, lowered.1)?;
+        let pane = self
+            .panes
+            .iter()
+            .find(|pane| pane.crtc == held && pane.connector == lit)
+            .ok_or("the screen that would step down is not lit as it was")?;
+        trial::beside_a_lower_screen(
+            &self.drm,
+            &self.fd,
+            &mut self.left_by_a_test,
+            (connector, crtc, &new.2),
+            (lit, held, pane.surface.surface().plane()),
+            pane.surface.format(),
+            &lowered.2,
+        )
+    }
+
+    fn show(&mut self, crtc: CrtcId, picture: Picture<'_>) -> Result<(), Unshown> {
+        let pane = self
+            .pane(crtc)
+            .ok_or_else(|| "the screen is not lit".to_string())?;
+        let Pane {
+            surface,
+            whole,
+            changes,
+            ..
+        } = pane;
+        let (_, held) = surface
+            .next_buffer_with(|memory, label| memory.takes::<u64>(label).map(|held| *held))?;
+        match picture {
+            Picture::Black => surface.written(|bytes, _| bytes.fill(0))?,
+            Picture::Rows { rows, changed } => {
+                let newest = changes.adds(changed);
+                let lacks = changes.since(held).unwrap_or(*whole);
+                surface.written(|bytes, pitch| {
+                    copies(
+                        (rows, whole.width * PIXEL, (lacks.x, lacks.y)),
+                        (bytes, pitch),
+                        lacks,
+                    );
+                })?;
+                surface.remembers(|memory, label| memory.says(label, std::rc::Rc::new(newest)));
+            }
+        }
+        surface.queue_buffer(None)
+    }
+
+    fn seen(&mut self, crtc: CrtcId) {
+        if let Some(pane) = self.pane(crtc) {
+            pane.surface.frame_submitted();
+        }
+    }
+
+    fn flips(&mut self) -> Vec<Flip> {
+        let mut flips = Vec::new();
+        for _ in 0..DRAIN_READS {
+            let Ok(events) = self.drm.receive_events() else {
+                break;
+            };
+            flips.extend(events.filter_map(|event| match event {
+                DrmControlEvent::PageFlip(flip) => Some(Flip {
+                    crtc: CrtcId(u32::from(flip.crtc)),
+                    at: Some(flip.duration),
+                    sequence: Some(flip.frame),
+                }),
+                _ => None,
+            }));
+        }
+        flips
+    }
+}
+
+#[derive(Debug, Default)]
+struct Changes {
+    newest: u64,
+    kept: VecDeque<Part>,
+}
+
+impl Changes {
+    fn adds(&mut self, changed: Part) -> u64 {
+        self.newest += 1;
+        if self.kept.len() == KEPT_CHANGES {
+            self.kept.pop_front();
+        }
+        self.kept.push_back(changed);
+        self.newest
+    }
+
+    fn since(&self, held: Option<u64>) -> Option<Part> {
+        let missed = usize::try_from(self.newest.checked_sub(held?)?).ok()?;
+        let first = self.kept.len().checked_sub(missed)?;
+        self.kept.iter().skip(first).copied().reduce(Part::with)
+    }
+}
+
+pub fn copies(
+    (from, stride, (left, top)): (&[u8], usize, (usize, usize)),
+    (to, pitch): (&mut [u8], usize),
+    part: Part,
+) {
+    let bytes = part.width * PIXEL;
+    for row in 0..part.height {
+        let start = (top + row) * stride + left * PIXEL;
+        let place = (part.y + row) * pitch + part.x * PIXEL;
+        if let (Some(from), Some(to)) = (
+            from.get(start..start + bytes),
+            to.get_mut(place..place + bytes),
+        ) {
+            to.copy_from_slice(from);
+        }
+    }
+}
+
+pub fn render_node(class: &Path, card: &Path) -> Option<PathBuf> {
+    let beside = class.join(card.file_name()?).join("device/drm");
+    std::fs::read_dir(beside)
+        .ok()?
+        .filter_map(Result::ok)
+        .map(|entry| entry.file_name())
+        .find(|name| name.to_string_lossy().starts_with("renderD"))
+        .map(|name| Path::new("/dev/dri").join(name))
+}
+
+pub fn of_the_seat(opened: &impl AsFd) -> Result<DrmDeviceFd, String> {
+    let copy = opened
+        .as_fd()
+        .try_clone_to_owned()
+        .map_err(|e| format!("cannot hold it: {e}"))?;
+    Ok(DrmDeviceFd::new(smithay::utils::DeviceFd::from(copy)))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const fn part(x: usize, y: usize, width: usize, height: usize) -> Part {
+        Part {
+            x,
+            y,
+            width,
+            height,
+        }
+    }
+
+    #[test]
+    fn a_buffer_lacks_every_change_since_it_was_filled() {
+        let mut changes = Changes::default();
+        let first = changes.adds(part(0, 0, 9, 9));
+        assert_eq!(changes.since(None), None);
+        let second = changes.adds(part(1, 1, 1, 1));
+        let third = changes.adds(part(4, 2, 2, 1));
+        assert_eq!(changes.since(Some(first)), Some(part(1, 1, 5, 2)));
+        assert_eq!(changes.since(Some(second)), Some(part(4, 2, 2, 1)));
+        assert_eq!(changes.since(Some(third)), None);
+        for _ in 0..KEPT_CHANGES {
+            changes.adds(part(0, 0, 1, 1));
+        }
+        assert_eq!(changes.since(Some(second)), None);
+        assert_eq!(changes.since(Some(third)), Some(part(0, 0, 1, 1)));
+    }
+
+    #[test]
+    fn only_the_changed_part_is_copied_into_rows_of_another_length() {
+        let from: Vec<u8> = (0..4 * 4 * 3).collect();
+        let mut to = vec![0xff; 24 * 3];
+        copies((&from, 16, (1, 1)), (&mut to, 24), part(1, 1, 2, 2));
+        let mut wanted = vec![0xff; 24 * 3];
+        wanted[28..36].copy_from_slice(&from[20..28]);
+        wanted[52..60].copy_from_slice(&from[36..44]);
+        assert_eq!(to, wanted);
+    }
+
+    #[test]
+    fn a_card_that_sends_word_at_each_look_is_looked_at_ever_less_often() {
+        let (card, start) = (7, Instant::now());
+        let after = |seconds| start + Duration::from_secs(seconds);
+        let mut looks = Looks::default();
+        looks.unknown(card, start);
+        assert!(looks.is_due(card, start));
+        looks.opens(card);
+        looks.unknown(card, start);
+        assert!(!looks.waits());
+        looks.finds(card, false, start);
+        looks.word(card, start);
+        assert!(!looks.is_due(card, after(1)));
+        assert!(looks.is_due(card, after(2)));
+        looks.opens(card);
+        looks.finds(card, false, after(2));
+        looks.word(card, after(3));
+        assert!(!looks.is_due(card, after(5)));
+        assert!(looks.is_due(card, after(6)));
+        for _ in 0..20 {
+            looks.finds(card, false, after(6));
+        }
+        looks.word(card, after(7));
+        assert!(!looks.is_due(card, after(605)));
+        assert!(looks.is_due(card, after(606)));
+        looks.finds(card, true, after(700));
+        looks.word(card, after(700));
+        assert!(looks.is_due(card, after(700)));
+    }
+
+    #[test]
+    fn a_part_outside_the_picture_copies_nothing() {
+        let mut to = vec![7; 16];
+        copies((&[1; 16], 8, (1, 1)), (&mut to, 8), part(1, 1, 5, 5));
+        assert_eq!(to, vec![7; 16]);
+    }
+}
