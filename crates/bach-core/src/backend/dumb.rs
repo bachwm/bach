@@ -659,6 +659,49 @@ where
     }
 }
 
+pub struct Black {
+    framebuffer: DumbFramebuffer,
+    _buffer: DumbBuffer,
+}
+
+impl Black {
+    pub fn new(fd: &DrmDeviceFd, (width, height): (u16, u16)) -> Result<Self, String> {
+        let buffer = DumbAllocator::new(fd.clone())
+            .create_buffer(
+                u32::from(width),
+                u32::from(height),
+                Fourcc::Xrgb8888,
+                &[Modifier::Linear],
+            )
+            .map_err(|e| format!("cannot make a black picture: {e}"))?;
+        let mut handle = *buffer.handle();
+        fd.map_dumb_buffer(&mut handle)
+            .map_err(|e| format!("cannot write a black picture: {e}"))?
+            .fill(0);
+        Ok(Self {
+            framebuffer: Rows::framebuffer(fd, &buffer)?,
+            _buffer: buffer,
+        })
+    }
+}
+
+impl Surface<Gbm> {
+    pub fn queue_black(&mut self, black: &Black) -> Result<(), Unshown> {
+        let Kms::Own(screen) = &mut self.drm else {
+            return Err(Unshown::Failed(
+                "the screen takes no black picture".to_string(),
+            ));
+        };
+        let framebuffer = *black.framebuffer.as_ref();
+        if screen.flips() {
+            screen.flip(framebuffer, None)
+        } else {
+            screen.switch_on(framebuffer, None)
+        }
+        .map_err(|e| Unshown::told(&e))
+    }
+}
+
 type Mapped = RefCell<DumbMapping<'static>>;
 
 impl Surface<Rows> {

@@ -1,6 +1,6 @@
 # 0755: Bach draws one picture ahead where drawing and carrying do not fit into a refresh
 
-Status: Accepted. Follows ADR 0753, whose point 10 left this to measurements. ADR 0754 is not used yet. Rule 3 is superseded by 0757 (only the main loop's own time counts).
+Status: Accepted. Follows ADR 0753, whose point 10 left this to measurements. ADR 0754 makes the carrying itself shorter. Rule 3 is superseded by 0757 (only the main loop's own time counts).
 
 ## Context
 
