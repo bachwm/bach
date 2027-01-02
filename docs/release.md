@@ -78,10 +78,10 @@ rm bach-shot-*
 `repository-with-0.1.0` carries the version of `bach-shot` that goes, so each keeps a folder of its own. Install the new package on your own computer and try it. Then give it out, and take the old one away, so that nobody who downloads every file gets two:
 
 ```bash
-gh release upload v0.4.0 --repo bachwm/bach --clobber repository/{bach-shot-*,bach.db*,bach.files*}
-for old in repository-with-0.1.0/bach-shot-*; do
-  gh release delete-asset v0.4.0 "${old##*/}" --repo bachwm/bach --yes
-done
+gh release upload v0.4.0 --repo bachwm/bach --clobber repository/{bach-shot-*,bach.db*,bach.files*} &&
+  for old in repository-with-0.1.0/bach-shot-*; do
+    gh release delete-asset v0.4.0 "${old##*/}" --repo bachwm/bach --yes
+  done
 ```
 
 While the files go up, which takes some seconds, `pacman` may refuse the list. `packaging/arch/bach-shot.version` gets the new number with the next version of Bach.
