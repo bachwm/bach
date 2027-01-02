@@ -2055,7 +2055,7 @@ fn a_session_that_systemd_or_the_portals_give_to_another_desktop_is_told() {
         "Session",
         Verdict::Warning,
         "takes Bach for another desktop",
-        "dbus-update-activation-environment --systemd",
+        "XDG_CURRENT_DESKTOP DISPLAY && systemctl --user stop '*xdg-desktop-portal*.service'",
     );
 }
 

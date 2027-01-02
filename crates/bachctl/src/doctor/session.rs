@@ -68,7 +68,7 @@ fn systemd(files: &Files, served: &Result<Served, String>) -> Finding {
         Ok(Served::Misnamed) => Finding::warning(
             "the system takes Bach for another desktop, so screen sharing and file dialogs may use the wrong settings",
         )
-        .fixed_by(TELL_THEM),
+        .fixed_by(format!("{TELL_THEM} && {STARTS_ANEW}")),
         Ok(Served::Another(other)) => Finding::problem(told!(
             "another desktop session of yours is still open ({other}); screen sharing, file dialogs and background services may go there and not to Bach"
         ))
