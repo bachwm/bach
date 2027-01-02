@@ -304,6 +304,14 @@ impl Beside {
         self.facts.holds(ours);
     }
 
+    pub fn hides(&mut self, hidden: bool) {
+        if hidden {
+            self.covered = None;
+        }
+        self.facts.hides(hidden);
+        self.looks();
+    }
+
     pub fn ends(&mut self) {
         if self.ending.is_none() && self.words.try_send(Word::End).is_ok() {
             self.ending = Some(Instant::now());

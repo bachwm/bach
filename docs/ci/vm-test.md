@@ -191,4 +191,5 @@ The VM test uses small programs of `xtask` as the apps, the lock, the bar and so
 - Both screens must be lit, and what the kernel sends to them must differ, because each shows the number of its place.
 - After each of these steps both must show their screen again: the monitor of the showing card is unplugged and plugged in, the console is switched away and back, the showing card goes and comes back, and the drawing card goes and comes back. In the last case the other card must draw from then on.
 - While the monitor is unplugged, Bach must have closed that card.
+- The console is left with Ctrl+Alt and an F key. The screen of the showing card must then be black.
 - At a lock the status must say that both screens show only the lock, also when the monitor of the showing card was plugged in during the lock. What the kernel sends to the screen of the showing card must then be the black picture of the lock program and nothing else. The status is asked again after the lock program was killed.

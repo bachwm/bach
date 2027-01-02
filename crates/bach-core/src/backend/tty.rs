@@ -145,6 +145,8 @@ const CARRIED: &str = "another card shows this screen";
 const SHEET: Fourcc = Fourcc::Xrgb8888;
 const NOT_DONE: &str = "what the lid or the power button asked for did not happen";
 const NOT_QUIET: &str = "Bach cannot keep the text console beneath it from taking keys; where the system allows the SysRq keys, what is typed at the lock could stand there";
+const OWN_VT: &str = "XDG_VTNR";
+const HIDDEN_WITHIN: Duration = Duration::from_millis(200);
 const IDLE_TICK: Duration = Duration::from_secs(1);
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -676,6 +678,7 @@ struct State {
     handle: LoopHandle<'static, State>,
     alarms: Alarms<State>,
     switching: Switching,
+    leaving: Option<(i32, Instant)>,
     inputs: Inputs,
     session: LibSeatSession,
     signal: LoopSignal,
@@ -1041,7 +1044,8 @@ pub fn run(
         },
         alarms: Alarms::new(handle.clone(), |state| &mut state.alarms),
         handle,
-        switching: Switching::default(),
+        switching: Switching::from(own_vt()),
+        leaving: None,
         inputs,
         session,
         signal: event_loop.get_signal(),
@@ -2933,7 +2937,7 @@ impl State {
     }
 
     fn quiets_the_console_beneath(&mut self) {
-        let named = std::env::var_os("XDG_VTNR");
+        let named = std::env::var_os(OWN_VT);
         match Beneath::found(named.as_deref()) {
             Ok(beneath) => self.beneath = Some(beneath),
             Err(error) => self.card.remark(&format!("{NOT_QUIET} ({error})")),
@@ -3298,8 +3302,9 @@ impl State {
         self.life_with(|life, server, now| life.follow(server, now));
         self.greeting_with(Greeting::follow);
         if let Some(vt) = self.switching.due(self.card.seat_active) {
-            self.switch_to(vt);
+            self.hides_the_rest(vt);
         }
+        self.leaves_when_hidden();
         self.let_go_later();
         let pulse = self.card.pulse.clone();
         let flushing = pulse.busy(Doing::Clients);
@@ -3642,6 +3647,43 @@ impl State {
         }
     }
 
+    fn hides_the_rest(&mut self, vt: i32) {
+        if self.leaving.is_some() {
+            return;
+        }
+        if self.card.lock.number().is_none() {
+            for beside in &mut self.card.besides {
+                beside.hides(true);
+            }
+        }
+        self.leaving = Some((vt, Instant::now() + HIDDEN_WITHIN));
+    }
+
+    fn leaves_when_hidden(&mut self) {
+        let Some((vt, until)) = self.leaving else {
+            return;
+        };
+        let cover = self.card.lock.number().unwrap_or(showing::AWAY);
+        let mut besides = self.card.besides.iter();
+        let waits = Instant::now() < until && !besides.all(|beside| beside.covers(cover));
+        if waits && self.give_back_at(until) {
+            return;
+        }
+        self.leaving = None;
+        self.switch_to(vt);
+    }
+
+    fn shows_the_rest(&mut self) {
+        for beside in &mut self.card.besides {
+            beside.hides(false);
+            let on = |screen: &&mut Screen| screen.card == beside.id;
+            for screen in self.card.screens.iter_mut().filter(on) {
+                screen.rest.forget();
+                screen.surface.forgets();
+            }
+        }
+    }
+
     fn switch_to(&mut self, vt: i32) {
         self.hands_go();
         let pulse = self.card.pulse.clone();
@@ -3687,6 +3729,7 @@ impl State {
     }
 
     fn keyboards_back(&mut self, why: &str) {
+        self.shows_the_rest();
         if self.hands_back() {
             if self.switching.owes_back() || !why.is_empty() {
                 self.card.note(&format!("{why}the keyboards are back"));
@@ -3777,6 +3820,7 @@ impl State {
         if let Some(server) = self.server.as_mut() {
             server.screens_out_of_sight();
         }
+        self.leaving = None;
         self.switching.paused();
         self.alarms.silences(Alarm::GiveBack);
         self.hands_go();
@@ -6147,6 +6191,10 @@ impl Lit for Remode<'_> {
         };
         showed.map_err(|e| format!("cannot show a frame in the new mode: {e}"))
     }
+}
+
+fn own_vt() -> Option<i32> {
+    std::env::var(OWN_VT).ok()?.parse().ok()
 }
 
 fn stall_line(screen: usize, frames: u64, lost: bool, switching: bool, next: &str) -> String {

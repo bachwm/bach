@@ -6,6 +6,10 @@ const WITHIN: Duration = Duration::from_secs(25);
 const PICTURES_READ: usize = 20;
 const ALL_BLACK: &str = "0x4c4126bf";
 const NOT_BLACK: &str = "the other card does not show the black picture of the lock program alone";
+const LEFT_THERE: &str = "the other card still shows the session on another console";
+const PRESSED_AGAIN: Duration = Duration::from_secs(1);
+const CTRL: &str = "29";
+const ALT: &str = "56";
 const SHOWS: &str = "other graphics card: beside; shows on its monitors what the first one draws\n";
 const CLOSED: &str = "other graphics card: beside; not used, no monitor detected on it\n";
 const TAKEN_OVER: &str = "graphics card: /dev/dri/card1 (beside)\n";
@@ -41,8 +45,7 @@ fn lit_by_both(bach: &Path, home: u32) -> Result<(), String> {
     both_show(bach, SHOWS, "bach started with two graphics cards")?;
     unplugged_and_back(bach)?;
     locked(bach)?;
-    switch(home.saturating_add(1))?;
-    told(bach, "session: switched away\n")?;
+    left_by_the_keys(bach, home.saturating_add(1))?;
     switch(home)?;
     both_show(bach, SHOWS, "the console came back")?;
     enabled(SHOWING, false)?;
@@ -53,6 +56,19 @@ fn lit_by_both(bach: &Path, home: u32) -> Result<(), String> {
     told(bach, TAKEN_OVER)?;
     enabled(DEVICE_NAME, true)?;
     both_show(bach, DRAWN_BESIDE, "the card that drew went and came back")
+}
+
+fn left_by_the_keys(bach: &Path, to: u32) -> Result<(), String> {
+    let function_key = (58 + to).to_string();
+    let keys = [CTRL, ALT, function_key.as_str()];
+    Keyboard::heard_by_pressing(&keys, PRESSED_AGAIN, || {
+        active_vt().is_ok_and(|vt| vt == to)
+    })?;
+    told(bach, "session: switched away\n")?;
+    within(|| match picture(SHOWING)? {
+        shown if shown == ALL_BLACK => Ok(()),
+        shown => Err(format!("{LEFT_THERE} ({shown})")),
+    })
 }
 
 fn unplugged_and_back(bach: &Path) -> Result<(), String> {
