@@ -381,10 +381,10 @@ impl<G: Glass> Shows<G> {
                 Err(Unshown::Failed(why)) => self.goes_dark(crtc, &why, &mut said),
             }
         }
-        let covered = self
-            .screens
-            .values()
-            .all(|screen| screen.seen.and_then(|cover| cover.lock) == Some(lock));
+        let covered = self.screens.values().all(|screen| {
+            let under = |cover: Option<Cover>| cover.and_then(|cover| cover.lock) == Some(lock);
+            under(screen.seen) && under(screen.newest())
+        });
         if covered && self.told != Some(lock) {
             self.told = Some(lock);
             said.push(Said::Covered(lock));
@@ -444,6 +444,8 @@ mod tests {
         refuses: bool,
         stays_lit: bool,
         refuses_modes: bool,
+        stays_taken: bool,
+        seen: usize,
         left: Vec<Flip>,
         meanwhile: Option<Box<dyn Fn()>>,
     }
@@ -464,6 +466,9 @@ mod tests {
         type Mode = u32;
 
         fn reset(&mut self) -> Result<(), String> {
+            if self.0.borrow().stays_taken {
+                return Err("no".into());
+            }
             self.notes("reset".into());
             Ok(())
         }
@@ -513,7 +518,9 @@ mod tests {
             });
             Ok(())
         }
-        fn seen(&mut self, _: CrtcId) {}
+        fn seen(&mut self, _: CrtcId) {
+            self.0.borrow_mut().seen += 1;
+        }
         fn flips(&mut self) -> Vec<Flip> {
             std::mem::take(&mut self.0.borrow_mut().left)
         }
@@ -651,6 +658,122 @@ mod tests {
         shows.looks(&facts);
         assert!(!unshown(&shows.framed(frame(ONE, 2, None), &facts)));
         assert_eq!(fake.did(), ["rows 1"]);
+        shows.flipped(flip(ONE), &facts);
+        facts.hides(true);
+        shows.looks(&facts);
+        let said = shows.flipped(flip(ONE), &facts);
+        assert!(said.contains(&Said::Covered(AWAY)));
+        facts.holds(false);
+        facts.holds(true);
+        let turn = facts.turn();
+        let back = Frame {
+            turn,
+            ..frame(ONE, 3, None)
+        };
+        assert!(!unshown(&shows.framed(back, &facts)));
+    }
+
+    #[test]
+    fn a_screen_lit_at_the_lock_is_black_before_anything_else_and_counts_once_it_is_seen() {
+        let (mut shows, fake, facts) = lit(&[ONE]);
+        facts.lock.says(Some(6));
+        shows.looks(&facts);
+        assert!(shows.flipped(flip(ONE), &facts).contains(&Said::Covered(6)));
+        fake.did();
+        let light = Order::Light {
+            connector: ConnectorId(12),
+            crtc: TWO,
+            mode: 60,
+        };
+        assert_eq!(shows.ordered(light, &facts), [Said::Answered(Ok(()))]);
+        assert_eq!(fake.did(), ["light 2 60", "black 2"]);
+        assert!(unshown(&shows.framed(frame(TWO, 1, None), &facts)));
+        shows.flipped(flip(TWO), &facts);
+        assert!(!unshown(&shows.framed(frame(TWO, 2, Some(6)), &facts)));
+        shows.flipped(flip(TWO), &facts);
+        assert_eq!(fake.did(), ["rows 2"]);
+    }
+
+    #[test]
+    fn a_reset_that_fails_confirms_no_lock_and_one_that_works_leaves_no_screen() {
+        let (mut shows, fake, facts) = lit(&[ONE]);
+        fake.0.borrow_mut().stays_taken = true;
+        facts.lock.says(Some(1));
+        assert!(matches!(
+            shows.ordered(Order::Reset, &facts).as_slice(),
+            [Said::Answered(Err(_))]
+        ));
+        assert_eq!(shows.looks(&facts), []);
+        fake.0.borrow_mut().stays_taken = false;
+        fake.0.borrow_mut().left = vec![flip(ONE)];
+        assert_eq!(
+            shows.ordered(Order::Reset, &facts),
+            [Said::Answered(Ok(())), Said::Covered(1)]
+        );
+        assert_eq!(fake.did(), ["reset"]);
+        assert_eq!(fake.0.borrow().left, []);
+    }
+
+    #[test]
+    fn black_is_owed_from_the_lock_until_it_is_told_and_only_while_the_screens_are_ours() {
+        let (mut shows, _, facts) = lit(&[ONE]);
+        assert!(!shows.owes_black(&facts));
+        facts.lock.says(Some(1));
+        assert!(shows.owes_black(&facts));
+        shows.looks(&facts);
+        assert!(shows.owes_black(&facts));
+        shows.flipped(flip(ONE), &facts);
+        assert!(!shows.owes_black(&facts));
+        facts.lock.says(Some(2));
+        assert!(shows.owes_black(&facts));
+        facts.holds(false);
+        assert!(!shows.owes_black(&facts));
+    }
+
+    #[test]
+    fn a_picture_that_the_kernel_refuses_says_why_and_one_that_is_seen_frees_its_buffer() {
+        let (mut shows, fake, facts) = lit(&[ONE]);
+        fake.0.borrow_mut().refuses = true;
+        let said = shows.framed(frame(ONE, 1, None), &facts);
+        let why = Some("refused".to_string());
+        assert!(said.contains(&Said::Unshown {
+            crtc: ONE,
+            frame: 1,
+            why,
+        }));
+        fake.0.borrow_mut().refuses = false;
+        let before = fake.0.borrow().seen;
+        shows.framed(frame(ONE, 2, None), &facts);
+        shows.flipped(flip(ONE), &facts);
+        assert_eq!(fake.0.borrow().seen, before + 1);
+    }
+
+    #[test]
+    fn a_part_joined_with_an_empty_one_stays_as_it_is() {
+        let part = frame(ONE, 1, None).changed;
+        assert_eq!(part.with(Part::default()), part);
+        assert_eq!(Part::default().with(part), part);
+    }
+
+    #[test]
+    fn the_black_of_a_change_of_consoles_that_failed_does_not_count_for_the_next_one() {
+        let (mut shows, _, facts) = lit(&[ONE]);
+        facts.hides(true);
+        shows.looks(&facts);
+        assert!(
+            shows
+                .flipped(flip(ONE), &facts)
+                .contains(&Said::Covered(AWAY))
+        );
+        facts.hides(false);
+        shows.looks(&facts);
+        assert!(!unshown(&shows.framed(frame(ONE, 1, None), &facts)));
+        facts.hides(true);
+        assert_eq!(shows.looks(&facts), []);
+        let said = shows.flipped(flip(ONE), &facts);
+        assert!(!said.contains(&Said::Covered(AWAY)));
+        let said = shows.flipped(flip(ONE), &facts);
+        assert!(said.contains(&Said::Covered(AWAY)));
     }
 
     #[test]
@@ -692,12 +815,16 @@ mod tests {
         let (mut shows, fake, facts) = lit(&[ONE]);
         fake.0.borrow_mut().refuses = true;
         fake.0.borrow_mut().stays_lit = true;
-        facts.lock.says(Some(1));
-        assert!(matches!(
-            shows.looks(&facts).as_slice(),
-            [Said::Bare { .. }]
-        ));
-        assert_eq!(shows.looks(&facts), []);
+        for lock in [1, 2] {
+            facts.lock.says(Some(lock));
+            assert!(matches!(
+                shows.looks(&facts).as_slice(),
+                [Said::Bare { .. }]
+            ));
+            assert_eq!(shows.looks(&facts), []);
+            facts.lock.says(None);
+            shows.looks(&facts);
+        }
     }
 
     #[test]
@@ -718,8 +845,19 @@ mod tests {
     #[test]
     fn nothing_is_shown_while_the_screens_are_not_ours() {
         let (mut shows, fake, facts) = lit(&[ONE]);
-        facts.holds(false);
-        assert!(unshown(&shows.framed(frame(ONE, 1, None), &facts)));
+        let facts = Rc::new(facts);
+        let seen = Rc::clone(&facts);
+        fake.0.borrow_mut().meanwhile = Some(Box::new(move || seen.holds(false)));
+        facts.hides(true);
+        assert_eq!(shows.looks(&facts), []);
+        let turn = facts.turn();
+        for turn in [0, turn] {
+            let old = Frame {
+                turn,
+                ..frame(ONE, 1, None)
+            };
+            assert!(unshown(&shows.framed(old, &facts)));
+        }
         assert!(matches!(
             shows.ordered(Order::Reset, &facts).as_slice(),
             [Said::Answered(Err(_))]

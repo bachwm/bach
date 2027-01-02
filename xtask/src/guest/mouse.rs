@@ -58,6 +58,22 @@ for line in sys.stdin:
         os.write(buttons, struct.pack("llHHi", 0, 0, 1, 256, down) + struct.pack("llHHi", 0, 0, 0, 0, 0))
         time.sleep(0.05)
 "#;
+const WANDERS: &str = r#"
+import fcntl, os, struct, time
+mouse = os.open("/dev/uinput", os.O_WRONLY)
+for kind in (1, 2):
+    fcntl.ioctl(mouse, 0x40045564, kind)
+fcntl.ioctl(mouse, 0x40045565, 272)
+for axis in (0, 1):
+    fcntl.ioctl(mouse, 0x40045566, axis)
+os.write(mouse, struct.pack("80sHHHHI256i", b"Bach test mouse", 3, 1, 2, 1, 0, *[0] * 256))
+fcntl.ioctl(mouse, 0x5501)
+time.sleep(2)
+for right, down in ((4000, 0), (0, -4000), *[(-13, 9)] * 40):
+    os.write(mouse, struct.pack("llHHi", 0, 0, 2, 0, right) + struct.pack("llHHi", 0, 0, 2, 1, down) + struct.pack("llHHi", 0, 0, 0, 0, 0))
+    time.sleep(0.03)
+time.sleep(1)
+"#;
 const HEARD_WITHIN: Duration = Duration::from_secs(8);
 const AGAIN_AFTER: Duration = Duration::from_millis(500);
 
@@ -92,6 +108,16 @@ impl Mouse {
             .take()
             .ok_or_else(|| format!("the test's {name} cannot be asked anything"))?;
         Ok(Mouse { name, child, asks })
+    }
+
+    pub fn wanders() -> Result<(), String> {
+        let told = Command::new("python3")
+            .args(["-c", WANDERS])
+            .status()
+            .map_err(|e| format!("cannot move the test's mouse: {e}"))?;
+        told.success()
+            .then_some(())
+            .ok_or_else(|| format!("the test's mouse did not move: {told}"))
     }
 
     pub fn clicks_until(&mut self, heard: impl Fn() -> bool, or: &str) -> Result<(), String> {

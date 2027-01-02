@@ -552,7 +552,7 @@ pub fn settings_with(program: &Path, flags: &[&str]) -> String {
     line
 }
 
-fn this_program() -> Result<std::path::PathBuf, String> {
+pub(super) fn this_program() -> Result<std::path::PathBuf, String> {
     std::env::current_exe().map_err(|e| format!("cannot find this program: {e}"))
 }
 

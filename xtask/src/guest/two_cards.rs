@@ -1,37 +1,69 @@
+use super::managed::{children, settings_with, this_program};
+use super::mouse::Mouse;
 use super::*;
+use std::collections::BTreeSet;
 
 const SHOWING: &str = "beside";
-const RUN: u64 = 150;
+const RUN: u64 = 400;
 const WITHIN: Duration = Duration::from_secs(25);
 const PICTURES_READ: usize = 20;
 const ALL_BLACK: &str = "0x4c4126bf";
-const NOT_BLACK: &str = "the other card does not show the black picture of the lock program alone";
 const LEFT_THERE: &str = "the other card still shows the session on another console";
 const PRESSED_AGAIN: Duration = Duration::from_secs(1);
 const CTRL: &str = "29";
 const ALT: &str = "56";
+const CARRIED_WRONG: &str =
+    "the picture carried to the other card is not the one of the drawing card";
 const SHOWS: &str = "other graphics card: beside; shows on its monitors what the first one draws\n";
 const CLOSED: &str = "other graphics card: beside; not used, no monitor detected on it\n";
 const TAKEN_OVER: &str = "graphics card: /dev/dri/card1 (beside)\n";
 const DRAWN_BESIDE: &str =
     "other graphics card: bach; shows on its monitors what the first one draws\n";
 
+const DRAWS_ALONE: &str = "graphics card: /dev/dri/card0 (bach)\n";
+const PICTURES_AT_THE_LOCK: usize = 60;
+const TURNED: &str = "output \"port:Virtual-2\" { turned right; scale 1.25 }\n";
+const MIRRORED: &str = "output \"port:Virtual-2\" { mirror \"port:Virtual-1\" }\n";
+const ALONE: &str = "graphics card: /dev/dri/card0 (bach)\ndrawing: ";
+const CARD_FILES: &str = "/dev/dri/card";
+
 pub(super) fn two_cards(bach: &Path, first_problem: bool) -> Result<Vec<String>, String> {
     let home = active_vt()?;
+    let plain = settings_with(&this_program()?, &["--quiet"]);
     let mut problems = Vec::new();
-    for by in ["gpu", "cpu"] {
-        write_settings(AWAKE)?;
+    type Tries<'a> = Box<dyn FnOnce(&mut Child) -> Result<(), String> + 'a>;
+    let runs: [(&[&str], String, Tries<'_>); 5] = [
+        (
+            &["--draw", "gpu"],
+            AWAKE.to_string(),
+            Box::new(|child| lit_by_both(bach, home, child)),
+        ),
+        (
+            &["--draw", "cpu"],
+            format!("{AWAKE}{TURNED}"),
+            Box::new(|child| lit_by_both(bach, home, child)),
+        ),
+        (
+            &["--draw", "gpu"],
+            format!("{plain}{MIRRORED}drawing-card {SHOWING:?}\n"),
+            Box::new(|child| mirrored(bach, child, TAKEN_OVER)),
+        ),
+        (
+            &["--draw", "cpu"],
+            format!("{plain}{MIRRORED}drawing-card \"0000:99:00.0\"\n"),
+            Box::new(|child| mirrored(bach, child, DRAWS_ALONE)),
+        ),
+        (
+            &["--safe-mode"],
+            AWAKE.to_string(),
+            Box::new(|_| only_one_when_safe(bach)),
+        ),
+    ];
+    for (words, settings, tries) in runs {
+        write_settings(&settings)?;
         plugs(DEVICE_NAME, true)?;
         plugs(SHOWING, true)?;
-        let run = session_told(
-            bach,
-            &["--draw", by],
-            &[],
-            RUN,
-            Ending::Signal("TERM"),
-            NO_BUS,
-            |_| lit_by_both(bach, home),
-        );
+        let run = session_told(bach, words, &[], RUN, Ending::Signal("TERM"), NO_BUS, tries);
         problems.extend(ended(run, "a stop signal"));
         problems.extend(lit_are(false, false).err());
         if first_problem && !problems.is_empty() {
@@ -41,15 +73,21 @@ pub(super) fn two_cards(bach: &Path, first_problem: bool) -> Result<Vec<String>,
     Ok(problems)
 }
 
-fn lit_by_both(bach: &Path, home: u32) -> Result<(), String> {
+fn lit_by_both(bach: &Path, home: u32, child: &mut Child) -> Result<(), String> {
     both_show(bach, SHOWS, "bach started with two graphics cards")?;
+    shots_taken(bach, 2)?;
+    nobody_else_holds_a_card(child.id())?;
     unplugged_and_back(bach)?;
-    locked(bach)?;
+    let app = App::start(child)?;
+    window_drawn(bach)?;
+    app.stop()?;
+    locked(bach, home)?;
     left_by_the_keys(bach, home.saturating_add(1))?;
+    within(|| all_black(&picture(SHOWING)?, LEFT_THERE))?;
     switch(home)?;
     both_show(bach, SHOWS, "the console came back")?;
     enabled(SHOWING, false)?;
-    told(bach, "graphics card: /dev/dri/card0 (bach)\ndrawing: ")?;
+    told(bach, ALONE)?;
     enabled(SHOWING, true)?;
     both_show(bach, SHOWS, "the card that only shows went and came back")?;
     enabled(DEVICE_NAME, false)?;
@@ -58,17 +96,66 @@ fn lit_by_both(bach: &Path, home: u32) -> Result<(), String> {
     both_show(bach, DRAWN_BESIDE, "the card that drew went and came back")
 }
 
+fn mirrored(bach: &Path, child: &mut Child, draws: &str) -> Result<(), String> {
+    let same = |when: &str| match (picture(DEVICE_NAME)?, picture(SHOWING)?) {
+        (one, other) if one == other && one != ALL_BLACK => Ok(()),
+        (one, other) => Err(format!("{when}: {CARRIED_WRONG} ({one}, {other})")),
+    };
+    lit_are(true, true)?;
+    told(bach, draws)?;
+    let app = App::start(child)?;
+    window_drawn_on_both(bach)?;
+    app.stop()?;
+    within(|| same("a monitor mirrors one of the other card"))?;
+    Mouse::wanders()?;
+    same("the mouse moved")?;
+    off_and_on(bach)?;
+    within(|| same("the screens were switched off and on"))
+}
+
+fn only_one_when_safe(bach: &Path) -> Result<(), String> {
+    told(bach, DRAWS_ALONE)?;
+    lit_are(true, false).map_err(|why| format!("in safe mode {why}"))?;
+    sleep(STAYS_OFF_FOR);
+    lit_are(true, false).map_err(|why| format!("in safe mode {why}"))
+}
+
+fn off_and_on(bach: &Path) -> Result<(), String> {
+    bachctl(bach, &["screens", "off"])?;
+    lit_are(false, false)?;
+    bachctl(bach, &["screens", "on"])?;
+    lit_are(true, true)
+}
+
+fn nobody_else_holds_a_card(core: u32) -> Result<(), String> {
+    let mut parts = children(core)?;
+    let mut looked = 0;
+    while let Some(part) = parts.get(looked).copied() {
+        looked += 1;
+        parts.extend(children(part).unwrap_or_default());
+        let Ok(handles) = fs::read_dir(format!("/proc/{part}/fd")) else {
+            continue;
+        };
+        for handle in handles.flatten() {
+            let to = fs::read_link(handle.path()).unwrap_or_default();
+            if to.to_string_lossy().starts_with(CARD_FILES) {
+                return Err(format!("{part}, started by bach, holds {}", to.display()));
+            }
+        }
+    }
+    if looked == 0 {
+        return Err("bach has no starter whose files could be looked at".to_string());
+    }
+    Ok(())
+}
+
 fn left_by_the_keys(bach: &Path, to: u32) -> Result<(), String> {
     let function_key = (58 + to).to_string();
     let keys = [CTRL, ALT, function_key.as_str()];
     Keyboard::heard_by_pressing(&keys, PRESSED_AGAIN, || {
         active_vt().is_ok_and(|vt| vt == to)
     })?;
-    told(bach, "session: switched away\n")?;
-    within(|| match picture(SHOWING)? {
-        shown if shown == ALL_BLACK => Ok(()),
-        shown => Err(format!("{LEFT_THERE} ({shown})")),
-    })
+    told(bach, "session: switched away\n")
 }
 
 fn unplugged_and_back(bach: &Path) -> Result<(), String> {
@@ -83,19 +170,38 @@ fn unplugged_and_back(bach: &Path) -> Result<(), String> {
     )
 }
 
-fn locked(bach: &Path) -> Result<(), String> {
+fn locked(bach: &Path, home: u32) -> Result<(), String> {
     let mut lock = Lock::start()?;
     lock.heard(locker::LOCKED, "with two graphics cards")?;
-    let when = "the session was locked on two graphics cards";
-    shows_lock(bach, LOCK_HELD, locker::PICTURES, when)?;
-    black_beside(when)?;
+    only_the_lock("the session was locked")?;
+    let holds = |when: &str| {
+        if let Err(why) = lit_are(true, true) {
+            return Err(format!("{when}: {why}\n{}", status(bach)?));
+        }
+        shows_lock(bach, LOCK_HELD, locker::PICTURES, when)?;
+        within(|| only_the_lock(when))
+    };
+    holds("the session was locked on two graphics cards")?;
+    no_shot_while_locked(bach)?;
     plugs(SHOWING, false)?;
     lit_are(true, false)?;
     plugs(SHOWING, true)?;
-    let when = "a monitor of the other card was plugged in at the lock";
-    lit_are(true, true).map_err(|why| format!("{when}: {why}"))?;
-    shows_lock(bach, LOCK_HELD, locker::PICTURES, when)?;
-    black_beside(when)?;
+    holds("a monitor of the other card was plugged in at the lock")?;
+    off_and_on(bach)?;
+    holds("the screens were switched off and on at the lock")?;
+    left_by_the_keys(bach, home.saturating_add(1))?;
+    switch(home)?;
+    holds("the console came back at the lock")?;
+    for (gone, still) in [
+        (SHOWING, ALONE),
+        (DEVICE_NAME, TAKEN_OVER),
+        (SHOWING, ALONE),
+    ] {
+        enabled(gone, false)?;
+        told(bach, still)?;
+        enabled(gone, true)?;
+        holds(&format!("the card {gone} went and came back at the lock"))?;
+    }
     lock.kill()?;
     let when = "the lock program was killed on two graphics cards";
     shows_lock(bach, LOCK_GONE, 0, when)?;
@@ -105,15 +211,62 @@ fn locked(bach: &Path) -> Result<(), String> {
     both_show(bach, SHOWS, "the session was unlocked")
 }
 
+struct Seen {
+    card: &'static str,
+    pictures: std::io::Lines<BufReader<fs::File>>,
+}
+
+impl Seen {
+    fn from(card: &'static str) -> Result<Seen, String> {
+        let crc = Path::new(DEBUGFS).join(format!("dri/{card}/crtc-0/crc"));
+        write(&crc.join("control"), "auto")?;
+        let data = fs::File::open(crc.join("data"))
+            .map_err(|e| format!("cannot read what {card} shows: {e}"))?;
+        let pictures = BufReader::new(data).lines();
+        Ok(Seen { card, pictures })
+    }
+
+    fn next(&mut self) -> Result<String, String> {
+        let line = self.pictures.next().transpose();
+        let line = line.map_err(|e| format!("cannot read what {} shows: {e}", self.card))?;
+        let line = line.ok_or_else(|| format!("{} shows nothing more", self.card))?;
+        Ok(line
+            .split_whitespace()
+            .last()
+            .unwrap_or_default()
+            .to_string())
+    }
+}
+
 fn shows_lock(bach: &Path, held: &str, pictures: usize, when: &str) -> Result<(), String> {
     within(|| lock_shown(bach, held, 2, pictures, &[], when).map(drop))
 }
 
-fn black_beside(when: &str) -> Result<(), String> {
-    within(|| match picture(SHOWING)? {
-        shown if shown == ALL_BLACK => Ok(()),
-        shown => Err(format!("{when}: {NOT_BLACK} ({shown})")),
-    })
+fn all_black(shown: &str, when: &str) -> Result<(), String> {
+    if shown == ALL_BLACK {
+        Ok(())
+    } else {
+        Err(format!("{when}: a monitor shows {shown} instead of black"))
+    }
+}
+
+fn only_the_lock(when: &str) -> Result<(), String> {
+    let mut black = 0;
+    for mut seen in [Seen::from(DEVICE_NAME)?, Seen::from(SHOWING)?] {
+        let mut others = BTreeSet::new();
+        for _ in 0..PICTURES_AT_THE_LOCK {
+            others.insert(seen.next()?);
+        }
+        others.remove(ALL_BLACK);
+        match others.len() {
+            0 => black += 1,
+            1 => {}
+            _ => return Err(format!("{when}: {} went on to show {others:?}", seen.card)),
+        }
+    }
+    (black > 0)
+        .then_some(())
+        .ok_or_else(|| format!("{when}: more than the pointer stands on the black of the lock"))
 }
 
 fn both_show(bach: &Path, says: &str, when: &str) -> Result<(), String> {
@@ -142,19 +295,34 @@ fn told(bach: &Path, wanted: &str) -> Result<(), String> {
 }
 
 fn lit_are(one: bool, other: bool) -> Result<(), String> {
-    within(|| {
-        [(DEVICE_NAME, one), (SHOWING, other)]
-            .into_iter()
-            .try_for_each(|(card, wanted)| {
-                let path = Path::new(DEBUGFS).join("dri").join(card).join("state");
-                let state = fs::read_to_string(&path)
-                    .map_err(|e| format!("cannot read {}: {e}", path.display()))?;
-                match lit(&parse_state(&state))?.len() {
-                    shown if shown == usize::from(wanted) => Ok(()),
-                    shown => Err(format!("the card {card} had {shown} lit screens")),
-                }
-            })
+    within(|| is_lit(DEVICE_NAME, one).and_then(|()| is_lit(SHOWING, other)))
+}
+
+fn is_lit(card: &str, wanted: bool) -> Result<(), String> {
+    let path = Path::new(DEBUGFS).join("dri").join(card).join("state");
+    let state =
+        fs::read_to_string(&path).map_err(|e| format!("cannot read {}: {e}", path.display()))?;
+    match lit(&parse_state(&state))?.len() {
+        shown if shown == usize::from(wanted) => Ok(()),
+        shown => Err(format!("the card {card} had {shown} lit screens")),
+    }
+}
+
+pub(super) fn comes_to_the_login() -> Result<(), String> {
+    let when = "a second graphics card came while the login screen stood there";
+    a_card(&device(SHOWING), 1, &[true])?;
+    within(|| match picture(SHOWING)? {
+        black if black == ALL_BLACK => Err(format!("{when}: its monitor is black")),
+        _ => is_lit(SHOWING, true),
     })
+    .map_err(|why| format!("{when}: {why}"))
+}
+
+pub(super) fn goes_with_the_login() -> Result<(), String> {
+    within(|| is_lit(SHOWING, false))
+        .map_err(|why| format!("the login let somebody in and left its picture: {why}"))?;
+    say("vm-guest: the login screen stood on two graphics cards and left both");
+    enabled(SHOWING, false)
 }
 
 fn within(reached: impl Fn() -> Result<(), String>) -> Result<(), String> {
@@ -168,19 +336,15 @@ fn within(reached: impl Fn() -> Result<(), String>) -> Result<(), String> {
     }
 }
 
-fn picture(card: &str) -> Result<String, String> {
-    let crc = Path::new(DEBUGFS).join(format!("dri/{card}/crtc-0/crc"));
-    write(&crc.join("control"), "auto")?;
-    let unread = |e: std::io::Error| format!("cannot read what {card} shows: {e}");
-    let data = fs::File::open(crc.join("data")).map_err(unread)?;
+fn picture(card: &'static str) -> Result<String, String> {
+    let mut seen = Seen::from(card)?;
     let mut last = String::new();
-    for line in BufReader::new(data).lines().take(PICTURES_READ) {
-        let line = line.map_err(unread)?;
-        let now = line.split_whitespace().last().unwrap_or_default();
+    for _ in 0..PICTURES_READ {
+        let now = seen.next()?;
         if now == last {
             return Ok(last);
         }
-        last = now.to_string();
+        last = now;
     }
     Err(format!("what {card} shows did not come to rest"))
 }

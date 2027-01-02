@@ -163,11 +163,42 @@ Below stands what each part tries. The lines under a run follow one another.
   - Before it types a name or a password into a new login screen the test waits until the guard and the login program have done nearly nothing for half a second.
   - A password typed as the name and a wrong password must be refused, the first only after a password was asked for, and be written nowhere, a login given up with Esc or by a crash must not count as a wrong password (ADR 0593).
   - The login must listen on no socket, take the screen that its settings file names as the main one (ADR 0613), say which greetd runs it (ADR 0599).
+  - A second graphics card with a monitor comes while the login screen stands there. It must show the login screen too, and be dark once the right password has started the session.
   - The right password must start the session, also after the login program and the guard were killed while the password was asked for, a locked `bach --tty` that is killed must leave the login screen, which must have got the wallpaper that this session left for it (ADR 0607) and its scale and main screen (ADR 0608), and none of its own programs.
   - One that is killed three times and the emergency key must bring the text login, which must let the person in, one that stands still because `seatd` is stopped must end by itself after half a minute and the next one let the person in.
   - The second login program, named in `login.kdl`, must be refused with a wrong password, give a second question of PAM up, answer it at the next try and let the person in (ADR 0604).
   - Nothing may be left once greetd is told to end (ADR 0598).
 - That part then goes on from memory, like `--sleep`, and puts the VM to sleep with six logins under way, the drawn one and five text logins under a greetd of their own, each held at another moment, from a password that was typed and not sent to a profile that runs: none may begin a session after the wake-up, each must ask for the name again and then let its person in, and the password that the drawn login sends only after the wake-up must count for nothing (`xtask/src/guest/login/asleep.rs`, ADR 0605).
+
+## The programs of the test
+
+The VM test uses small programs of `xtask` as the apps, the lock, the bar and so on. Each can also be started by hand; `cargo xtask` names their options.
+
+| Command | What it is |
+|---|---|
+| `wayland-probe` | an app that must stay connected and be answered through every change (ADR 0042) |
+| `wayland-lock` | a lock program that takes the lock by itself (ADR 0174) |
+| `guarded-lock`, `guarded-login` | a lock and a login made from the contracts alone, which cannot open anything themselves (ADR 0391, 0604). `guarded-lock --trouble TEXT` reports a trouble before it says that it is ready, `--speaks CONTRACT` names another contract |
+| `wayland-wm` | a window manager that can also hold its rounds or break a rule (ADR 0201) |
+| `wayland-bar` | a bar at the top of the screen (ADR 0254) |
+| `wayland-capture` | a recorder of a screen or a window (ADR 0351) |
+| `wayland-scene` | a wallpaper and a window in which every effect of `bach-wm` can be found (ADR 0298) |
+| `wayland-mover` | a window that stands still or moves, and says how evenly it was asked to draw (ADR 0410) |
+| `wayland-delay` | a window that says how long an answer to a key took to reach the screen, in any compositor (ADR 0413) |
+
+## Monitors on two graphics cards: `--cards`
+
+- The VM has two imaginary cards with one screen each. Bach runs five times (ADR 0753).
+- In the first two runs it draws with the GPU, and then with the CPU while the monitor of the other card is turned and scaled. Both screens must be lit, and what the kernel sends to them must differ, because each shows the number of its place.
+  - After each of these steps both must show their screen again: the monitor of the showing card is unplugged and plugged in, the console is switched away and back, the showing card goes and comes back, and the drawing card goes and comes back. In the last case the other card must draw from then on.
+  - While the monitor is unplugged, Bach must have closed that card.
+  - The console is left with Ctrl+Alt and an F key. The screen of the showing card must then be black.
+  - `bachctl screenshot` must write a picture of each screen, and none at the lock. No program that Bach started may hold one of the cards.
+- At the lock, sixty pictures in a row that the kernel sends to each screen are read. One screen must stay black, and the other may show one picture besides black, that of the pointer. Before the lock the numbers on the screens change all the time, so a picture of the open session would be seen.
+  - This is asked at once when the lock program is told that the session is locked, and again after the monitor of the showing card was plugged in, the screens were switched off and on, the console was left and came back, and each card went and came back.
+  - Then the lock program is killed, and another one must be able to take the lock over and open it.
+- In the next two runs the second monitor mirrors the first, with `drawing-card` once naming the second card and once a card that is not there. Both screens must draw the window of a client. The test's window manager keeps the numbers away, so that only what the mouse touches is drawn and carried. Both screens must then get the very same picture, also after the mouse moved in small steps and after the screens were switched off and on.
+- The last run is in safe mode, in which only one card may light its screen.
 
 ## The programs of the test
 

@@ -1255,7 +1255,7 @@ impl Display for Card {
                     card: request.card,
                     scan: request.scan,
                     asked: request.asked,
-                    probed_all: request.probe_all,
+                    probed_all: false,
                     picture: Ok(Picture {
                         card: String::new(),
                         crtcs: Vec::new(),
@@ -3924,6 +3924,7 @@ impl State {
         self.lid_and_button_rest();
         let _ = self.hands_back();
         self.card.seat_active = true;
+        self.unusable.clear();
         for beside in &self.card.besides {
             beside.holds(true);
         }

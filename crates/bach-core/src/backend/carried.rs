@@ -275,7 +275,11 @@ mod tests {
         assert_eq!(lacks, row(2, 3));
         copies.back(whole, rows);
         copies.free.push(third);
-        let (_, lacks) = reads(&mut copies, row(8, 1));
+        let (fourth, lacks) = reads(&mut copies, row(8, 1));
         assert_eq!(lacks, row(8, 1));
+        let held = copies.free.len();
+        let (_, _) = copies.sends(fourth);
+        copies.back(whole, vec![0; 4]);
+        assert_eq!(copies.free.len(), held);
     }
 }

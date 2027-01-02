@@ -786,8 +786,29 @@ mod tests {
         assert!(looks.is_due(card, after(700)));
         looks.keeps(&[(card, PathBuf::new())]);
         assert!(looks.waits());
+        looks.forgets(card);
+        assert!(!looks.waits());
+        looks.word(card, after(700));
         looks.keeps(&[]);
         assert!(!looks.waits());
+    }
+
+    fn beside(room: usize) -> (Beside, Channel<Word>) {
+        let (words, heard) = calloop::channel::sync_channel(room);
+        let thread = std::thread::spawn(|| {});
+        let facts = Arc::new(Facts::default());
+        let beside = Beside::new(CardId(2), (7, PathBuf::new()), (words, thread), facts);
+        (beside, heard)
+    }
+
+    fn opened(room: usize) -> (Beside, Channel<Word>) {
+        let (mut beside, heard) = beside(room);
+        beside.opened = Some(Opened {
+            seat: File::open("/dev/null").unwrap().into(),
+            scans: std::sync::mpsc::sync_channel(1).0,
+            retired: Arc::default(),
+        });
+        (beside, heard)
     }
 
     #[test]
@@ -795,25 +816,92 @@ mod tests {
         let asks: [fn(&mut Beside); 2] =
             [|beside| assert!(beside.orders(Order::Reset)), Beside::ends];
         for ask in asks {
-            let (words, _heard) = calloop::channel::sync_channel(4);
-            let thread = std::thread::spawn(|| {});
-            let facts = Arc::new(Facts::default());
-            let mut beside = Beside::new(CardId(2), (7, PathBuf::new()), (words, thread), facts);
-            assert!(beside.can_darken());
-            beside.opened = Some(Opened {
-                seat: File::open("/dev/null").unwrap().into(),
-                scans: std::sync::mpsc::sync_channel(1).0,
-                retired: Arc::default(),
-            });
+            assert!(beside(1).0.can_darken());
+            let (mut beside, _heard) = opened(4);
             ask(&mut beside);
             let now = Instant::now();
             assert!(!beside.falls_silent(now));
             assert!(beside.falls_silent(now + PATIENCE + AGAIN));
+            assert!(!beside.falls_silent(now + PATIENCE + PATIENCE));
             assert!(beside.is_silent());
+            assert!(!beside.is_in_use());
+            assert!(beside.scans().is_none());
+            assert!(!beside.orders(Order::Reset));
+            assert!(!beside.covers(1));
             assert!(!beside.can_darken());
             beside.is_gone();
             assert!(beside.can_darken());
         }
+    }
+
+    #[test]
+    fn a_silent_card_that_answers_is_taken_anew_and_hears_orders_again() {
+        let (mut beside, _heard) = opened(4);
+        assert!(beside.orders(Order::Reset));
+        assert!(beside.falls_silent(Instant::now() + PATIENCE + AGAIN));
+        assert!(matches!(beside.answered(), Heard::Anew));
+        assert!(beside.is_in_use() && beside.scans().is_some());
+        assert!(beside.orders(Order::Reset));
+        assert!(matches!(beside.answered(), Heard::Done(None)));
+    }
+
+    #[test]
+    fn an_answer_to_an_order_from_before_the_last_one_counts_for_nothing() {
+        let (mut beside, _heard) = opened(4);
+        for _ in 0..3 {
+            assert!(beside.orders(Order::Reset));
+        }
+        assert!(matches!(beside.answered(), Heard::Nothing));
+        assert!(matches!(beside.answered(), Heard::Nothing));
+        assert!(matches!(beside.answered(), Heard::Done(None)));
+        assert!(matches!(beside.answered(), Heard::Nothing));
+    }
+
+    #[test]
+    fn an_order_for_which_there_is_no_room_is_not_waited_for() {
+        let (mut beside, _heard) = opened(1);
+        beside.looks();
+        assert!(!beside.orders(Order::Reset));
+        assert!(!beside.falls_silent(Instant::now() + PATIENCE + AGAIN));
+    }
+
+    #[test]
+    fn only_the_word_about_this_very_lock_covers_an_open_card() {
+        let (beside, _heard) = beside(1);
+        assert!(beside.covers(3));
+        let (mut beside, _heard) = opened(4);
+        assert!(!beside.covers(3));
+        beside.covered = Some(3);
+        assert!(beside.covers(3) && !beside.covers(4));
+        let away = crate::backend::showing::AWAY;
+        beside.covered = Some(away);
+        beside.hides(true);
+        assert!(!beside.covers(away));
+        beside.covered = Some(away);
+        beside.hides(false);
+        assert!(beside.covers(away));
+        beside.ends();
+        assert!(!beside.covers(4));
+        beside.is_gone();
+        assert!(beside.covers(4));
+    }
+
+    #[test]
+    fn a_card_is_told_once_to_end_and_its_thread_ends() {
+        let (mut beside, heard) = opened(4);
+        beside.ends();
+        beside.ends();
+        beside.is_gone();
+        assert!(matches!(heard.try_recv(), Ok(Word::End)));
+        assert!(heard.try_recv().is_err());
+        let (tell, said) = calloop::channel::sync_channel(4);
+        let facts = Arc::new(Facts::default());
+        let (words, thread) = start(CardId(2), None, facts, tell).unwrap();
+        assert!(matches!(said.recv(), Ok((CardId(2), News::Awake))));
+        words.try_send(Word::Look).unwrap();
+        words.try_send(Word::End).unwrap();
+        assert!(matches!(said.recv(), Ok((CardId(2), News::Ended(None)))));
+        thread.join().unwrap();
     }
 
     #[test]
