@@ -45,6 +45,7 @@ impl Shown {
             Some(sequence) => self.frame(sequence),
             None if switches || woke.is_some() => Refreshes::default(),
             None => {
+                self.last = None;
                 let took = at.saturating_sub(before.unwrap_or(at));
                 self.counted(nearest_refreshes(took, refresh_mhz))
             }
@@ -277,6 +278,19 @@ mod tests {
             let (none, one) = (refreshes(0, 0), refreshes(1, 0));
             assert_eq!(told, [none, one, one, refreshes(2, 1), none]);
             assert_eq!(desk.wakes(sequence, ms(5)), one);
+        }
+    }
+
+    #[test]
+    fn a_refresh_counted_by_the_clock_is_not_counted_again_by_the_next_number() {
+        let ms = Duration::from_millis;
+        for (first, again) in [(100, 102), (u32::MAX, 1)] {
+            let mut desk = Desk::new();
+            desk.frame(Some(first), ms(1_000));
+            desk.frame(Some(NOT_COUNTED), ms(1_017));
+            desk.frame(Some(again), ms(1_033));
+            assert_eq!(desk.shown.ever, refreshes(1, 0));
+            assert_eq!(desk.frame(Some(again + 1), ms(1_050)), refreshes(1, 0));
         }
     }
 
