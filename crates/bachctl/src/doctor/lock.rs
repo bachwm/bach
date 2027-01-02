@@ -4,7 +4,7 @@ use std::path::{Path, PathBuf};
 use bach_config::{Command, Lock, Locking};
 use bach_status::{
     About, Line, LockProgram, LockState, LockStatus, NO_LOCK_LINE, NoLock, OWN_LOCK, OfTheLock,
-    Prepared, Status, Unheard, WayBack,
+    Prepared, Status, Unheard, WayBack, another,
 };
 
 use super::console_keys::ConsoleKeys;
@@ -32,7 +32,8 @@ const OTHER_SETTINGS: &str = "Bach goes by other settings for the lock than conf
 const READ_AGAIN: &str = "run bachctl config reload and then this check again; the line `settings:` of bachctl status says what Bach runs with";
 const FILE_IS_BROKEN: &str = "config.kdl cannot be used, so Bach goes by the settings for the lock that it had before; bachctl status shows them, and this check is about those";
 const NO_APP_HOLDS: &str = "no app can hold it off";
-const TAKE_IT_OUT: &str = "take that program out of your session if Bach shall hear them";
+const TAKE_IT_OUT: &str =
+    "end that program if Bach shall hear them; when it is another desktop, log out of it";
 pub const LOOKS_AGAIN: &str = "repair that, then run bachctl lock check, and Bach looks again; a file of its own that it could not use when it started counts only after you log out and in again";
 const MAY_BE_OLD: &str = "what Bach found when it last asked, which may be repaired by now";
 const LOG_IN_ANEW: &str = "log out and in again, because Bach takes this file only when it starts";
@@ -507,10 +508,13 @@ fn told(machine: &Machine, why_nothing_locks: bool) -> Vec<Finding> {
     let lines = status.lines().into_iter();
     let found = lines.filter_map(|line| match line.about {
         About::ScreensHeldOverTheBus => {
-            let finding = Finding::warning(line.plain());
-            Some(match status.awake.unheard {
-                Some(Unheard::Another { .. }) => finding.fixed_by(TAKE_IT_OUT),
-                _ => finding,
+            Some(match &status.awake.unheard {
+                Some(Unheard::Another { name, process }) => Finding::warning(told!(
+                    "some apps, such as video players, ask the desktop to keep the screens on; {} hears them and Bach does not",
+                    another(name.as_deref(), *process)
+                ))
+                .fixed_by(TAKE_IT_OUT),
+                _ => Finding::warning(line.plain()),
             })
         }
         About::Lock(part) => of_the_lock(machine, status, part, &line, (alone, why_nothing_locks)),
