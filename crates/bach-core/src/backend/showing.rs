@@ -678,7 +678,6 @@ mod tests {
         let (mut shows, fake, facts) = lit(&[ONE]);
         facts.lock.says(Some(6));
         shows.looks(&facts);
-        assert!(shows.flipped(flip(ONE), &facts).contains(&Said::Covered(6)));
         fake.did();
         let light = Order::Light {
             connector: ConnectorId(12),
@@ -688,7 +687,9 @@ mod tests {
         assert_eq!(shows.ordered(light, &facts), [Said::Answered(Ok(()))]);
         assert_eq!(fake.did(), ["light 2 60", "black 2"]);
         assert!(unshown(&shows.framed(frame(TWO, 1, None), &facts)));
-        shows.flipped(flip(TWO), &facts);
+        let covered = Said::Covered(6);
+        assert!(!shows.flipped(flip(ONE), &facts).contains(&covered));
+        assert!(shows.flipped(flip(TWO), &facts).contains(&covered));
         assert!(!unshown(&shows.framed(frame(TWO, 2, Some(6)), &facts)));
         shows.flipped(flip(TWO), &facts);
         assert_eq!(fake.did(), ["rows 2"]);

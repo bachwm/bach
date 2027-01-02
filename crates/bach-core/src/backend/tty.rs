@@ -3924,7 +3924,9 @@ impl State {
         self.lid_and_button_rest();
         let _ = self.hands_back();
         self.card.seat_active = true;
-        self.unusable.clear();
+        for device in std::mem::take(&mut self.unusable) {
+            self.looks.word(device, now);
+        }
         for beside in &self.card.besides {
             beside.holds(true);
         }

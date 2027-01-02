@@ -1,13 +1,13 @@
 use super::managed::{children, settings_with, this_program};
 use super::mouse::Mouse;
 use super::*;
-use std::collections::BTreeSet;
 
 const SHOWING: &str = "beside";
 const RUN: u64 = 400;
 const WITHIN: Duration = Duration::from_secs(25);
 const PICTURES_READ: usize = 20;
 const ALL_BLACK: &str = "0x4c4126bf";
+const THE_POINTER_ON_BLACK: &str = "0x276c8017";
 const LEFT_THERE: &str = "the other card still shows the session on another console";
 const PRESSED_AGAIN: Duration = Duration::from_secs(1);
 const CTRL: &str = "29";
@@ -36,7 +36,10 @@ pub(super) fn two_cards(bach: &Path, first_problem: bool) -> Result<Vec<String>,
         (
             &["--draw", "gpu"],
             AWAKE.to_string(),
-            Box::new(|child| lit_by_both(bach, home, child)),
+            Box::new(|child| {
+                told(bach, "drawing: the GPU")?;
+                lit_by_both(bach, home, child)
+            }),
         ),
         (
             &["--draw", "cpu"],
@@ -107,8 +110,12 @@ fn mirrored(bach: &Path, child: &mut Child, draws: &str) -> Result<(), String> {
     window_drawn_on_both(bach)?;
     app.stop()?;
     within(|| same("a monitor mirrors one of the other card"))?;
+    let before = picture(SHOWING)?;
     Mouse::wanders()?;
     same("the mouse moved")?;
+    if picture(SHOWING)? == before {
+        return Err("the mouse moved and no picture changed".to_string());
+    }
     off_and_on(bach)?;
     within(|| same("the screens were switched off and on"))
 }
@@ -173,13 +180,12 @@ fn unplugged_and_back(bach: &Path) -> Result<(), String> {
 fn locked(bach: &Path, home: u32) -> Result<(), String> {
     let mut lock = Lock::start()?;
     lock.heard(locker::LOCKED, "with two graphics cards")?;
-    only_the_lock("the session was locked")?;
     let holds = |when: &str| {
         if let Err(why) = lit_are(true, true) {
             return Err(format!("{when}: {why}\n{}", status(bach)?));
         }
-        shows_lock(bach, LOCK_HELD, locker::PICTURES, when)?;
-        within(|| only_the_lock(when))
+        only_the_lock(when)?;
+        shows_lock(bach, LOCK_HELD, locker::PICTURES, when)
     };
     holds("the session was locked on two graphics cards")?;
     no_shot_while_locked(bach)?;
@@ -217,8 +223,8 @@ struct Seen {
 }
 
 impl Seen {
-    fn from(card: &'static str) -> Result<Seen, String> {
-        let crc = Path::new(DEBUGFS).join(format!("dri/{card}/crtc-0/crc"));
+    fn from(card: &'static str, crtc: u32) -> Result<Seen, String> {
+        let crc = Path::new(DEBUGFS).join(format!("dri/{card}/crtc-{crtc}/crc"));
         write(&crc.join("control"), "auto")?;
         let data = fs::File::open(crc.join("data"))
             .map_err(|e| format!("cannot read what {card} shows: {e}"))?;
@@ -251,31 +257,32 @@ fn all_black(shown: &str, when: &str) -> Result<(), String> {
 }
 
 fn only_the_lock(when: &str) -> Result<(), String> {
-    let mut black = 0;
-    for mut seen in [Seen::from(DEVICE_NAME)?, Seen::from(SHOWING)?] {
-        let mut others = BTreeSet::new();
-        for _ in 0..PICTURES_AT_THE_LOCK {
-            others.insert(seen.next()?);
-        }
-        others.remove(ALL_BLACK);
-        match others.len() {
-            0 => black += 1,
-            1 => {}
-            _ => return Err(format!("{when}: {} went on to show {others:?}", seen.card)),
+    for mut seen in [Seen::from(DEVICE_NAME, 0)?, Seen::from(SHOWING, 0)?] {
+        let until = Instant::now() + WITHIN;
+        let mut black = 0;
+        while black < PICTURES_AT_THE_LOCK {
+            let shown = seen.next()?;
+            match shown.as_str() {
+                ALL_BLACK => black += 1,
+                THE_POINTER_ON_BLACK if Instant::now() < until => black = 0,
+                _ => return Err(format!("{when}: {} showed {shown}", seen.card)),
+            }
         }
     }
-    (black > 0)
-        .then_some(())
-        .ok_or_else(|| format!("{when}: more than the pointer stands on the black of the lock"))
+    Ok(())
 }
 
 fn both_show(bach: &Path, says: &str, when: &str) -> Result<(), String> {
     let shown = lit_are(true, true)
         .and_then(|()| told(bach, says))
         .and_then(|()| {
-            within(|| match (picture(DEVICE_NAME)?, picture(SHOWING)?) {
-                (one, other) if one != other => Ok(()),
-                _ => Err("both show the same, so one of them is not drawn".to_string()),
+            within(|| {
+                for card in [DEVICE_NAME, SHOWING] {
+                    if Seen::from(card, 0)?.next()? == ALL_BLACK {
+                        return Err(format!("the monitor of {card} is black"));
+                    }
+                }
+                Ok(())
             })
         });
     shown.map_err(|why| format!("{when}: {why}"))?;
@@ -311,9 +318,13 @@ fn is_lit(card: &str, wanted: bool) -> Result<(), String> {
 pub(super) fn comes_to_the_login() -> Result<(), String> {
     let when = "a second graphics card came while the login screen stood there";
     a_card(&device(SHOWING), 1, &[true])?;
-    within(|| match picture(SHOWING)? {
-        black if black == ALL_BLACK => Err(format!("{when}: its monitor is black")),
-        _ => is_lit(SHOWING, true),
+    within(|| {
+        is_lit(SHOWING, true)?;
+        let shown = picture(SHOWING)?;
+        let login = [rests_at(DEVICE_NAME, 0)?, rests_at(DEVICE_NAME, 1)?];
+        (shown != ALL_BLACK && login.contains(&shown))
+            .then_some(())
+            .ok_or_else(|| format!("its monitor shows {shown} and the others {login:?}"))
     })
     .map_err(|why| format!("{when}: {why}"))
 }
@@ -337,7 +348,11 @@ fn within(reached: impl Fn() -> Result<(), String>) -> Result<(), String> {
 }
 
 fn picture(card: &'static str) -> Result<String, String> {
-    let mut seen = Seen::from(card)?;
+    rests_at(card, 0)
+}
+
+fn rests_at(card: &'static str, crtc: u32) -> Result<String, String> {
+    let mut seen = Seen::from(card, crtc)?;
     let mut last = String::new();
     for _ in 0..PICTURES_READ {
         let now = seen.next()?;
