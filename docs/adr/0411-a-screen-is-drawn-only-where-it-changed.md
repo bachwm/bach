@@ -1,6 +1,6 @@
 # 0411: A screen is drawn only where it changed
 
-Status: Accepted
+Status: Accepted, rule 5 partly superseded by 0757 (while effects are left out, a screen rests and draws parts as always)
 
 ## Context
 
