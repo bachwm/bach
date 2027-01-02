@@ -65,13 +65,14 @@ where
         only: Option<Rectangle<i32, Physical>>,
     ) -> Result<(), String> {
         let region = region(only, self.sheet.size());
+        let one_dot = Rectangle::from_size((1, 1).into());
         let target = renderer
             .bind(&mut self.sheet)
             .map_err(|e| format!("cannot read a finished picture: {e}"))?;
         let copy = renderer
-            .copy_framebuffer(&target, region, Fourcc::Argb8888)
+            .copy_framebuffer(&target, region.unwrap_or(one_dot), Fourcc::Argb8888)
             .map_err(|e| format!("cannot copy a finished picture: {e}"))?;
-        self.asked = Some((copy, part(region)));
+        self.asked = Some((copy, region.map(part).unwrap_or_default()));
         Ok(())
     }
 
@@ -105,17 +106,16 @@ where
 fn region(
     only: Option<Rectangle<i32, Physical>>,
     size: Size<i32, Buffer>,
-) -> Rectangle<i32, Buffer> {
+) -> Option<Rectangle<i32, Buffer>> {
     let whole = Rectangle::from_size(size);
     let Some(only) = only else {
-        return whole;
+        return Some(whole);
     };
     let only = Rectangle::new(
         (only.loc.x, only.loc.y).into(),
         (only.size.w, only.size.h).into(),
     );
-    let one_dot = Rectangle::from_size((1, 1).into());
-    whole.intersection(only).unwrap_or(one_dot)
+    whole.intersection(only)
 }
 
 fn part(region: Rectangle<i32, Buffer>) -> Part {
@@ -137,20 +137,22 @@ mod tests {
     use super::*;
 
     #[test]
-    fn a_picture_in_which_nothing_changed_is_carried_as_one_dot() {
+    fn a_picture_in_which_nothing_changed_has_an_empty_part() {
         let size = Size::from((1920, 1080));
         let at = |only: Option<((i32, i32), (i32, i32))>| {
             let only = only.map(|(loc, size)| Rectangle::new(loc.into(), size.into()));
-            part(region(only, size))
+            region(only, size).map(part)
         };
-        let of = |x, y, width, height| Part {
-            x,
-            y,
-            width,
-            height,
+        let of = |x, y, width, height| {
+            Some(Part {
+                x,
+                y,
+                width,
+                height,
+            })
         };
         assert_eq!(at(None), of(0, 0, 1920, 1080));
         assert_eq!(at(Some(((1900, 10), (50, 20)))), of(1900, 10, 20, 20));
-        assert_eq!(at(Some(((0, 0), (0, 0)))), of(0, 0, 1, 1));
+        assert_eq!(at(Some(((0, 0), (0, 0)))), None);
     }
 }

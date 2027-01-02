@@ -59,7 +59,7 @@ impl Facts {
     }
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Part {
     pub x: usize,
     pub y: usize,
@@ -69,6 +69,12 @@ pub struct Part {
 
 impl Part {
     pub fn with(self, other: Part) -> Part {
+        if self.width == 0 {
+            return other;
+        }
+        if other.width == 0 {
+            return self;
+        }
         let x = self.x.min(other.x);
         let y = self.y.min(other.y);
         let right = (self.x + self.width).max(other.x + other.width);
