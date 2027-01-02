@@ -182,6 +182,18 @@ fn main() -> Result<(), Box<dyn error::Error>> {
             ),
         ),
         (
+            "uncovered",
+            field(
+                0,
+                false,
+                vec![
+                    note(texts.text("type-your-password"), Ink::Plain),
+                    note(texts.text("uncovered"), Ink::Troubled),
+                ],
+                vec![],
+            ),
+        ),
+        (
             "wrong",
             field(
                 0,

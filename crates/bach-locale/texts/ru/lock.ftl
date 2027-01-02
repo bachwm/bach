@@ -12,6 +12,7 @@ wait = { $seconds ->
 too-long = Пароль не может быть таким длинным. Нажмите Enter и введите его заново.
 cannot-check = Этот компьютер не может проверить пароль: { $why }
 no-keyboard = Клавиатура недоступна
+uncovered = Монитор может всё ещё показывать ваши окна. Выключите его.
 caps-lock = Caps Lock включён
 num-lock = Num Lock выключен
 wrong-since = { $count ->

@@ -30,6 +30,7 @@ A call into a driver can take seconds, above all when its chip sleeps or its cab
 8. **When a showing card is lost, the rest goes on.** When the drawing card is lost, the next one in the order of ADR 0752 that can be opened takes over. If that is one that only showed until then, it is given back first and taken anew. A card that does not answer is passed over, also when it falls silent while it is given back.
 9. **When Bach ends, each thread switches its screens off,** and Bach waits at most 2 seconds for them.
 10. **Nothing may count on exactly one picture being under way.** Whether Bach should draw one ahead is left to measurements on real cards.
+11. **The lock screen says when a monitor is not covered.** When a card has not said for 5 seconds that its monitors are covered, Bach tells the lock program `uncovered 1`, a new word of `guarded 1`, and `uncovered 0` once they are. Our lock screen shows it in red: "A monitor may still show your windows. Switch it off." Programs that do not know the word pass over it. A `plain` program hears nothing. The time in which another console is shown does not count.
 
 ## Consequences
 
@@ -45,7 +46,6 @@ A call into a driver can take seconds, above all when its chip sleeps or its cab
   - The thread does not look for a sleep that nobody announced. The main loop does, before each frame that it sends.
   - Bach does not wait for a drawing card whose driver loads late.
   - Sockets of two cards with the same name in the settings (`port:`) are not told apart.
-- **Still to come, and no release goes out before it:** when a monitor is not covered after 5 seconds, the lock screen says so (RFC 0059, "The lock"). It needs a new word of the lock's contract and a sentence in each language. Until then only the log says it.
 - **Tests.** The thread's rules with a made-up card, the lock above all: `backend/showing.rs`. Late answers, silence and cards that come back: `adapter/driver/tests/cards.rs` and `backend/beside.rs`. The whole of it on two imaginary cards: the part `--cards` of the VM test.
 
 ## In plain words

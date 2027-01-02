@@ -696,6 +696,7 @@ struct State {
     unusable: BTreeSet<Dev>,
     looks: beside::Looks,
     lock_told: Option<u64>,
+    bare: beside::Bare,
     control: Option<Control>,
     control_watch: Option<RegistrationToken>,
     asking: usize,
@@ -1067,6 +1068,7 @@ pub fn run(
         unusable: BTreeSet::new(),
         looks: beside::Looks::default(),
         lock_told: None,
+        bare: beside::Bare::default(),
         control: None,
         control_watch: None,
         asking: 0,
@@ -2978,6 +2980,22 @@ impl State {
         }
     }
 
+    fn warns_of_a_bare_monitor(&mut self, now: Instant) {
+        let card = &self.card;
+        let lock = card.lock.number().filter(|_| card.seat_active);
+        let bare = lock.and_then(|lock| card.besides.iter().find(|beside| !beside.covers(lock)));
+        let path = bare.map(|beside| beside.path.display().to_string());
+        let Some(warns) = self.bare.is(path.is_some(), now) else {
+            return;
+        };
+        if let Some(path) = path {
+            self.card.note(&format!(
+                "a monitor on the graphics card at {path} may still show the session at the lock"
+            ));
+        }
+        self.life_with(|life, _, _| life.a_monitor_is_uncovered(warns));
+    }
+
     fn lock_follows(&mut self) {
         let Some(server) = self.server.as_mut() else {
             return;
@@ -3982,7 +4000,9 @@ impl State {
                 beside.ends();
             }
         }
-        let eligible = udev::all_gpus(self.session.seat()).unwrap_or_default();
+        let Ok(eligible) = udev::all_gpus(self.session.seat()) else {
+            return;
+        };
         let others = self.inventory.beside(class, &eligible);
         self.looks.keeps(&others);
         for (device, path) in others {
@@ -4509,6 +4529,7 @@ impl State {
         drop(serving);
         self.lock_follows();
         let now = Instant::now();
+        self.warns_of_a_bare_monitor(now);
         if self.driver.confirmed(&mut self.card, now) {
             self.regain();
         }

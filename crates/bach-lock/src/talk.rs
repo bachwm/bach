@@ -21,6 +21,7 @@ pub struct Talk {
     wrong: u32,
     until: Option<Instant>,
     unable: Option<String>,
+    uncovered: bool,
     says: Vec<String>,
     read_from: Instant,
 }
@@ -36,6 +37,7 @@ impl Talk {
             wrong: 0,
             until: None,
             unable: None,
+            uncovered: false,
             says: Vec::new(),
             read_from: now,
         }
@@ -86,6 +88,10 @@ impl Talk {
         self.read_from = now;
     }
 
+    pub fn is_uncovered(&mut self, uncovered: bool) {
+        self.uncovered = uncovered;
+    }
+
     pub fn sends(&mut self, entry: &Entry, now: Instant) -> bool {
         let sends = self.asked && !entry.is_empty();
         if sends {
@@ -121,6 +127,9 @@ impl Talk {
     pub fn field(&self, entry: &Entry, keys: Option<&Stands>, now: Instant) -> Field {
         let (first, ink) = self.first(entry, now);
         let mut notes = vec![note(first, ink)];
+        if self.uncovered {
+            notes.push(note(self.texts.text("uncovered"), Ink::Troubled));
+        }
         let mut more: Vec<_> = self
             .says
             .iter()
@@ -475,6 +484,20 @@ mod tests {
             shows(Some(&keys(true, true))),
             "Caps Lock is on, Num Lock is off"
         );
+    }
+
+    #[test]
+    fn it_warns_of_a_monitor_that_is_not_covered_as_long_as_bach_says_so() {
+        let warning = "A monitor may still show your windows. Switch it off.";
+        let mut told = Told::new();
+        told.talk.is_uncovered(true);
+        assert_eq!(told.shows(), ["Type your password", warning]);
+        told.hears("ask");
+        told.types("hunter2");
+        assert!(told.sends());
+        assert_eq!(told.shows(), ["Checking", warning]);
+        told.talk.is_uncovered(false);
+        assert_eq!(told.shows(), ["Checking"]);
     }
 
     #[test]
