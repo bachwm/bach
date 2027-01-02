@@ -21,6 +21,11 @@ fn asked(does: Option<Does>) -> Vec<String> {
     }
 }
 
+fn drafted(page: &Page) -> Vec<String> {
+    let draft = page.draft.as_ref();
+    draft.map(|draft| draft.lines.clone()).unwrap_or_default()
+}
+
 fn tried(number: u64, left_ms: u64) -> Value {
     let mut told = told(vec![big(), side()]);
     told["state"]["trial"] =
@@ -44,7 +49,7 @@ fn the_first_screen_that_shows_something_is_chosen_and_stays_so_until_it_goes() 
 }
 
 #[test]
-fn a_size_from_the_list_is_asked_for_and_nothing_more_until_bach_answered() {
+fn a_size_from_the_list_waits_for_apply_and_nothing_more_is_asked_until_bach_answered() {
     let (mut page, now) = page(&told(vec![big(), side()]));
     page.press(Spot::Opens(List::Sizes), now);
     let rows = page.rows(List::Sizes);
@@ -54,19 +59,79 @@ fn a_size_from_the_list_is_asked_for_and_nothing_more_until_bach_answered() {
         (rows[0].tag.as_str(), rows[0].on, rows[1].on),
         ("Best", true, false)
     );
-    let lines = asked(page.press(Spot::Row(1), now));
-    assert_eq!(lines, ["monitor 3 mode 2560x1440@59.951"]);
-    assert_eq!(page.open, None);
-    assert_eq!(page.press(Spot::Turn(Turn::Left), now), None);
+    assert_eq!(page.press(Spot::Row(1), now), None);
+    let wanted = ["monitor 3 mode 2560x1440@59.951"];
+    assert_eq!(
+        (page.open, drafted(&page)),
+        (None, wanted.map(str::to_owned).to_vec())
+    );
+    let shows = page.monitor().unwrap().shows.unwrap();
+    assert_eq!(shows.mode.size(), (2560, 1440));
+    assert_eq!(asked(page.press(Spot::Apply, now)), wanted);
+    page.press(Spot::Turn(Turn::Left), now);
+    assert_eq!(drafted(&page), wanted);
+    assert_eq!(page.press(Spot::Apply, now), None);
     page.is_answered(Some(Refused::new("setting", "no such mode")), now);
     assert_eq!(
         page.trouble.as_deref(),
         Some("Bach refuses this: no such mode")
     );
-    assert!(page.press(Spot::Turn(Turn::Left), now).is_some());
-    assert_eq!(page.trouble, None);
+    assert_eq!(drafted(&page), wanted);
+    page.press(Spot::Turn(Turn::Left), now);
+    assert_eq!((drafted(&page).len(), page.trouble.as_ref()), (2, None));
+    assert_eq!(asked(page.press(Spot::Apply, now)).len(), 2);
     let later = now + ANSWERED_WITHIN;
-    assert!(page.press(Spot::Turn(Turn::Left), later).is_some());
+    assert_eq!(asked(page.press(Spot::Apply, later)).len(), 2);
+}
+
+#[test]
+fn a_draft_stays_until_it_is_discarded_or_the_screens_the_profile_or_a_trial_change() {
+    let same = profiled(Some("Desk"));
+    let mut dark = same.clone();
+    for at in [0, 1] {
+        dark["state"]["monitors"][at]["shows"] = Value::Null;
+        dark["state"]["monitors"][at]["standing"] = json!("screens off");
+    }
+    let mut trial = same.clone();
+    trial["state"]["trial"] = json!({"number": 7, "left_ms": 9, "clock": 1, "stands": false});
+    let mut moved = same.clone();
+    moved["state"]["monitors"][1]["shows"]["x"] = json!(2000);
+    let mut off = same.clone();
+    off["state"]["monitors"][1]["shows"] = Value::Null;
+    off["state"]["monitors"][1]["standing"] = json!("switched off");
+    let mut shut = off.clone();
+    shut["state"]["monitors"][1]["standing"] = json!("lid closed");
+    let mut copies = same.clone();
+    copies["state"]["monitors"][1]["shows"]["mirrors"] = json!(3);
+    let fewer = told(vec![big()]);
+    let other = profiled(Some("Presentation"));
+    for (comes, stays) in [
+        (&same, true),
+        (&dark, true),
+        (&trial, false),
+        (&moved, false),
+        (&off, false),
+        (&shut, false),
+        (&copies, false),
+        (&fewer, false),
+        (&other, false),
+    ] {
+        let (mut page, now) = page(&same);
+        page.press(Spot::Turn(Turn::Left), now);
+        page.hears(read(comes), now);
+        assert_eq!(page.draft.is_some(), stays);
+        assert!(stays || page.state == Some(read(comes)));
+        page.hears(read(&same), now);
+        let turn = page.monitor().unwrap().shows.unwrap().turn;
+        assert_eq!(turn == Turn::Left, stays);
+        page.focus = Some(Spot::Discard);
+        page.press(Spot::Discard, now);
+        assert_eq!(
+            (&page.draft, page.state.clone()),
+            (&None, Some(read(&same)))
+        );
+        assert_eq!(page.press(Spot::Apply, now), None);
+    }
 }
 
 #[test]
@@ -132,21 +197,22 @@ fn a_screen_is_dragged_past_a_small_distance_and_stands_where_it_lands() {
     let (mut page, now) = page(&told(vec![big(), side()]));
     page.grabs(5, (500.0, 100.0), now);
     page.drags((503.0, 100.0));
-    assert_eq!(page.drops(0.1, now), None);
+    page.drops(0.1, now);
+    assert_eq!(page.draft, None);
     page.grabs(5, (500.0, 100.0), now);
     page.drags((100.0, 104.0));
     let landed = page.lands(0.1).unwrap();
-    let lines = asked(page.drops(0.1, now));
-    assert_eq!(page.landed, Some(landed));
+    page.drops(0.1, now);
+    assert_eq!(page.desk(), landed);
     assert_eq!(
-        lines,
+        drafted(&page),
         [
             "monitor 3 position x=1920 y=0",
             "monitor 5 position x=0 y=0"
         ]
     );
     page.hears(read(&told(vec![big(), side()])), now);
-    assert_eq!(page.landed, None);
+    assert_eq!(page.desk(), landed);
 }
 
 #[test]
@@ -185,7 +251,8 @@ fn a_drop_moves_the_screen_that_was_dragged_also_when_another_one_was_chosen_mea
         .iter()
         .map(|one| format!("monitor {} position x={} y={}", one.id, one.x, one.y))
         .collect();
-    assert_eq!(asked(page.drops(0.1, now)), wanted);
+    page.drops(0.1, now);
+    assert_eq!(asked(page.press(Spot::Apply, now)), wanted);
     page.grabs(5, (500.0, 100.0), now);
     assert_eq!(page.drag, None);
 }
@@ -476,7 +543,11 @@ fn keys_for_a_question_that_is_over_answer_that_one_and_the_next_ones_ask_anew()
     page.is_answered(Some(Refused::new("trial", "")), now);
     let spots = [Spot::Turn(Turn::Upright), Spot::Turn(Turn::Left)];
     page.key(Key::Left, &spots, now);
-    asked(page.key(Key::Press, &spots, now));
+    assert_eq!(page.key(Key::Press, &spots, now), None);
+    assert_eq!(drafted(&page), ["monitor 3 turned left"]);
+    page.key(Key::Escape, &spots, now);
+    page.key(Key::Left, &[spots[0], Spot::Apply], now);
+    asked(page.key(Key::Press, &[spots[0], Spot::Apply], now));
 }
 
 #[test]

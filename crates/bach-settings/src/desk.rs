@@ -67,7 +67,7 @@ pub fn is_sound(desk: &[Stand]) -> bool {
     apart && rest.is_empty()
 }
 
-fn in_the_corner(mut desk: Vec<Stand>) -> Vec<Stand> {
+pub fn in_the_corner(mut desk: Vec<Stand>) -> Vec<Stand> {
     let left = desk.iter().map(|one| one.x).min().unwrap_or(0);
     let top = desk.iter().map(|one| one.y).min().unwrap_or(0);
     for one in &mut desk {

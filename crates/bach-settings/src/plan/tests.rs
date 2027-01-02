@@ -70,7 +70,7 @@ fn a_window_of_any_size_gets_the_board_that_is_shown_larger() {
 }
 
 #[test]
-fn a_dropped_screen_goes_back_in_the_picture_when_bach_told_nothing_new() {
+fn a_dropped_screen_stays_in_the_picture_until_it_is_discarded() {
     let (mut page, now) = page(&told(vec![big(), side()]));
     page.press(Spot::Screen(5), now);
     let faces = faces();
@@ -78,10 +78,29 @@ fn a_dropped_screen_goes_back_in_the_picture_when_bach_told_nothing_new() {
     let before = spots(&page, now);
     page.grabs(5, (500.0, 100.0), now);
     page.drags((-500.0, 100.0));
-    page.drops(0.1, now).unwrap();
+    page.drops(0.1, now);
     assert_ne!(spots(&page, now), before);
-    let end = now + page.wakes_in(now).unwrap();
-    assert_eq!(spots(&page, end), before);
+    page.press(Spot::Discard, now);
+    assert_eq!(spots(&page, now), before);
+}
+
+#[test]
+fn in_every_language_apply_and_cancel_stand_in_place_of_the_profile_and_fit() {
+    let told = with_profiles(told(vec![big(), side()]), Some("Desk"));
+    in_each_language_and_layout(|speech, board| {
+        let (mut page, now) = page(&told);
+        page.speech = Rc::clone(speech);
+        page.press(Spot::Turn(Turn::Left), now);
+        let faces = faces();
+        let plan = plan(&page, &faces, board, now);
+        fits(&plan, &faces, board);
+        all_apart(&plan, board);
+        for name in ["apply", "cancel", "not-yet"] {
+            assert!(says(&plan, &speech.text(name)), "{name}");
+        }
+        assert_eq!(plan.order().last(), Some(&Spot::Apply));
+        assert_eq!(plan.area(Spot::Opens(List::Profiles)), None);
+    });
 }
 
 fn all_apart(plan: &Plan, board: (f32, f32)) {
