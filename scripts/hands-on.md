@@ -164,6 +164,22 @@ B8. Smooth pictures
     Expect: nothing jerks. Under `smoothness:` each place has few
             `refreshes without a new picture`, far less than one in a hundred.
 
+B9. Two graphics cards (a laptop whose sockets belong to a second chip)
+    Do:     plug a monitor into each card, start Bach and look at
+            `bachctl status`.
+    Expect: every monitor lights. The line `other graphics card` says that it
+            shows what the first one draws.
+    Do:     play a video on a monitor of the other card, as in B8. Then name
+            that card in `drawing-card`, start Bach again and play it there
+            once more.
+    Expect: it is smooth both times. When it is not, note the numbers of both
+            runs and the version of the driver.
+    Do:     `bachctl lock`, and pull and plug a monitor of the other card.
+    Expect: every monitor shows only the lock, from the first moment on.
+    Do:     unplug everything from the other card and wait a minute.
+    Expect: `cat /sys/class/drm/card*/device/power/runtime_status` says
+            `suspended` for that card.
+
 
 PART C: THE DESKTOP
 -------------------

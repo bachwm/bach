@@ -29,6 +29,7 @@ fn status() -> Status {
         },
         monitors: vec![MonitorStatus {
             connector: 77,
+            other_card: None,
             showing: Showing::Lit(UHD),
             best: Some(UHD),
             failures: 0,
@@ -36,6 +37,7 @@ fn status() -> Status {
         }],
         screens: vec![ScreenStatus {
             connector: 77,
+            other_card: None,
             crtc: 40,
             width: 1920,
             height: 1080,
@@ -1182,6 +1184,7 @@ fn the_status_says_what_the_settings_say_about_the_lock() {
 fn monitor(connector: u32, showing: Showing) -> MonitorStatus {
     MonitorStatus {
         connector,
+        other_card: None,
         showing,
         best: Some(UHD),
         failures: 0,
@@ -1324,6 +1327,7 @@ fn the_status_says_when_the_screens_are_off() {
         screens: Vec::new(),
         monitors: vec![MonitorStatus {
             connector: 77,
+            other_card: None,
             showing: Showing::Off,
             best: Some(UHD),
             failures: 0,
@@ -1625,15 +1629,28 @@ fn each_graphics_card_that_is_not_used_has_a_line_and_a_dark_monitor_on_it_count
     let mut status = status();
     assert!(!status.text().contains("other graphics card"));
     status.other_cards = vec![
-        ("0000:01:00.0".to_string(), true),
-        ("0000:0f:00.0".to_string(), false),
+        ("0000:01:00.0".to_string(), OtherCard::StaysDark),
+        ("0000:0f:00.0".to_string(), OtherCard::Empty),
+        ("0000:10:00.0".to_string(), OtherCard::Shows),
     ];
     assert!(status.text().contains(
-        "\nother graphics card: 0000:01:00.0; degraded: not used, so a monitor connected to it stays dark\nother graphics card: 0000:0f:00.0; not used, no monitor detected on it\ndrawing: "
+        "\nother graphics card: 0000:01:00.0; degraded: not used, so a monitor connected to it stays dark\nother graphics card: 0000:0f:00.0; not used, no monitor detected on it\nother graphics card: 0000:10:00.0; shows on its monitors what the first one draws\ndrawing: "
     ));
+    status.monitors[0].other_card = Some("0000:10:00.0".to_string());
+    status.screens[0].other_card = Some("0000:10:00.0".to_string());
+    assert!(
+        status
+            .text()
+            .contains("\n  connector 77 of 0000:10:00.0: lit at ")
+    );
+    assert!(
+        status
+            .text()
+            .contains("\n  connector 77 of 0000:10:00.0 on CRTC ")
+    );
     status.card_passed_over = Some("0000:09:00.0".to_string());
     assert!(status.text().contains(
-        "\ndrawing-card in the settings: degraded: 0000:09:00.0 is not the card in use, because Bach had to take another one\nother graphics card: "
+        "\ndrawing-card in the settings: degraded: 0000:09:00.0 does not draw, because Bach had to take another card\nother graphics card: "
     ));
     assert_eq!(
         Status::read(status.clone().told().strip_suffix(END).unwrap()),

@@ -48,7 +48,7 @@ Bach adds a session to your login screen and leaves the others alone, so you can
 | [Debian 13](#debian-13) | from source, with one script | in a virtual machine, without screen sharing |
 | [Fedora 45](#fedora-45) | from source, with one script | in a virtual machine |
 
-Bach currently drives one graphics chip. On laptops with two, a monitor connected to the second one stays dark; the setting `drawing-card` chooses which of the two Bach uses. NVIDIA's driver has been tried on one card so far, an RTX 3090.
+On laptops with two graphics chips, the monitors of both light. One chip draws for all of them; the setting `drawing-card` chooses which. This is new and has been tried only in a virtual machine so far. NVIDIA's driver has been tried on one card so far, an RTX 3090.
 
 ### Arch Linux
 
@@ -189,7 +189,7 @@ Each has a [template](share/bach/templates) that lists every setting with an exp
 Bach's tests break things on purpose:
 
 - **More than 6,000 automated tests** cover the compositor, the window manager and the lock screen.
-- **[Virtual machine tests](docs/ci/vm-test.md)** run the real compositor in ten VMs. They connect and disconnect monitors, remove the graphics card, suspend the machine, and crash the window manager and the lock screen.
+- **[Virtual machine tests](docs/ci/vm-test.md)** run the real compositor in eleven VMs. They connect and disconnect monitors, remove the graphics card, suspend the machine, and crash the window manager and the lock screen.
 - **Around 600 planted bugs** check the tests themselves: each one breaks Bach in a known way, and a test must notice.
 - **Every fixed bug gets a regression test** where one is feasible.
 
@@ -214,7 +214,7 @@ Bach is in public alpha. This is what we work on, in this order. The order can c
 
 **Next: better support for laptops**
 
-- **Laptops with two graphics chips.** Today Bach drives one chip, so monitors wired to the other stay dark.
+- **Laptops with two graphics chips.** All monitors light; making the ones on the second chip as smooth as the others comes next.
 - **Sound, Wi-Fi and Bluetooth** in one small panel, a program of its own that also runs beside other bars.
 - **Night light.**
 

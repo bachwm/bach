@@ -1,7 +1,6 @@
-use std::cell::Cell;
 use std::collections::BTreeSet;
-use std::rc::Rc;
-use std::sync::Mutex;
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Arc, Mutex};
 use std::time::Instant;
 
 use bach_model::{Glance, Point, Size, Spot};
@@ -47,12 +46,18 @@ pub(super) struct Lock {
     unlocking: Option<ClientId>,
 }
 
+const OPEN: u64 = 0;
+
 #[derive(Clone, Debug, Default)]
-pub struct LockNow(Rc<Cell<Option<u64>>>);
+pub struct LockNow(Arc<AtomicU64>);
 
 impl LockNow {
     pub fn number(&self) -> Option<u64> {
-        self.0.get()
+        Some(self.0.load(Ordering::Acquire)).filter(|number| *number != OPEN)
+    }
+
+    pub(crate) fn says(&self, number: Option<u64>) {
+        self.0.store(number.unwrap_or(OPEN), Ordering::Release);
     }
 }
 
@@ -177,7 +182,7 @@ impl Server {
     fn shuts(&mut self, shut: Shut) {
         let begins = !self.locked();
         if begins {
-            self.lock.times = self.lock.times.wrapping_add(1);
+            self.lock.times = self.lock.times.saturating_add(1);
             self.lock.shown = None;
         }
         self.carries_no_more();
@@ -188,7 +193,7 @@ impl Server {
         self.wm_buttons_go(None);
         self.hands_off_the_desktop();
         self.lock.shut = shut;
-        self.lock.now.0.set(Some(self.lock.times));
+        self.lock.now.says(Some(self.lock.times));
         self.wm_keys_at_the_lock(true);
         self.wm_drag_ends();
         self.wm_swipe_ends();
@@ -212,7 +217,7 @@ impl Server {
     fn unlocks(&mut self) {
         self.lock_buttons_go(None);
         self.lock.shut = Shut::Open;
-        self.lock.now.0.set(None);
+        self.lock.now.says(None);
         self.wm_keys_at_the_lock(false);
         self.faces_go();
         self.layout_from_before_the_lock();

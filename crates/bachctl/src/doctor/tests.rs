@@ -143,6 +143,7 @@ fn usual() -> Status {
         },
         monitors: vec![MonitorStatus {
             connector: 1,
+            other_card: None,
             showing: Showing::Lit(mode),
             best: None,
             failures: 0,

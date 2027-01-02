@@ -67,6 +67,9 @@ struct Fake {
     blocked: Vec<u32>,
     busy: usize,
     turned_away: Vec<Request>,
+    late: Vec<CardId>,
+    mute: Vec<CardId>,
+    orders: Vec<(CardId, Order<(u32, u32)>)>,
 }
 
 impl Fake {
@@ -129,6 +132,18 @@ impl Display for Fake {
         self.of.push((request.card, Call::Look(request.clone())));
         self.calls.push(Call::Look(request));
         true
+    }
+
+    fn answers_later(&self, card: CardId) -> bool {
+        self.late.contains(&card)
+    }
+
+    fn can_darken(&self, card: CardId) -> bool {
+        !self.mute.contains(&card)
+    }
+
+    fn order(&mut self, card: CardId, order: Order<Self::Mode>) {
+        self.orders.push((card, order));
     }
 
     fn owned(&mut self, card: CardId) -> bool {
@@ -1215,7 +1230,7 @@ fn broken(bench: &mut Bench) {
 #[test]
 fn a_screen_whose_link_cannot_be_set_up_again_is_told_as_failing_while_it_keeps_its_mode() {
     let mut bench = Bench::lit(&[(7, Some(FULL_HD))]);
-    assert_eq!(lit_at(&bench.driver.monitors()[0]), Some(FULL_HD));
+    assert_eq!(lit_at(&bench.driver.monitors(|_| None)[0]), Some(FULL_HD));
     bench.fake.refuse(Call::Light(7, 40, FULL_HD));
     bench.driver.hotplug(ONE, bench.now());
     bench.settle();
@@ -1232,7 +1247,7 @@ fn a_screen_whose_link_cannot_be_set_up_again_is_told_as_failing_while_it_keeps_
         "{:?}",
         bench.fake.changes()
     );
-    let monitors = bench.driver.monitors();
+    let monitors = bench.driver.monitors(|_| None);
     assert_eq!(lit_at(&monitors[0]), Some(FULL_HD));
     assert!(monitors[0].failures > 0);
     assert!(
@@ -1256,19 +1271,28 @@ fn a_screen_is_not_told_as_lit_while_the_session_is_away() {
     let now = bench.now();
     bench.driver.paused(&mut bench.fake, now);
     bench.settle();
-    assert_eq!(bench.driver.monitors()[0].showing, control::Showing::Away);
+    assert_eq!(
+        bench.driver.monitors(|_| None)[0].showing,
+        control::Showing::Away
+    );
     bench.later(50);
     let now = bench.now();
     bench.fake.refuse(Call::Reset);
     bench.driver.resumed(&mut bench.fake, now);
-    assert_eq!(bench.driver.monitors()[0].showing, control::Showing::Unsure);
+    assert_eq!(
+        bench.driver.monitors(|_| None)[0].showing,
+        control::Showing::Unsure
+    );
     bench.settle();
     assert!(bench.fake.changes().contains(&Call::Reset));
-    assert_eq!(bench.driver.monitors()[0].showing, control::Showing::Unsure);
+    assert_eq!(
+        bench.driver.monitors(|_| None)[0].showing,
+        control::Showing::Unsure
+    );
     bench.later(Config::default().first_backoff * 4);
     bench.settle();
     bench.looked();
-    assert_eq!(lit_at(&bench.driver.monitors()[0]), Some(FULL_HD));
+    assert_eq!(lit_at(&bench.driver.monitors(|_| None)[0]), Some(FULL_HD));
 }
 
 #[test]
@@ -1278,7 +1302,7 @@ fn a_monitor_with_no_free_crtc_is_told_so() {
     let request = bench.last_look();
     bench.answer_with(&request, &[40], &[(7, Some(FULL_HD)), (8, Some(FULL_HD))]);
     bench.settle();
-    let monitors = bench.driver.monitors();
+    let monitors = bench.driver.monitors(|_| None);
     assert_eq!(monitors.len(), 2);
     let lit = monitors
         .iter()
@@ -1305,12 +1329,12 @@ fn a_monitor_waiting_for_its_turn_with_a_free_crtc_is_not_told_as_short_of_one()
     );
     let mut seen = Vec::new();
     for _ in 0..10 {
-        seen.extend(bench.driver.monitors());
+        seen.extend(bench.driver.monitors(|_| None));
         if bench.turn().is_none() && !bench.driver.cards[0].model.scanning() {
             break;
         }
     }
-    seen.extend(bench.driver.monitors());
+    seen.extend(bench.driver.monitors(|_| None));
     assert!(
         seen.iter()
             .all(|monitor| monitor.showing != control::Showing::NoPipe),
@@ -1319,11 +1343,11 @@ fn a_monitor_waiting_for_its_turn_with_a_free_crtc_is_not_told_as_short_of_one()
     assert!(
         bench
             .driver
-            .monitors()
+            .monitors(|_| None)
             .iter()
             .all(|monitor| lit_at(monitor).is_some()),
         "{:?}",
-        bench.driver.monitors()
+        bench.driver.monitors(|_| None)
     );
 }
 
@@ -1332,7 +1356,7 @@ fn a_reason_stays_with_the_monitor_it_was_given_for() {
     let mut bench = offering(&[FULL_HD, HD]);
     bench.fake.too_much = vec![FULL_HD, HD];
     bench.settle();
-    assert!(bench.driver.monitors()[0].why.is_some());
+    assert!(bench.driver.monitors(|_| None)[0].why.is_some());
     bench.fake.too_much = Vec::new();
     let request = bench.last_look();
     bench.driver.hotplug(ONE, bench.now());
@@ -1340,7 +1364,7 @@ fn a_reason_stays_with_the_monitor_it_was_given_for() {
     let request = bench.fake.looks().last().cloned().unwrap_or(request);
     bench.answer(&request, &[]);
     bench.settle();
-    assert!(bench.driver.monitors().is_empty());
+    assert!(bench.driver.monitors(|_| None).is_empty());
     bench.driver.hotplug(ONE, bench.now());
     bench.settle();
     let request = bench.last_look();
@@ -1349,17 +1373,17 @@ fn a_reason_stays_with_the_monitor_it_was_given_for() {
     assert!(
         bench
             .driver
-            .monitors()
+            .monitors(|_| None)
             .iter()
             .all(|monitor| monitor.why.is_none()),
         "{:?}",
-        bench.driver.monitors()
+        bench.driver.monitors(|_| None)
     );
 
     let mut card = offering(&[FULL_HD, HD]);
     card.fake.too_much = vec![FULL_HD, HD];
     card.settle();
-    assert!(card.driver.monitors()[0].why.is_some());
+    assert!(card.driver.monitors(|_| None)[0].why.is_some());
     let now = card.now();
     card.driver.card_replaced(&mut card.fake, ONE, now);
     assert!(card.driver.cards[0].troubles.is_empty());
@@ -1369,11 +1393,11 @@ fn a_reason_stays_with_the_monitor_it_was_given_for() {
     card.settle();
     assert!(
         card.driver
-            .monitors()
+            .monitors(|_| None)
             .iter()
             .all(|monitor| monitor.why.is_none()),
         "{:?}",
-        card.driver.monitors()
+        card.driver.monitors(|_| None)
     );
 }
 
@@ -1400,7 +1424,7 @@ fn a_mode_the_display_refuses_is_followed_by_the_next_lower_one_at_once() {
     assert_eq!(told.len(), 1);
     assert!(told[0].contains("1920 by 1080 at 60 Hz"), "{told:?}");
     assert!(told[0].contains("it does not fit"), "{told:?}");
-    let monitors = bench.driver.monitors();
+    let monitors = bench.driver.monitors(|_| None);
     assert_eq!(monitors.len(), 1);
     assert_eq!(monitors[0].connector, 7);
     assert_eq!(lit_at(&monitors[0]), Some(HD));
@@ -1440,7 +1464,7 @@ fn a_monitor_that_fits_at_no_mode_leaves_the_lit_screen_alone_while_the_display_
         bench.fake.changes(),
         [lit, vec![Call::Light(8, 40, SQUARE)]].concat()
     );
-    let monitors = bench.driver.monitors();
+    let monitors = bench.driver.monitors(|_| None);
     assert_eq!(lit_at(&monitors[0]), Some(FULL_HD));
     assert_eq!(monitors[1].showing, control::Showing::Dark);
     assert_eq!(monitors[1].why.as_deref(), Some("it does not fit"));
@@ -1477,7 +1501,7 @@ fn a_lit_screen_steps_down_when_the_display_says_the_new_monitor_then_fits() {
             Call::Light(7, 41, FULL_HD),
         ]
     );
-    let monitors = bench.driver.monitors();
+    let monitors = bench.driver.monitors(|_| None);
     assert_eq!(lit_at(&monitors[0]), Some(HD));
     assert_eq!(lit_at(&monitors[1]), Some(SQUARE));
     assert_eq!(
@@ -1504,14 +1528,14 @@ fn a_lit_screen_steps_down_when_the_display_says_the_new_monitor_then_fits() {
 #[test]
 fn the_reason_a_screen_stepped_down_goes_when_it_runs_its_best_mode_again() {
     let mut bench = short_of_room(|fake| fake.room_at = Some((7, HD, FULL_HD)));
-    assert!(bench.driver.monitors()[0].why.is_some());
+    assert!(bench.driver.monitors(|_| None)[0].why.is_some());
     bench.fake.too_much = Vec::new();
     bench.driver.hotplug(ONE, bench.now());
     bench.settle();
     let request = bench.last_look();
     bench.answer(&request, &[(7, Some(FULL_HD))]);
     bench.settle();
-    let monitors = bench.driver.monitors();
+    let monitors = bench.driver.monitors(|_| None);
     assert_eq!(monitors.len(), 1);
     assert_eq!(lit_at(&monitors[0]), Some(FULL_HD));
     assert_eq!(monitors[0].why, None);
@@ -1526,7 +1550,7 @@ fn a_screen_that_stays_low_after_the_new_monitor_is_gone_no_longer_names_it() {
     let request = bench.last_look();
     bench.answer(&request, &[(7, Some(FULL_HD))]);
     bench.settle();
-    let monitors = bench.driver.monitors();
+    let monitors = bench.driver.monitors(|_| None);
     assert_eq!(monitors.len(), 1);
     assert_eq!(lit_at(&monitors[0]), Some(HD));
     assert_eq!(monitors[0].why.as_deref(), Some("it does not fit"));
@@ -1536,7 +1560,7 @@ fn a_screen_that_stays_low_after_the_new_monitor_is_gone_no_longer_names_it() {
     let request = bench.last_look();
     bench.answer(&request, &[(7, Some(FULL_HD)), (8, Some(HD))]);
     bench.settle();
-    let monitors = bench.driver.monitors();
+    let monitors = bench.driver.monitors(|_| None);
     assert_eq!(monitors.len(), 2);
     assert_eq!(lit_at(&monitors[0]), Some(HD));
     assert_eq!(lit_at(&monitors[1]), Some(HD));
@@ -1547,7 +1571,7 @@ fn a_screen_that_stays_low_after_the_new_monitor_is_gone_no_longer_names_it() {
 fn a_monitor_no_lit_screen_makes_room_for_is_said_to_have_no_room() {
     let mut bench = short_of_room(|_| {});
     assert_eq!(bench.fake.asked_about, vec![((8, 40, SQUARE), (7, 41, HD))]);
-    let monitors = bench.driver.monitors();
+    let monitors = bench.driver.monitors(|_| None);
     assert_eq!(lit_at(&monitors[0]), Some(FULL_HD));
     assert_eq!(monitors[0].why, None);
     assert_eq!(monitors[1].showing, control::Showing::NoRoom);
@@ -1556,13 +1580,16 @@ fn a_monitor_no_lit_screen_makes_room_for_is_said_to_have_no_room() {
         bench.settle();
     }
     assert_eq!(bench.fake.asked_about.len(), 1);
-    assert_eq!(bench.driver.monitors()[1].showing, control::Showing::NoRoom);
+    assert_eq!(
+        bench.driver.monitors(|_| None)[1].showing,
+        control::Showing::NoRoom
+    );
     assert!(
         !bench.fake.changes().contains(&Call::Light(7, 41, HD)),
         "{:?}",
         bench.fake.changes()
     );
-    assert_eq!(lit_at(&bench.driver.monitors()[0]), Some(FULL_HD));
+    assert_eq!(lit_at(&bench.driver.monitors(|_| None)[0]), Some(FULL_HD));
     assert!(
         !bench
             .fake
@@ -1608,15 +1635,18 @@ fn a_question_the_display_cannot_answer_is_told_once_and_asked_again_later() {
         told.filter(|remark| remark.contains("cannot tell")).count(),
         2
     );
-    assert_eq!(lit_at(&bench.driver.monitors()[0]), Some(FULL_HD));
-    assert_eq!(bench.driver.monitors()[1].showing, control::Showing::Dark);
+    assert_eq!(lit_at(&bench.driver.monitors(|_| None)[0]), Some(FULL_HD));
+    assert_eq!(
+        bench.driver.monitors(|_| None)[1].showing,
+        control::Showing::Dark
+    );
 }
 
 #[test]
 fn a_mode_the_monitor_no_longer_offers_cannot_be_asked_about() {
     let mut bench = short_of_room(|_| {});
     let asked = bench.fake.asked_about.len();
-    let gone = Drive {
+    let gone = bach_model::Drive {
         connector: ConnectorId(8),
         crtc: CrtcId(40),
         mode: Mode {
@@ -1625,14 +1655,18 @@ fn a_mode_the_monitor_no_longer_offers_cannot_be_asked_about() {
             refresh_mhz: 60_000,
         },
     };
-    let lowered = Drive {
+    let lowered = bach_model::Drive {
         connector: ConnectorId(7),
         crtc: CrtcId(41),
         mode: Fake::describe(&HD),
     };
-    let answer = bench
-        .driver
-        .fits_beside(&mut bench.fake, ONE, gone, lowered);
+    let test = Command::Test {
+        command: bach_model::CommandId(1),
+        instance: InstanceId(1),
+        new: gone,
+        lowered,
+    };
+    let answer = bench.driver.changes_now(&mut bench.fake, ONE, &test);
     assert!(matches!(answer, Err(Unlit::Failed(_))), "{answer:?}");
     assert_eq!(bench.fake.asked_about.len(), asked);
 }
@@ -1650,7 +1684,7 @@ fn a_refusal_is_not_a_failure_and_nobody_is_asked_whether_the_display_is_still_o
             Call::Light(7, 40, HD)
         ]
     );
-    let monitors = bench.driver.monitors();
+    let monitors = bench.driver.monitors(|_| None);
     assert_eq!(monitors.len(), 1);
     assert_eq!(monitors[0].showing, control::Showing::Dark);
     assert_eq!(monitors[0].why.as_deref(), Some("it does not fit"));
@@ -1679,12 +1713,12 @@ fn a_screen_that_keeps_failing_is_put_aside_said_so_and_taken_back_once_lit() {
         bench.later(Config::default().rescan_every);
         bench.settle();
     }
-    let aside = bench.driver.monitors();
+    let aside = bench.driver.monitors(|_| None);
     assert_eq!(aside[0].showing, control::Showing::PutAside);
     assert_eq!(aside[0].failures, quick + 1);
     bench.later(Config::default().rescan_every);
     bench.settle();
-    let lit = bench.driver.monitors();
+    let lit = bench.driver.monitors(|_| None);
     assert_eq!(lit_at(&lit[0]), Some(FULL_HD));
     let reading = memory.counted("quarantine", 2);
     let told: Vec<&str> = reading
@@ -1727,11 +1761,11 @@ fn a_screen_put_aside_by_stalls_says_why_in_the_status_and_the_black_box() {
         assert!(bench.driver.stalled(ONE, lit_crtc(&bench), bench.now()));
         bench.later(Config::default().first_backoff << stall);
         bench.settle();
-        assert!(lit_at(&bench.driver.monitors()[0]).is_some());
+        assert!(lit_at(&bench.driver.monitors(|_| None)[0]).is_some());
     }
     assert!(bench.driver.stalled(ONE, lit_crtc(&bench), bench.now()));
     bench.settle();
-    let aside = bench.driver.monitors();
+    let aside = bench.driver.monitors(|_| None);
     assert_eq!(aside[0].showing, control::Showing::PutAside);
     assert_eq!(aside[0].failures, quick + 1);
     assert_eq!(aside[0].why.as_deref(), Some(STALLED));
@@ -1763,13 +1797,13 @@ fn a_retry_asked_for_lights_a_screen_put_aside_without_a_wait_and_says_so() {
     assert!(bench.driver.stalled(ONE, lit_crtc(&bench), bench.now()));
     bench.settle();
     assert_eq!(
-        bench.driver.monitors()[0].showing,
+        bench.driver.monitors(|_| None)[0].showing,
         control::Showing::PutAside
     );
 
     assert_eq!(bench.driver.retry(bench.now()), 1);
     bench.settle();
-    let status = bench.driver.monitors();
+    let status = bench.driver.monitors(|_| None);
     assert_eq!(lit_at(&status[0]), Some(FULL_HD));
     assert_eq!(status[0].failures, 0);
     assert_eq!(bench.driver.retry(bench.now()), 0);
@@ -1822,7 +1856,10 @@ fn screens_asked_off_are_reset_dark_stay_dark_whatever_is_plugged_in_and_are_lit
     bench.settle();
     bench.looked();
     assert_eq!(bench.fake.changes()[before..], [Call::Reset]);
-    assert_eq!(bench.driver.monitors()[0].showing, control::Showing::Off);
+    assert_eq!(
+        bench.driver.monitors(|_| None)[0].showing,
+        control::Showing::Off
+    );
 
     bench.driver.hotplug(ONE, bench.now());
     bench.settle();
@@ -1833,7 +1870,7 @@ fn screens_asked_off_are_reset_dark_stay_dark_whatever_is_plugged_in_and_are_lit
     bench.settle();
     bench.looked();
     assert_eq!(bench.fake.changes()[before..], [Call::Reset]);
-    let status = bench.driver.monitors();
+    let status = bench.driver.monitors(|_| None);
     assert_eq!(status.len(), 2);
     assert!(
         status
@@ -1967,7 +2004,10 @@ fn screens_asked_off_while_the_session_is_away_go_dark_on_the_way_back() {
     bench.settle();
     bench.looked();
     assert_eq!(bench.fake.changes()[before..], [Call::Reset]);
-    assert_eq!(bench.driver.monitors()[0].showing, control::Showing::Off);
+    assert_eq!(
+        bench.driver.monitors(|_| None)[0].showing,
+        control::Showing::Off
+    );
     assert_eq!(bench.driver.power(), control::Power::Off);
 }
 
@@ -1988,7 +2028,7 @@ fn screens_asked_off_count_as_switched_off_only_once_the_display_was_reset() {
     assert!(
         bench
             .driver
-            .monitors()
+            .monitors(|_| None)
             .iter()
             .all(|monitor| monitor.showing == control::Showing::Unsure)
     );
@@ -1996,7 +2036,10 @@ fn screens_asked_off_count_as_switched_off_only_once_the_display_was_reset() {
     bench.settle();
     bench.looked();
     assert_eq!(bench.driver.power(), control::Power::Off);
-    assert_eq!(bench.driver.monitors()[0].showing, control::Showing::Off);
+    assert_eq!(
+        bench.driver.monitors(|_| None)[0].showing,
+        control::Showing::Off
+    );
     let now = bench.now();
     assert!(bench.driver.rouse(&mut bench.fake, now, "asked by bachctl"));
     assert_eq!(bench.driver.power(), control::Power::On);
@@ -2041,7 +2084,7 @@ fn a_retry_asked_for_before_the_driver_turns_still_records_that_the_screen_was_p
     assert!(bench.driver.stalled(ONE, lit_crtc(&bench), bench.now()));
     assert_eq!(bench.driver.retry(bench.now()), 1);
     bench.settle();
-    assert_eq!(lit_at(&bench.driver.monitors()[0]), Some(FULL_HD));
+    assert_eq!(lit_at(&bench.driver.monitors(|_| None)[0]), Some(FULL_HD));
     let reading = memory.counted("quarantine", 2);
     let told: Vec<&str> = reading
         .records
@@ -2064,7 +2107,7 @@ fn a_screen_that_came_back_from_a_stall_is_not_reported_degraded() {
     bench.settle();
     bench.later(2 * Config::default().rescan_every);
     bench.settle();
-    let status = bench.driver.monitors();
+    let status = bench.driver.monitors(|_| None);
     assert_eq!(lit_at(&status[0]), Some(FULL_HD));
     assert_eq!(status[0].failures, 0);
     assert_eq!(status[0].why, None);
@@ -2109,7 +2152,7 @@ fn a_screen_whose_frames_keep_failing_is_switched_off_and_lit_again_and_says_why
             .driver
             .failing(ONE, CrtcId(40), bench.now(), NO_BUFFER)
     );
-    let dark = bench.driver.monitors();
+    let dark = bench.driver.monitors(|_| None);
     assert_eq!(dark[0].showing, control::Showing::Unsure);
     assert_eq!(
         dark[0].why.as_deref(),
@@ -2121,7 +2164,7 @@ fn a_screen_whose_frames_keep_failing_is_switched_off_and_lit_again_and_says_why
     assert_eq!(changes.get(2), Some(&Call::Off(40)));
     assert!(matches!(changes.get(3), Some(Call::Light(7, _, FULL_HD))));
     assert_eq!(changes.len(), 4);
-    assert_eq!(lit_at(&bench.driver.monitors()[0]), Some(FULL_HD));
+    assert_eq!(lit_at(&bench.driver.monitors(|_| None)[0]), Some(FULL_HD));
 }
 
 #[test]
@@ -2130,7 +2173,7 @@ fn a_screen_whose_mode_is_lost_is_switched_off_and_lit_again_and_says_why() {
     bench.settle();
     assert!(!bench.driver.lost(ONE, CrtcId(41), bench.now()));
     assert!(bench.driver.lost(ONE, CrtcId(40), bench.now()));
-    let dark = bench.driver.monitors();
+    let dark = bench.driver.monitors(|_| None);
     assert_eq!(dark[0].showing, control::Showing::Unsure);
     assert_eq!(dark[0].why.as_deref(), Some(LOST));
     assert_ne!(dark[0].why.as_deref(), Some(STALLED));
@@ -2139,7 +2182,7 @@ fn a_screen_whose_mode_is_lost_is_switched_off_and_lit_again_and_says_why() {
     let changes = bench.fake.changes();
     assert_eq!(changes.get(2), Some(&Call::Off(40)));
     assert!(matches!(changes.get(3), Some(Call::Light(7, _, FULL_HD))));
-    assert_eq!(lit_at(&bench.driver.monitors()[0]), Some(FULL_HD));
+    assert_eq!(lit_at(&bench.driver.monitors(|_| None)[0]), Some(FULL_HD));
 }
 
 #[test]
@@ -2163,7 +2206,7 @@ fn a_screen_whose_frames_keep_failing_after_every_new_start_is_put_aside() {
             .failing(ONE, lit_crtc(&bench), bench.now(), NO_BUFFER)
     );
     bench.settle();
-    let aside = bench.driver.monitors();
+    let aside = bench.driver.monitors(|_| None);
     assert_eq!(aside[0].showing, control::Showing::PutAside);
     assert_eq!(
         aside[0].why.as_deref(),
@@ -2199,7 +2242,7 @@ fn a_failure_at_a_mode_is_tried_again_at_the_same_mode() {
         bench.fake.changes(),
         vec![Call::Reset, Call::Light(7, 40, FULL_HD)]
     );
-    let dark = bench.driver.monitors();
+    let dark = bench.driver.monitors(|_| None);
     assert_eq!(dark[0].showing, control::Showing::Dark);
     assert_eq!(dark[0].failures, 1);
     assert!(
@@ -2218,7 +2261,7 @@ fn a_failure_at_a_mode_is_tried_again_at_the_same_mode() {
             Call::Light(7, 40, FULL_HD)
         ]
     );
-    let lit = bench.driver.monitors();
+    let lit = bench.driver.monitors(|_| None);
     assert_eq!(lit_at(&lit[0]), Some(FULL_HD));
     assert_eq!(lit[0].why, None);
 }
@@ -6293,13 +6336,13 @@ fn new_settings_that_ask_another_mode_of_a_screen_put_aside_start_it_afresh() {
         bench.settle();
         bench.looked();
     }
-    let aside = bench.driver.monitors();
+    let aside = bench.driver.monitors(|_| None);
     assert_eq!(aside[0].showing, control::Showing::PutAside);
     let tried = lights(&bench).len();
 
     settings_change(&mut bench, vec![sized(SEVEN, HD, None)], &seven);
     assert_eq!(lights(&bench).get(tried..), Some(&[(7, HD)][..]));
-    let lit = bench.driver.monitors();
+    let lit = bench.driver.monitors(|_| None);
     assert_eq!(lit_at(&lit[0]), Some(HD));
     assert_eq!(lit[0].failures, 0);
 }

@@ -48,6 +48,14 @@ pub enum Unlit {
     Failed(String),
 }
 
+impl Unlit {
+    pub fn why(self) -> String {
+        match self {
+            Self::Refused(why) | Self::Failed(why) => why,
+        }
+    }
+}
+
 impl From<String> for Unlit {
     fn from(why: String) -> Self {
         Self::Failed(why)
@@ -58,6 +66,23 @@ impl From<&str> for Unlit {
     fn from(why: &str) -> Self {
         Self::Failed(why.to_string())
     }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Order<M> {
+    Reset,
+    Light {
+        connector: ConnectorId,
+        crtc: CrtcId,
+        mode: M,
+    },
+    Off {
+        crtc: CrtcId,
+    },
+    Test {
+        new: (ConnectorId, CrtcId, M),
+        lowered: (ConnectorId, CrtcId, M),
+    },
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]

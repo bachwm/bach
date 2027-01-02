@@ -15,6 +15,7 @@ use smithay::backend::drm::gbm::{GbmFramebuffer, framebuffer_from_bo};
 use smithay::backend::drm::{DrmDeviceFd, DrmError, DrmSurface, PlaneConfig, PlaneState};
 use smithay::reexports::drm::Device as _;
 use smithay::reexports::drm::DriverCapability;
+use smithay::reexports::drm::buffer::Buffer as _;
 use smithay::reexports::drm::control::{Device as _, Mode as DrmMode, framebuffer, plane};
 use smithay::reexports::rustix::io::Errno;
 use smithay::utils::{Rectangle, Transform};
@@ -654,6 +655,20 @@ where
     pub fn last_drawn(&self) -> Option<(Dmabuf, bool)> {
         let (slot, unseen) = self.pictures.latest()?;
         Some((slot.userdata().get::<Dmabuf>().cloned()?, unseen?))
+    }
+}
+
+impl Surface<Rows> {
+    pub fn written(&mut self, writes: impl FnOnce(&mut [u8], usize)) -> Result<(), String> {
+        let slot = self.pictures.next.as_ref().ok_or("no buffer was taken")?;
+        let mut buffer = *slot.handle();
+        let pitch = usize::try_from(buffer.pitch()).map_err(|e| e.to_string())?;
+        let mut bytes = self
+            .fd
+            .map_dumb_buffer(&mut buffer)
+            .map_err(|e| format!("cannot write into a buffer: {e}"))?;
+        writes(&mut bytes, pitch);
+        Ok(())
     }
 }
 
