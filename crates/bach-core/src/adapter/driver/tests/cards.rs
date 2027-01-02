@@ -758,6 +758,27 @@ fn a_card_that_joins_while_the_screens_are_off_or_away_lights_nothing() {
 }
 
 #[test]
+fn a_card_that_joins_while_the_kernel_holds_the_screens_back_comes_back_with_them() {
+    let mut desk = Desk::with(&[ONE]);
+    desk.plug(ONE, 7, 70);
+    desk.plug(TWO, 7, 71);
+    desk.rest();
+    let now = desk.now();
+    desk.driver.paused(&mut desk.fake, now);
+    desk.fake.lent = vec![ONE, TWO];
+    assert!(!desk.driver.resumed(&mut desk.fake, now));
+    desk.driver.opens(TWO, Config::default(), now);
+    desk.rest();
+    assert_eq!(desk.lit(), vec![]);
+    desk.fake.lent.clear();
+    desk.later(200);
+    let now = desk.now();
+    assert!(desk.driver.confirmed(&mut desk.fake, now));
+    desk.rest();
+    assert_eq!(desk.lit(), vec![(ONE, 7), (TWO, 7)]);
+}
+
+#[test]
 fn a_card_that_is_taken_anew_forgets_what_it_was_asked() {
     let mut desk = Desk::slow();
     desk.orders();

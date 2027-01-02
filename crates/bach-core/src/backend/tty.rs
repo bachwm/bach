@@ -1259,10 +1259,7 @@ impl Display for Card {
         }
     }
 
-    fn owned(&mut self, card: CardId) -> bool {
-        if card != ONLY_CARD {
-            return self.seat_active;
-        }
+    fn owned(&mut self, _: CardId) -> bool {
         let Some(gpu) = &self.gpu else {
             return true;
         };
@@ -1612,19 +1609,20 @@ impl Card {
             Buffers::Rows(_) | Buffers::Gbm(_) => return Ok(()),
         };
         let (rows, changed) = taken?;
+        let mut besides = self.besides.iter();
+        let beside = besides
+            .find(|beside| beside.id == screen.card)
+            .ok_or_else(|| NO_CARD.to_string())?;
         self.sent = self.sent.wrapping_add(1);
         let frame = showing::Frame {
             crtc: CrtcId(u32::from(screen.crtc)),
             number: self.sent,
+            turn: beside.turn(),
             lock,
             rows,
             changed,
         };
-        self.besides
-            .iter()
-            .find(|beside| beside.id == screen.card)
-            .ok_or_else(|| NO_CARD.to_string())?
-            .shows(frame)?;
+        beside.shows(frame)?;
         screen.sent = Some(self.sent);
         Ok(())
     }
@@ -3985,7 +3983,9 @@ impl State {
             }
         }
         let eligible = udev::all_gpus(self.session.seat()).unwrap_or_default();
-        for (device, path) in self.inventory.beside(class, &eligible) {
+        let others = self.inventory.beside(class, &eligible);
+        self.looks.keeps(&others);
+        for (device, path) in others {
             if path == driven || self.unusable.contains(&device) {
                 self.looks.opens(device);
                 continue;

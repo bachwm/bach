@@ -1831,7 +1831,6 @@ name = "a card that only showed does not draw when the drawing card is gone"
 file = "crates/bach-core/src/backend/tty.rs"
 says = 'bachctl status does not say "graphics card: /dev/dri/card1 (beside)'
 first = "--cards"
-find = """                if !shown && !beside.is_ending() {
-                    beside.ends();
-                }"""
-replace = "                let _ = beside;"
+find = """                    beside.ends();
+                    shown = true;"""
+replace = "                    shown = true;"

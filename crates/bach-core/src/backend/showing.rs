@@ -1,5 +1,5 @@
 use std::collections::BTreeMap;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::time::Duration;
 
 use bach_model::{ConnectorId, CrtcId};
@@ -14,6 +14,7 @@ const NOT_OURS: &str = "the screens are not Bach's now";
 pub struct Facts {
     lock: LockNow,
     ours: AtomicBool,
+    turn: AtomicU64,
 }
 
 impl Facts {
@@ -21,11 +22,23 @@ impl Facts {
         Self {
             lock,
             ours: AtomicBool::new(true),
+            turn: AtomicU64::new(0),
         }
     }
 
     pub fn holds(&self, ours: bool) {
+        if !ours {
+            self.turn.fetch_add(1, Ordering::AcqRel);
+        }
         self.ours.store(ours, Ordering::Release);
+    }
+
+    pub fn turn(&self) -> u64 {
+        self.turn.load(Ordering::Acquire)
+    }
+
+    fn allows(&self, turn: u64, lock: Option<u64>) -> bool {
+        self.ours() && self.turn() == turn && self.lock() == lock
     }
 
     fn lock(&self) -> Option<u64> {
@@ -64,6 +77,7 @@ impl Part {
 pub struct Frame {
     pub crtc: CrtcId,
     pub number: u64,
+    pub turn: u64,
     pub lock: Option<u64>,
     pub rows: Vec<u8>,
     pub changed: Part,
@@ -251,18 +265,19 @@ impl<G: Glass> Shows<G> {
         let Frame {
             crtc,
             number,
+            turn,
             lock,
             rows,
             changed,
         } = frame;
-        let fits = facts.ours() && !self.reset_owed && lock == facts.lock();
+        let fits = !self.reset_owed && facts.allows(turn, lock);
         let why = match self.screens.get_mut(&crtc) {
             Some(screen) if fits && screen.under_way.is_none() => {
                 let picture = Picture::Rows {
                     rows: &rows,
                     changed,
                 };
-                let still = || facts.ours() && facts.lock() == lock;
+                let still = || facts.allows(turn, lock);
                 match self.glass.show(crtc, picture, &still) {
                     Ok(()) => {
                         screen.under_way = Some(Cover {
@@ -513,6 +528,7 @@ mod tests {
         Frame {
             crtc,
             number,
+            turn: 0,
             lock,
             rows: vec![7; 4],
             changed: Part {
@@ -660,9 +676,19 @@ mod tests {
         facts.lock.says(None);
         shows.flipped(flip(ONE), &facts);
         let seen = Rc::clone(&facts);
-        fake.0.borrow_mut().meanwhile = Some(Box::new(move || seen.holds(false)));
+        fake.0.borrow_mut().meanwhile = Some(Box::new(move || {
+            seen.holds(false);
+            seen.holds(true);
+        }));
         assert!(unshown(&shows.framed(frame(ONE, 2, None), &facts)));
+        assert!(unshown(&shows.framed(frame(ONE, 3, None), &facts)));
         assert!(fake.did().is_empty());
+        let turn = facts.turn();
+        let fresh = Frame {
+            turn,
+            ..frame(ONE, 4, None)
+        };
+        assert!(!unshown(&shows.framed(fresh, &facts)));
     }
 
     #[test]

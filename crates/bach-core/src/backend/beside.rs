@@ -124,6 +124,11 @@ impl Looks {
     pub fn forgets(&mut self, device: u64) {
         self.0.remove(&device);
     }
+
+    pub fn keeps(&mut self, devices: &[(u64, PathBuf)]) {
+        let listed = |device: &u64| devices.iter().any(|(known, _)| known == device);
+        self.0.retain(|device, _| listed(device));
+    }
 }
 
 pub struct Opened {
@@ -271,6 +276,10 @@ impl Beside {
 
     pub fn looks(&self) {
         let _ = self.words.try_send(Word::Look);
+    }
+
+    pub fn turn(&self) -> u64 {
+        self.facts.turn()
     }
 
     pub fn holds(&self, ours: bool) {
@@ -739,6 +748,10 @@ mod tests {
         looks.finds(card, true, after(700));
         looks.word(card, after(700));
         assert!(looks.is_due(card, after(700)));
+        looks.keeps(&[(card, PathBuf::new())]);
+        assert!(looks.waits());
+        looks.keeps(&[]);
+        assert!(!looks.waits());
     }
 
     #[test]

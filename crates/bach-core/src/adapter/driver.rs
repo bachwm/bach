@@ -248,6 +248,7 @@ impl<D: Display> Driver<D> {
         }
         let mut card = Card::new(id, config);
         card.away = self.away();
+        card.offer = self.cards.iter().find_map(|other| other.offer);
         let now = [
             (self.standing_by(), Event::Standby),
             (self.asleep, Event::Sleeping),

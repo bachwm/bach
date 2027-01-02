@@ -15,6 +15,7 @@ use super::super::{
 use super::super::{called, monitors};
 use super::{LINK_BROKEN, STALLED, hopeless, mode_seen};
 
+#[derive(Clone, Copy)]
 pub(super) struct Offer {
     pub(super) since: Instant,
     pub(super) asked: Instant,
