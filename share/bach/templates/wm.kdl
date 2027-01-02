@@ -66,6 +66,7 @@ version 1
 
 // follows-mouse: the window under the mouse gets the keyboard once you move
 // the mouse onto it. click: it gets it when you click.
+// With both, launchers and new windows open on the monitor where the mouse is.
 
 /-focus follows-mouse
 
