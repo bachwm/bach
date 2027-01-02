@@ -736,6 +736,16 @@ mod tests {
     }
 
     #[test]
+    fn a_picture_in_which_nothing_changed_adds_nothing_to_what_a_buffer_lacks() {
+        let mut changes = Changes::default();
+        let first = changes.adds(part(0, 0, 9, 9));
+        let second = changes.adds(part(7, 7, 1, 1));
+        changes.adds(Part::default());
+        assert_eq!(changes.since(Some(first)), Some(part(7, 7, 1, 1)));
+        assert_eq!(changes.since(Some(second)), Some(Part::default()));
+    }
+
+    #[test]
     fn only_the_changed_part_is_copied_into_rows_of_another_length() {
         let from: Vec<u8> = (0..4 * 4 * 3).collect();
         let mut to = vec![0xff; 24 * 3];
