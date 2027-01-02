@@ -118,6 +118,7 @@ fn mirrored(bach: &Path, child: &mut Child, draws: &str) -> Result<(), String> {
         return Err("the mouse moved and no picture changed".to_string());
     }
     off_and_on(bach)?;
+    lit_are(true, true)?;
     within(|| same("the screens were switched off and on"))
 }
 
@@ -131,8 +132,7 @@ fn only_one_when_safe(bach: &Path) -> Result<(), String> {
 fn off_and_on(bach: &Path) -> Result<(), String> {
     bachctl(bach, &["screens", "off"])?;
     lit_are(false, false)?;
-    bachctl(bach, &["screens", "on"])?;
-    lit_are(true, true)
+    bachctl(bach, &["screens", "on"]).map(drop)
 }
 
 fn nobody_else_holds_a_card(core: u32) -> Result<(), String> {
