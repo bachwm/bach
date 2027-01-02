@@ -43,6 +43,7 @@ struct Fake {
     copies_told: usize,
     copies_when_lit: Vec<Vec<(u32, u64, u32, u32)>>,
     turns_when_lit: Vec<Vec<(u32, Turn)>>,
+    resets_until: Vec<Until>,
     placed: Vec<(u32, u64)>,
     desktops: Vec<Vec<(u64, i32, i32, u32)>>,
     remembered: Vec<Vec<Arrangement>>,
@@ -151,7 +152,8 @@ impl Display for Fake {
         !self.disowned && !self.lent.contains(&card)
     }
 
-    fn reset(&mut self, card: CardId) -> Result<(), String> {
+    fn reset(&mut self, card: CardId, until: Until) -> Result<(), String> {
+        self.resets_until.push(until);
         self.done(card, Call::Reset)
     }
 
@@ -2402,6 +2404,15 @@ fn every_screen_is_off_before_the_machine_is_let_to_sleep() {
         vec![Call::Reset, Call::Drain, Call::LetSleep]
     );
     assert!(bench.fake.notes.is_empty());
+}
+
+#[test]
+fn only_a_sleep_waits_until_every_screen_is_dark() {
+    let mut bench = Bench::lit(&[(7, Some(FULL_HD))]);
+    assert_eq!(bench.fake.resets_until, [Until::Asked]);
+    let now = bench.now();
+    bench.driver.sleeping(&mut bench.fake, now);
+    assert_eq!(bench.fake.resets_until, [Until::Asked, Until::Dark]);
 }
 
 #[test]

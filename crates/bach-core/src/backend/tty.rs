@@ -58,7 +58,7 @@ use smithay::reexports::rustix::fs::{Dev, MemfdFlags, OFlags, memfd_create};
 use smithay::reexports::rustix::time::{ClockId, clock_gettime};
 use smithay::utils::{DeviceFd, Physical, Rectangle, Size, Transform};
 
-use crate::adapter::driver::{Display, Driver, LIT, UNSURE};
+use crate::adapter::driver::{Display, Driver, LIT, UNSURE, Until};
 use crate::adapter::{
     self, Answer, CardId, Clocks, Copied, Look, Order, Picture, Request, Socket, Unlit,
 };
@@ -1300,7 +1300,7 @@ impl Display for Card {
         !matches!(asked, Err(refused) if refused.kind() == ErrorKind::PermissionDenied)
     }
 
-    fn reset(&mut self, _: CardId) -> Result<(), String> {
+    fn reset(&mut self, _: CardId, until: Until) -> Result<(), String> {
         let pulse = self.pulse.clone();
         let _busy = pulse.busy(Doing::Resetting);
         if !self.seat_active {
@@ -1315,6 +1315,17 @@ impl Display for Card {
         self.goes_dark(ONLY_CARD);
         self.leaving.clear();
         self.frames.all_switched_off();
+        let later = until == Until::Asked && self.frames.blocked().is_empty();
+        if let Some(gpu) = self.gpu.as_ref().filter(|gpu| later && gpu.drm.is_atomic()) {
+            match kms::all_dark_later(&gpu.fd) {
+                Ok(lit) => {
+                    let lit = lit.into_iter().map(u32::from);
+                    let now = Instant::now();
+                    return self.leaving.all_switched_off(&mut self.frames, lit, now);
+                }
+                Err(why) => self.remark(&format!("Bach waits for it: {why}")),
+            }
+        }
         if let Some(gpu) = &mut self.gpu {
             gpu.drm
                 .reset_state()

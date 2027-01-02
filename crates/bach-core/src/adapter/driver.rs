@@ -41,6 +41,12 @@ pub const SCREENS_OFF: &str =
 pub const SCREENS_ON: &str = "the screens are asked on again";
 pub const STARTS_OVER: &str = "Bach found a fault in what it keeps of the screens and starts over; the screens go dark for a moment";
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Until {
+    Asked,
+    Dark,
+}
+
 pub trait Display {
     type Mode: Clone + PartialEq;
 
@@ -50,7 +56,7 @@ pub trait Display {
     fn can_darken(&self, card: CardId) -> bool;
     fn order(&mut self, card: CardId, order: Order<Self::Mode>);
     fn owned(&mut self, card: CardId) -> bool;
-    fn reset(&mut self, card: CardId) -> Result<(), String>;
+    fn reset(&mut self, card: CardId, until: Until) -> Result<(), String>;
     fn light(
         &mut self,
         card: CardId,
@@ -1503,7 +1509,9 @@ impl<D: Display> Driver<D> {
             }
             return Ok(());
         }
-        let dark = display.reset(id).and_then(|()| self.settle(display, id));
+        let dark = display
+            .reset(id, Until::Dark)
+            .and_then(|()| self.settle(display, id));
         if let Some(card) = self.card_mut(id) {
             card.dark_asleep = dark.is_ok();
         }
@@ -2514,7 +2522,7 @@ impl<D: Display> Driver<D> {
             .and_then(|card| card.order(change, D::describe))?;
         match order {
             Order::Reset => {
-                display.reset(id)?;
+                display.reset(id, Until::Asked)?;
                 Ok(self.settle(display, id)?)
             }
             Order::Off { crtc } => {

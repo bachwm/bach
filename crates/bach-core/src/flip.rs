@@ -327,6 +327,19 @@ impl Leaving {
         frames.switched_off(crtc);
     }
 
+    pub fn all_switched_off(
+        &mut self,
+        frames: &mut Frames,
+        lit: impl IntoIterator<Item = u32>,
+        now: Instant,
+    ) -> Result<(), String> {
+        for crtc in lit {
+            frames.light(crtc)?;
+            self.switched_off(frames, crtc, Dark::Later, now);
+        }
+        Ok(())
+    }
+
     pub fn completed(&mut self, frames: &mut Frames, crtc: u32) -> Completion {
         let completion = frames.completed(crtc);
         if completion != Completion::Frame {
@@ -510,6 +523,20 @@ mod tests {
 
     fn overdue(start: Instant) -> Instant {
         start + DEADLINE + Duration::from_millis(1)
+    }
+
+    #[test]
+    fn what_was_lit_at_a_reset_is_unused_until_it_says_that_it_is_dark() {
+        let now = Instant::now();
+        let (mut leaving, mut frames) = (Leaving::default(), Frames::default());
+        assert_eq!(leaving.all_switched_off(&mut frames, [41, 42], now), Ok(()));
+        assert_eq!(leaving.ends(now).count(), 2);
+        assert!(frames.light(41).is_err());
+        assert_eq!(leaving.completed(&mut frames, 41), Completion::Stale);
+        assert_eq!(frames.light(41), Ok(()));
+        assert!(!leaving.is_empty());
+        assert_eq!(leaving.completed(&mut frames, 42), Completion::Stale);
+        assert!(leaving.is_empty());
     }
 
     #[test]
