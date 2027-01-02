@@ -1,9 +1,10 @@
 // The theme: the colours of Bach's own programs.
 //
-// Copy this file to ~/.config/bach/theme.kdl and change what you like. A line
-// with two slashes in front is only text. A setting with /- in front is
-// switched off: take the /- away to switch it on. Where the text above it says
-// "Example", it shows something that Bach does not do by itself.
+// `bachctl config init` puts a copy of this file into ~/.config/bach. Change
+// what you like in yours. A line with two slashes in front is only text. A
+// setting with /- in front is switched off: take the /- away to switch it on.
+// Where the text above it says "Example", it shows something that Bach does not
+// do by itself.
 
 
 // The version of these settings. It has to be the first line, and it is 1.

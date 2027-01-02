@@ -1,7 +1,7 @@
 use std::ffi::OsString;
-use std::fs::{self, File};
+use std::fs::{self, DirBuilder, File};
 use std::io::{self, ErrorKind, Read as _, Write as _};
-use std::os::unix::fs::OpenOptionsExt as _;
+use std::os::unix::fs::{DirBuilderExt as _, OpenOptionsExt as _};
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
@@ -9,6 +9,7 @@ use bach_config::{Error, MAX_BYTES};
 use rustix::fs::{Mode, OFlags};
 
 pub const LOOKS_EVERY: Duration = Duration::from_millis(500);
+const NAMES_TRIED: u32 = 16;
 const EMPTY: &[u8] = b"version 1\n";
 
 pub type Read = Result<Option<Vec<u8>>, String>;
@@ -114,6 +115,33 @@ fn saves(path: &Path, text: &str) -> io::Result<()> {
         let _ = fs::remove_file(&new);
     }
     saved
+}
+
+pub fn begins(path: &Path, bytes: &[u8]) -> io::Result<()> {
+    if let Some(folder) = path.parent() {
+        let mut new = DirBuilder::new();
+        new.recursive(true).mode(0o700).create(folder)?;
+    }
+    let (beside, mut file) = begins_beside(path)?;
+    let put = file
+        .write_all(bytes)
+        .and_then(|()| file.sync_all())
+        .and_then(|()| fs::hard_link(&beside, path));
+    let _ = fs::remove_file(&beside);
+    put
+}
+
+fn begins_beside(path: &Path) -> io::Result<(PathBuf, File)> {
+    let own = std::process::id();
+    for number in 0..NAMES_TRIED {
+        let beside = path.with_extension(format!("kdl.{own}-{number}"));
+        match File::create_new(&beside) {
+            Ok(file) => return Ok((beside, file)),
+            Err(error) if error.kind() == ErrorKind::AlreadyExists => {}
+            Err(error) => return Err(error),
+        }
+    }
+    Err(io::Error::other("every name for the copy is taken"))
 }
 
 pub struct Saved {

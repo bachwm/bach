@@ -51,11 +51,6 @@ fn shows_halo(name: &str, halo: HaloSetting, moved: bool) {
 }
 
 #[test]
-fn the_template_of_wm_kdl_copied_as_it_is_changes_nothing() {
-    assert_eq!(read(WM.as_bytes()).unwrap(), read(b"version 1\n").unwrap());
-}
-
-#[test]
 fn the_template_of_wm_kdl_shows_every_setting() {
     let WmSettings {
         modifier,

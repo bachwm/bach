@@ -347,7 +347,7 @@ C14. The doctor
 
 C15. The keys for volume at the lock
     Needs `wpctl`, which comes with WirePlumber.
-    Do:     copy the lines for volume of share/bach/desktop/wm.kdl into a
+    Do:     copy the lines for volume of share/bach/templates/wm.kdl into a
             block `keys { }` of yours and save. Play music, lock, and press
             the keys, also once the screens are dark.
     Expect: the sound changes, and the password field stays empty.

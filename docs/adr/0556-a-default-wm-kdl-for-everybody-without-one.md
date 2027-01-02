@@ -1,6 +1,6 @@
 # 0556: A default wm.kdl for everybody without one of their own
 
-Status: Accepted. Builds the second part of step 5 of RFC 0054. Adds to 0233 and 0270.
+Status: Accepted. Builds the second part of step 5 of RFC 0054. Adds to 0233 and 0270. The default is the template since 0763.
 
 ## Context
 

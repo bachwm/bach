@@ -2,7 +2,7 @@ use std::path::Path;
 
 use super::*;
 
-const WM: &str = include_str!("../../../../share/bach/desktop/wm.kdl");
+const WM: &str = include_str!("../../../../share/bach/templates/wm.kdl");
 const KEYS: &str = include_str!("../../../../share/bach/desktop/keys");
 const INSTALLED: &str = "/usr/share/bach/desktop/";
 const OF_BACH: &str = "Ctrl + Alt + Shift + l";
@@ -80,13 +80,24 @@ fn the_desktop_starts_with_a_file_that_bach_wm_takes() {
 }
 
 #[test]
+fn the_desktop_switches_on_only_what_it_needs() {
+    let mut on: Vec<&str> = WM
+        .lines()
+        .filter(|line| line.starts_with(|first: char| first.is_ascii_alphabetic()))
+        .map(|line| line.split(' ').next().unwrap())
+        .collect();
+    on.dedup();
+    let needed = ["version", "terminal", "focus", "gaps", "corners", "shadow"];
+    assert_eq!(on, [&needed[..], &["autostart", "keys"]].concat());
+}
+
+#[test]
 fn every_file_that_the_desktop_names_is_installed_with_it() {
     let folder = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../share/bach/desktop");
     let mut named = 0;
-    for entry in std::fs::read_dir(&folder).unwrap() {
-        let Ok(text) = std::fs::read_to_string(entry.unwrap().path()) else {
-            continue;
-        };
+    let beside = std::fs::read_dir(&folder).unwrap();
+    let texts = beside.filter_map(|entry| std::fs::read_to_string(entry.unwrap().path()).ok());
+    for text in texts.chain([WM.to_string()]) {
         for rest in text.split(INSTALLED).skip(1) {
             let ends = |c: char| !c.is_ascii_alphanumeric() && !"._-".contains(c);
             let name = rest.split(ends).next().unwrap();
