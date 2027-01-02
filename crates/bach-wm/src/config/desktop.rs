@@ -53,7 +53,7 @@ fn shown() -> Vec<(&'static str, Vec<String>)> {
         ("Super + o", one("\"Mod+o\" overview")),
         ("Alt + Tab", one("\"Alt+Tab\" switch-window next")),
         ("Super + Escape", one("\"Mod+Escape\" run \"bach-logout\"")),
-        ("Print", one("\"Print\" run \"bach-screenshot\"")),
+        ("Print", one("\"Print\" run \"bach-shot\"")),
     ]
 }
 

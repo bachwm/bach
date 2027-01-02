@@ -104,7 +104,15 @@ for name in "${names[@]}"; do
     fails "$built comes from another build than $bach"
   cp "$built" "$work/repository"
 done
-cp "$source" "$libraries" "$work/repository"
+what='package bach-shot'
+shot=$(only_one "$folder"/bach-shot-[0-9]*.pkg.tar.zst)
+its_version=$(told_of "$shot" pkgver)
+its_version=${its_version%-*}
+its_source=$folder/bach-shot-$its_version.tar.gz
+sums=$(cd "$folder" && sha256sum "${shot##*/}" "${its_source##*/}")
+[ "$sums" = "$(<"$folder/bach-shot-$its_version.sha256")" ] ||
+  fails "bach-shot $its_version and its source are not as bach-shot.sh left them"
+cp "$shot" "$its_source" "$source" "$libraries" "$work/repository"
 for file in "$work"/repository/*; do signs "$file"; done
 lists "$work/repository"
 gpg --armor --export "$key" >"$work/repository/bach.asc"

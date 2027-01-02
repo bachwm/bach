@@ -314,6 +314,7 @@ C11. Recording and sharing
     Expect: the others see only that window, all the time.
 
 C12. Screenshots
+    Needs `bach-shot`, which has a package and a repository of its own.
     Do:     press Print, click a window, then "Edit" on the card. Try each
             tool, click a figure and pull its dots, drag the bar by its left
             end, press Enter, and paste into a chat.

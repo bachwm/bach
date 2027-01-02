@@ -72,6 +72,7 @@ package_bach() {
   optdepends=(
     'bach-desktop: a bar, a launcher, notifications and the other parts of a desktop'
     'bach-login: the drawn login screen'
+    'bach-shot: pictures of the screen with the Print key'
     'brightnessctl: the keys for the brightness of the screen'
     'greetd: Bach as the login, drawn or as text'
     'kitty: the terminal that Super+Return opens; foot and alacritty do as well'
@@ -116,6 +117,7 @@ package_bach-desktop() {
   depends=(
     "bach=$pkgver-$pkgrel"
     "bach-login=$pkgver-$pkgrel"
+    bach-shot
     adw-gtk-theme
     adwaita-icon-theme
     brightnessctl

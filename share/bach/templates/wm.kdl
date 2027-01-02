@@ -579,7 +579,7 @@ keys {
     bind "Mod+r" mode "resize"
 
     // A picture of a window, a part of a monitor or all of it.
-    bind "Print" run "bach-screenshot"
+    bind "Print" run "bach-shot"
 
     // The menu to lock, log out, sleep, restart or shut down.
     bind "Mod+Escape" run "bach-logout"

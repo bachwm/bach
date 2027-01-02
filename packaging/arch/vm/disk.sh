@@ -11,9 +11,10 @@ HOOKS=(base modconf block filesystems)
 COMPRESSION="cat"
 END
 built=(/packages/bach{,-login,-desktop}-[0-9]*-1-*.pkg.tar.zst)
+shot=(/packages/bach-shot-[0-9]*.pkg.tar.zst)
 version=$(pacman --query --info --file "${built[0]}" | sed -n 's/^Version *: \(.*\)-[0-9]*$/\1/p')
-mapfile -t needed < <(pacman --query --info --file "${built[@]}" | sed -n 's/^Depends On *: //p' |
-  tr -s ' ' '\n' | grep -vE '^bach(-login)?=' | sort -u)
+mapfile -t needed < <(pacman --query --info --file "${built[@]}" "${shot[@]}" | sed -n 's/^Depends On *: //p' |
+  tr -s ' ' '\n' | grep -vE '^bach(-login=|-shot$|=)' | sort -u)
 pacman -Syu --noconfirm --needed "${needed[@]}" base linux e2fsprogs libarchive \
   foot gdm greetd sddm xorg-xclock xorg-xwayland >/dev/null
 
@@ -71,7 +72,9 @@ for name in bach cursor; do
   chown -R builder "/build/$name"
   (cd "/build/$name" && runuser -u builder -- makepkg --nodeps >/dev/null 2>&1)
 done
-install -Dm644 -t /srv/packages "${built[@]}" /build/*/*.pkg.tar.zst
+install -Dm644 -t /srv/ours "${built[@]}" "${shot[@]}"
+install -Dm644 -t /srv/next /build/bach/*.pkg.tar.zst
+install -Dm644 -t /srv/cursor /build/cursor/*.pkg.tar.zst
 userdel --remove builder
 
 useradd --create-home --groups wheel tester

@@ -51,7 +51,7 @@ And install the whole desktop, with a bar, a launcher, a terminal and notificati
 sudo pacman -Syu bach-desktop
 ```
 
-With a bar and a launcher of your own, `bach` alone is enough. For Bach's login screen, install `bach-login` too.
+With a bar and a launcher of your own, `bach` alone is enough. For Bach's login screen, install `bach-login` too, and for pictures of the screen with the Print key `bach-shot`.
 
 ## What is different from Arch
 

@@ -264,8 +264,8 @@ def leaves(vm):
     vm.waits_for("! pgrep -x -u tester bach", "the end of the person's Bach")
 
 
-FIRST, SECOND = "/srv/packages/bach-[0-9]*-1-*.zst", "/srv/packages/bach-[0-9]*-2-*.zst"
-CURSOR = "/srv/packages/xcb-util-cursor-*.zst"
+FIRST, SECOND = "/srv/ours/bach-[0-9]*.zst", "/srv/next/bach-[0-9]*.zst"
+CURSOR = "/srv/cursor/*.zst"
 NEEDED = "could not start again without libxcb-cursor.so.0"
 KEPT = "cannot be removed now"
 ELSEWHERE = '{"userName":"tester","uid":1000,"gid":1000,"homeDirectory":"/home/tester","shell":"/bin/bash"}'
@@ -450,7 +450,7 @@ sddm = chosen_at(
     " && chown sddm: /var/lib/sddm/state.conf",
     [PASSWORD + "\n"],
 )
-OURS, NEXT = "/srv/packages/bach-*-1-*.pkg.tar.zst", "/srv/packages/bach-*-2-*.pkg.tar.zst"
+OURS, NEXT = "/srv/ours/*.zst", "/srv/next/*.zst"
 OWN = "/home/tester/.config/bach/wm.kdl"
 PARTS = {
     "waybar": "/usr/share/bach/desktop/bar.jsonc",
@@ -503,6 +503,15 @@ def closes_the_launcher(vm):
     vm.waits_for("! pgrep -u tester -x fuzzel", "the end of fuzzel")
 
 
+def takes_a_picture(vm):
+    opens(vm, "print", "bach-shot")
+    vm.picture("picking")
+    vm.presses("m")
+    vm.waits_for("ls /home/tester/Pictures/Screenshots/*.png", "the picture of the monitor", 60)
+    time.sleep(SLOW)
+    vm.picture("shot")
+
+
 def sees_and_uses_everything(vm):
     vm.waits_for("pgrep -u tester -x fuzzel", "the list of keys at the first login", 60)
     time.sleep(5 * SLOW)
@@ -532,8 +541,9 @@ def sees_and_uses_everything(vm):
     in_the_session(vm, "makoctl list | grep -q 'It works'")
     time.sleep(SLOW)
     vm.picture("desktop")
+    takes_a_picture(vm)
     in_the_session(vm, "bachctl doctor --all")
-    says("used: the launcher, a terminal, an administrator's password, an X11 app, the volume, a notification")
+    says("used: launcher, terminal, an administrator's password, an X11 app, volume, a notification, a screenshot")
 
 
 def bar_without_the_widget(vm):

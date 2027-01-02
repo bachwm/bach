@@ -1,6 +1,6 @@
 # 0630: Bach has a screenshot tool of its own
 
-Status: Accepted; the editor of point 6 is replaced by ADR 0631
+Status: Accepted; the editor of point 6 is replaced by ADR 0631, and point 10 by ADR 0742
 
 ## Context
 
