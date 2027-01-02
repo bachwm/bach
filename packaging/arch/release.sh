@@ -104,7 +104,10 @@ for name in "${names[@]}"; do
     fails "$built comes from another build than $bach"
   cp "$built" "$work/repository"
 done
-cp "$source" "$libraries" "$work/repository"
+what='package bach-shot'
+shot=$(only_one "$folder"/bach-shot-[0-9]*.pkg.tar.zst)
+its_version=$(told_of "$shot" pkgver)
+cp "$shot" "$folder/bach-shot-${its_version%-*}.tar.gz" "$source" "$libraries" "$work/repository"
 for file in "$work"/repository/*; do signs "$file"; done
 lists "$work/repository"
 gpg --armor --export "$key" >"$work/repository/bach.asc"

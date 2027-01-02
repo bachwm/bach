@@ -107,6 +107,8 @@ installs() {
   command -v cargo >/dev/null || fails "cargo is missing; README.md says how to get it"
   system=$(this_system)
   cargo xtask satellite
+  cargo install --locked --root target/bach-shot --tag "v$(<packaging/arch/bach-shot.version)" \
+    --git https://github.com/bachwm/bach-shot
   builds --locked
   work=$(mktemp -d)
   trap 'rm -rf "$work"' EXIT
@@ -114,6 +116,7 @@ installs() {
   puts_bach
   puts_bach-login
   puts_bach-desktop
+  install -Dm755 target/bach-shot/bin/bach-shot -t "$to/usr/bin"
   find "$to" -type f -printf '/%P\n' >"$work/new"
   { cat "$list" 2>/dev/null || true; } >"$work/old"
   grep -vxFf "$work/old" "$work/new" >"$work/added" || true

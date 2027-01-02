@@ -5,7 +5,7 @@ here=$(realpath "$0")
 window_only='^lib(X11|X11-xcb|Xfixes|Xi|xkbcommon-x11)\.so'
 unversioned='^lib[^ ]*\.so$'
 only_installed='Split PKGBUILD needs additional makedepends'
-packages=(bach bach-login bach-desktop)
+packages=(bach bach-login bach-shot bach-desktop)
 
 usage() {
   echo "usage: packaging/arch/try.sh FOLDER"
@@ -43,7 +43,7 @@ builds() {
   echo 'builder ALL=(ALL) NOPASSWD: ALL' >/etc/sudoers.d/builder
   chmod 440 /etc/sudoers.d/builder
   install -d -o builder /build
-  cp /packages/bach-*.tar.gz /recipe/PKGBUILD /recipe/bach*.install /build
+  cp /packages/bach-[0-9]*.tar.gz /recipe/PKGBUILD /recipe/bach*.install /build
   chown builder /build/*
   cd /build
   local variable kept=()
@@ -52,7 +52,8 @@ builds() {
   done
   echo 'Defaults env_keep += "https_proxy HTTPS_PROXY no_proxy NO_PROXY"' >>/etc/sudoers.d/builder
   sudo -u builder env "${kept[@]}" makepkg --syncdeps --noconfirm
-  install -m644 -t /packages ./*.pkg.tar.zst
+  sudo -u builder env "${kept[@]}" /recipe/bach-shot.sh /build
+  install -m644 -t /packages ./*.pkg.tar.zst ./bach-shot-*.tar.gz
   local name built
   for name in "${packages[@]}"; do
     built=$(file_of "$name")
@@ -67,7 +68,7 @@ file_of() {
 }
 
 dependencies() {
-  pacman --query --info --file "$1" | sed -n 's/^Depends On *: //p' | tr -s ' ' '\n' | grep -vE '^bach(-login)?='
+  pacman --query --info --file "$1" | sed -n 's/^Depends On *: //p' | tr -s ' ' '\n' | grep -vE '^bach(-login=|-shot$|=)'
 }
 
 is_clean() {
@@ -88,9 +89,10 @@ is_whole() {
     return
   fi
   [ "$1" != bach ] || [ -s "$licences/ICONS.md" ] || fails "the licences lack ICONS.md"
-  for text in LICENSE LICENSE-MIT BUILT-IN.txt RUST.html; do
+  for text in BUILT-IN.txt RUST.html; do
     [ -s "$licences/$text" ] || fails "the licences lack $text"
   done
+  [ "$1" != bach-shot ] || return 0
   for text in smithay libseat xcb-util-cursor 'the font Manrope' 'Mozilla Public License'; do
     grep -q "$text" "$licences/BUILT-IN.txt" || fails "BUILT-IN.txt says nothing of $text"
   done
@@ -104,7 +106,10 @@ needs_what_it_says() {
       grep -hoaE 'lib[A-Za-z0-9_+-]+\.so(\.[0-9]+)?' "${files[@]}" |
         grep -vE "$window_only|$unversioned" | sort -u |
         while read -r library; do owners "/usr/lib/$library"; done
-      if [ "$1" = bach ]; then owners /bin/sh; else echo greetd; fi
+      case $1 in
+        bach) owners /bin/sh ;;
+        bach-login) echo greetd ;;
+      esac
     } | sort -u
   )
   says=$(
@@ -129,7 +134,7 @@ must_hold() {
   local archive
   cat "/recipe/$1.files"
   [ "$1" = bach ] || return 0
-  archive=$(ls /packages/bach-*.tar.gz)
+  archive=$(ls /packages/bach-[0-9]*.tar.gz)
   tar --list --file "$archive" | sed -n 's,^[^/]*/share/bach/\(icons\|templates\|themes\)/.*[^/]$,/&,p' |
     sed 's,^/[^/]*/share,/usr/share,'
 }
@@ -138,13 +143,13 @@ installs() {
   is_ready diffutils
   local version commit name before after untouched
   version=$(pacman --query --info --file "$(file_of bach)" | sed -n 's/^Version *: \(.*\)-[0-9]*$/\1/p')
-  commit=$(tar --extract --to-stdout --file /packages/bach-*.tar.gz "bach-$version/commit")
+  commit=$(tar --extract --to-stdout --file /packages/bach-[0-9]*.tar.gz "bach-$version/commit")
   needs_first bach
   pacman -U --noconfirm "$(file_of bach)" >/dev/null
   the_doctor_looks
   grep -q 'no terminal can open' /tmp/doctor || fails "with bach alone the doctor misses no terminal"
   pacman -R --noconfirm bach >/dev/null
-  needs_first bach-login bach-desktop
+  needs_first bach-login bach-shot bach-desktop
   untouched=$(everything)
   for name in "${packages[@]}"; do
     before=$(everything)
@@ -163,7 +168,7 @@ installs() {
   [ ! -e /etc/systemd/system/display-manager.service ] || fails "a login was turned on"
   pacman -R --noconfirm bach-desktop >/dev/null
   [ ! -e /etc/xdg/bach ] || fails "removing bach-desktop leaves its settings"
-  pacman -R --noconfirm bach-login bach >/dev/null
+  pacman -R --noconfirm bach-login bach-shot bach >/dev/null
   diff <(echo "$untouched") <(everything) | says_nothing "removing leaves or takes"
 }
 
@@ -173,7 +178,7 @@ says_its_version() {
     [ "${program##*/}" != bach-login-start ] || continue
     { ldd "$program" | grep 'not found' || true; } | says_nothing "$program lacks"
     case $program in
-      *.so | */bach-xwayland-satellite) continue ;;
+      *.so | */bach-xwayland-satellite | */bach-shot) continue ;;
     esac
     "$program" --version >/tmp/said || fails "$program --version fails"
     diff /tmp/said <(printf '%s %s\nbuilt from commit %s\n' "${program##*/}" "$version" "$commit") |

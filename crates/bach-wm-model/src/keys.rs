@@ -318,7 +318,7 @@ fn arrows() -> [(u32, u32, Dir); 4] {
     ]
 }
 
-const SCREENSHOT: &str = "bach-screenshot";
+const SCREENSHOT: &str = "bach-shot";
 const LOGOUT: &str = "bach-logout";
 
 fn i3_modes(m: u32, terminal: Vec<String>) -> Vec<Mode> {

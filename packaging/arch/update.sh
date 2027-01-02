@@ -26,6 +26,11 @@ rm -rf "$folder/building"
 mkdir -p "$folder/building"
 (cd "$here" && cargo xtask source "$folder/building")
 git -C "$here" archive HEAD PKGBUILD '*.install' | tar -x -C "$folder/building"
+if [[ " ${names[*]} " = *' bach-desktop '* ]] &&
+  ! pacman --deptest "bach-shot>=$(<"$here/bach-shot.version")" >/dev/null; then
+  "$here/bach-shot.sh" "$folder/building"
+  names+=(bach-shot)
+fi
 cd "$folder/building"
 sed -i "s/^pkgrel=.*/pkgrel=$(date +%Y%m%d%H%M)/" PKGBUILD
 makepkg --syncdeps

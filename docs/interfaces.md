@@ -390,7 +390,7 @@ At least 32 monitors with a place are told, those with a setting on trial before
  "more_windows":0}
 ```
 
-This is for programs that let a person pick a window, such as the chooser of a screen-sharing portal, or Bach's own screenshot tool `bach-screenshot` (ADR 0630). The topmost window comes first. Windows hidden from capture are left out.
+This is for programs that let a person pick a window, such as the chooser of a screen-sharing portal, or the screenshot tool `bach-shot`. The topmost window comes first. Windows hidden from capture are left out.
 
 | Name | Meaning |
 |---|---|

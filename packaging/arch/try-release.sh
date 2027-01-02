@@ -135,7 +135,7 @@ from_files() {
 }
 
 takes_files() {
-  pacman --config /tmp/for-bach.conf -U --noconfirm "$there"/bach-{[0-9],login-[0-9],desktop-[0-9]}*.pkg.tar.zst
+  pacman --config /tmp/for-bach.conf -U --noconfirm "$there"/bach-{,login-,shot-,desktop-}[0-9]*.pkg.tar.zst
 }
 
 case ${1:-} in

@@ -31,7 +31,7 @@ The computer needs `podman` or `docker`, QEMU (`qemu-system-x86_64` and `qemu-im
    git checkout v0.1.0
    ```
 
-3. Build and check the packages, and try them in the virtual computer:
+3. Build and check the packages, and try them in the virtual computer. `try.sh` also builds that of `bach-shot`, from the tag that `packaging/arch/bach-shot.version` names:
 
    ```bash
    packaging/arch/try.sh ~/bach-0.1.0
@@ -51,7 +51,7 @@ The computer needs `podman` or `docker`, QEMU (`qemu-system-x86_64` and `qemu-im
    packaging/arch/release.sh ~/bach-0.1.0 'Bach packages'
    ```
 
-   It refuses when a package or a source comes from another commit than the one your tag names, or the packages from more than one build. After it, `~/bach-0.1.0/repository` holds everything to give out: the packages, the source, the sources of the libraries, a signature for each, the list for `pacman` and the key `bach.asc`. `~/bach-0.1.0/notes.md` is what the changelog says of this version, with the fingerprint of the key.
+   It refuses when a package or a source comes from another commit than the one your tag names, or the packages from more than one build. After it, `~/bach-0.1.0/repository` holds everything to give out: the packages, with that of `bach-shot`, their sources, the sources of the libraries, a signature for each, the list for `pacman` and the key `bach.asc`. `~/bach-0.1.0/notes.md` is what the changelog says of this version, with the fingerprint of the key.
 
 6. Once `bachwm/bach` is public, put it all on GitHub as a draft, which nobody else sees:
 
@@ -62,6 +62,21 @@ The computer needs `podman` or `docker`, QEMU (`qemu-system-x86_64` and `qemu-im
    ```
 
 7. Look at the draft on GitHub, leave "Set as a pre-release" off, and press "Publish release". From that moment `pacman` finds the new version.
+
+## A new `bach-shot` without a new Bach
+
+`bach-shot` has its own repository, version and tag. Its package lies beside Bach's, because `pacman` looks only into the newest release of Bach. So a new one goes into that release. Push its tag, and go into the folder from which you signed that release:
+
+```bash
+cd ~/bach-0.4.0
+mv repository repository-before
+rm bach-shot-*
+~/projects/bach/packaging/arch/bach-shot.sh . 0.2.0
+~/projects/bach/packaging/arch/release.sh . 'Bach packages'
+gh release upload v0.4.0 --repo bachwm/bach --clobber repository/{bach-shot-*,bach.db*,bach.files*}
+```
+
+Before the last line, install the package on your own computer and try it. While the files go up, which takes some seconds, `pacman` may refuse the list. `packaging/arch/bach-shot.version` gets the new number with the next version of Bach.
 
 ## What a person does who gets the files
 
@@ -78,7 +93,7 @@ sudo pacman-key --add bach.asc
 sudo pacman-key --lsign-key AE73F53E6D1E06ADA449D123BE1980BFF48DED06
 sed 's/^#* *LocalFileSigLevel.*/LocalFileSigLevel = Required/' /etc/pacman.conf > pacman-bach.conf
 sudo pacman --config pacman-bach.conf -Syu
-sudo pacman --config pacman-bach.conf -U bach-[0-9]*.pkg.tar.zst bach-login-*.pkg.tar.zst bach-desktop-*.pkg.tar.zst
+sudo pacman --config pacman-bach.conf -U bach-{,login-,shot-,desktop-}[0-9]*.pkg.tar.zst
 ```
 
 The third line matters. By itself `pacman` takes a file without a signature. The fourth updates the whole computer. The fifth is for when that went through, since Bach's packages are built for an up-to-date Arch.

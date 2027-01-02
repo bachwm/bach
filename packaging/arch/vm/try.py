@@ -503,6 +503,15 @@ def closes_the_launcher(vm):
     vm.waits_for("! pgrep -u tester -x fuzzel", "the end of fuzzel")
 
 
+def takes_a_picture(vm):
+    opens(vm, "print", "bach-shot")
+    vm.picture("picking")
+    vm.presses("m")
+    vm.waits_for("ls /home/tester/Pictures/Screenshots/*.png", "the picture of the monitor", 60)
+    time.sleep(SLOW)
+    vm.picture("shot")
+
+
 def sees_and_uses_everything(vm):
     vm.waits_for("pgrep -u tester -x fuzzel", "the list of keys at the first login", 60)
     time.sleep(5 * SLOW)
@@ -532,8 +541,9 @@ def sees_and_uses_everything(vm):
     in_the_session(vm, "makoctl list | grep -q 'It works'")
     time.sleep(SLOW)
     vm.picture("desktop")
+    takes_a_picture(vm)
     in_the_session(vm, "bachctl doctor --all")
-    says("used: the launcher, a terminal, an administrator's password, an X11 app, the volume, a notification")
+    says("used: launcher, terminal, an administrator's password, an X11 app, volume, a notification, a screenshot")
 
 
 def bar_without_the_widget(vm):
