@@ -7,7 +7,8 @@ const RUN: u64 = 400;
 const WITHIN: Duration = Duration::from_secs(25);
 const PICTURES_READ: usize = 20;
 const ALL_BLACK: &str = "0x4c4126bf";
-const THE_POINTER_ON_BLACK: &str = "0x276c8017";
+const THE_POINTER_ON_BLACK: &str = "0xfbbdc6cd";
+const BACHS_OWN_POINTER: &[(&str, &str)] = &[("XCURSOR_THEME", "none")];
 const LEFT_THERE: &str = "the other card still shows the session on another console";
 const PRESSED_AGAIN: Duration = Duration::from_secs(1);
 const CTRL: &str = "29";
@@ -67,7 +68,8 @@ pub(super) fn two_cards(bach: &Path, first_problem: bool) -> Result<Vec<String>,
         write_settings(&settings)?;
         plugs(DEVICE_NAME, true)?;
         plugs(SHOWING, true)?;
-        let run = session_told(bach, words, &[], RUN, Ending::Signal("TERM"), NO_BUS, tries);
+        let ending = Ending::Signal("TERM");
+        let run = session_told(bach, words, BACHS_OWN_POINTER, RUN, ending, NO_BUS, tries);
         problems.extend(ended(run, "a stop signal"));
         problems.extend(lit_are(false, false).err());
         if first_problem && !problems.is_empty() {

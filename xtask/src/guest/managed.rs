@@ -917,8 +917,9 @@ fn busy(bach: &Path) -> Result<Vec<String>, String> {
         two.window_answered()?;
         let held = in_control(bach, None)?;
         let begun = Instant::now();
-        let seen = round_seen(0, |round| round.windows == 2, "with both windows")?;
+        round_seen(0, |round| round.windows == 2, "with both windows")?;
         one.window_sized(HALF_OF_A_SCREEN, "of half the screen", begun)?;
+        let (seen, _) = screen_seen(0, None, "new")?;
         plug(&[(1, true)])?;
         let (seen, second) = screen_seen(seen, None, "new")?;
         let seen = round_seen(seen, |round| round.outputs == 2, "with a second screen")?;
