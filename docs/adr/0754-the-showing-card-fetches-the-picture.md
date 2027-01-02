@@ -21,6 +21,7 @@ Bach itself was slower when it drew straight into such a buffer: 19.7 ms on that
 ## Consequences
 
 - The processor no longer touches the picture.
+- On that laptop a 4K picture now takes 11.6 ms to draw and copy and 5.3 ms to fetch, and the monitor reaches 60 pictures a second.
 - The showing card works for each picture. On that laptop it drew 26 to 33 W while fetching without a pause, instead of 20.
 - Each screen of the other card costs one more picture of memory on the drawing card.
 - The imaginary cards of the VM test cannot fetch from each other, so it covers the way through the processor. The rules of the lock are the same for both ways and have tests with a made-up card.
