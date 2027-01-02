@@ -1,6 +1,6 @@
 # 0660: A lock program that Bach starts is always a guarded one
 
-Status: Accepted. Supersedes what 0381, 0383, 0392, 0394, 0450, 0452 and 0607 say about a `plain` lock program that the settings name, and rule 7 of 0399. Is step 13 of RFC 0058.
+Status: Accepted. Supersedes what 0381, 0383, 0392, 0394, 0450, 0451, 0452, 0607 and 0684 say about a `plain` lock program that the settings name, and rule 7 of 0399. Is step 13 of RFC 0058.
 
 ## Context
 

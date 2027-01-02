@@ -262,7 +262,10 @@ pub fn run(words: &[String]) -> Result<(), String> {
             return Ok(());
         }
         if locker.finished && guarded {
-            lock.unlock_and_destroy();
+            match locker.locked.load(Ordering::Acquire) {
+                true => lock.unlock_and_destroy(),
+                false => lock.destroy(),
+            }
             say(UNLOCKED);
             return connection
                 .flush()

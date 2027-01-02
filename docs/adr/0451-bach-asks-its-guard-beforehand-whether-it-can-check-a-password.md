@@ -1,6 +1,6 @@
 # 0451: Bach asks its guard beforehand whether it can check a password
 
-Status: Accepted; adds to 0387, 0389, 0392 and 0450
+Status: Accepted; adds to 0387, 0389, 0392 and 0450; what it says about a `plain` program (points 4 and 6) is superseded by 0660
 
 ## Context
 
