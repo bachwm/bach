@@ -4,7 +4,7 @@ Newest version first. New settings are named, because an older Bach does not kno
 
 ## Not released yet
 
-- On a computer with two graphics cards, you can choose the one that Bach uses, with the new setting `drawing-card` in `config.kdl`. `bachctl status` shows the address of each card and says when a monitor is dark because it is connected to the other one. Without the setting Bach now takes the card of the laptop's own screen, otherwise one that has a monitor.
+- Monitors light on all graphics cards of a computer, for example on a laptop whose sockets belong to a second chip. One card draws for all of them: that of the laptop's own screen, otherwise one that has a monitor. The new setting `drawing-card` in `config.kdl` names another one, which can help when a monitor on the second card is not smooth. `bachctl status` shows the address of each card.
 - A terminal no longer makes room for an app that you start in it. The lines `swallow` and `swallowed` of a rule, the action `unswallow` and `behind` in the answers of `bach-wm msg` are gone. If your `wm.kdl` has one of them, take it out, because Bach does not read a file with a word that it does not know.
 - Closing the lid can also put a laptop to sleep while another monitor is plugged in. The new setting `lid-closed-with-monitors` in `config.kdl` says so, and the page "Power" of the settings window has it too. By itself the laptop stays awake there, as before.
 - Bach can make your laptop's screen darker when you pull out the charger, for example to 70 %, and as bright as before when you plug it in again. The settings window has a row for it, and the new setting in `power.kdl` is `dim-on-battery-to`. Without it the brightness stays as it is.

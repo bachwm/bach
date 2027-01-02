@@ -1805,3 +1805,33 @@ first = "--locked"
 says = "the lock found no place beside the emergency terminals"
 find = "    if !run.bound && loose() >= LOOSE_MOST {"
 replace = "    if !run.bound && loose() >= CHILDREN_MOST {"
+
+[[bug]]
+name = "a graphics card whose sockets nobody has looked at counts as empty"
+file = "crates/bach-core/src/backend/tty.rs"
+says = "bach started with two graphics cards: the card beside had 0 lit screens"
+first = "--cards"
+find = """            if has_unknown_sockets(class, &path) {"""
+replace = """            if monitor && has_unknown_sockets(class, &path) {"""
+
+[[bug]]
+name = "the other graphics card stays open when its last monitor is gone"
+file = "crates/bach-core/src/backend/tty.rs"
+says = 'bachctl status does not say "other graphics card: beside; not used'
+first = "--cards"
+find = """            if !monitor {
+                beside.ends();
+            }"""
+replace = """            if !monitor && !beside.looked {
+                beside.ends();
+            }"""
+
+[[bug]]
+name = "a card that only showed does not draw when the drawing card is gone"
+file = "crates/bach-core/src/backend/tty.rs"
+says = 'bachctl status does not say "graphics card: /dev/dri/card1 (beside)'
+first = "--cards"
+find = """                if !shown && !beside.is_ending() {
+                    beside.ends();
+                }"""
+replace = "                let _ = beside;"

@@ -262,8 +262,9 @@ version 1
 /-main-screen "big" "BOE-0A1B"
 
 // For a computer with two graphics cards, such as a laptop with a chip from
-// Intel and one from NVIDIA: which of them Bach uses. Today only the monitors
-// that are connected to that card are lit.
+// Intel and one from NVIDIA: which of them draws. The monitors of the other one
+// light too and show what this one draws. If a monitor on the other card is not
+// smooth, try that card here.
 //
 //   auto              the card of the laptop's own screen, otherwise one that
 //                     has a monitor
