@@ -2231,7 +2231,7 @@ mod bach {
     }
 
     #[test]
-    fn with_focus_click_a_launcher_opens_where_the_mouse_is() {
+    fn with_focus_click_launchers_and_windows_open_where_the_mouse_is() {
         let settings = Settings {
             focus_follows_mouse: false,
             ..Settings::i3(vec!["true".to_string()])
@@ -2248,6 +2248,12 @@ mod bach {
                 assert!(Instant::now() < until);
             }
         }
+        let mut second = bach.app();
+        assert!(
+            second.told((1256, 696)),
+            "told {:?}",
+            second.window.proposed
+        );
         assert!(bach.wm_still_runs());
     }
 

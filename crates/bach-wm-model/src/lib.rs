@@ -1731,10 +1731,10 @@ impl Wm {
     }
 
     pub fn default_waits(&self) -> bool {
-        self.default_sent != self.panels_on()
+        self.default_sent != self.opens_on()
     }
 
-    fn panels_on(&self) -> Option<OutputId> {
+    fn opens_on(&self) -> Option<OutputId> {
         self.pointer_on
             .filter(|_| !self.settings.focus_follows_mouse)
             .filter(|id| self.outputs.get(id).is_some_and(|output| !output.held))
@@ -1886,10 +1886,10 @@ impl Wm {
             self.focus_sent = Some(focus);
             plan.focus = Some(focus);
         }
-        let panels_on = self.panels_on();
-        if self.default_sent != panels_on {
-            self.default_sent = panels_on;
-            plan.default_output = panels_on;
+        let opens_on = self.opens_on();
+        if self.default_sent != opens_on {
+            self.default_sent = opens_on;
+            plan.default_output = opens_on;
         }
         if let Some(window) = focus.and_then(|id| self.windows.get_mut(&id)) {
             window.urgent = false;
@@ -3672,7 +3672,9 @@ impl Wm {
                 None => wanted.place.as_ref().and_then(|place| self.sent_to(place)),
             };
             let with_parent = self.parent_workspace(id);
-            let mut number = with_parent.or(sent).or_else(|| self.in_view()).unwrap_or(1);
+            let pointed = self.opens_on().and_then(|id| self.shown_workspace(id));
+            let chosen = with_parent.or(sent);
+            let mut number = chosen.or(pointed).or_else(|| self.in_view()).unwrap_or(1);
             let on = self
                 .workspaces
                 .get(&number)
@@ -3749,7 +3751,8 @@ impl Wm {
                     workspace.history.push(id);
                 }
             }
-            if sent.is_some() && !quiet && self.in_view() != Some(number) {
+            let goes_there = sent.is_some() || (chosen.is_none() && !held);
+            if goes_there && !quiet && self.in_view() != Some(number) {
                 self.show_workspace(number);
             }
             let here = (self.focused_output, self.left_in);

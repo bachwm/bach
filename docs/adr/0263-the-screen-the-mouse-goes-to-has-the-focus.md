@@ -1,6 +1,6 @@
 # 0263: The screen the mouse goes to has the focus
 
-Status: Accepted; 0761 lets launchers follow the mouse also with `focus click`, which rule 8 left out
+Status: Accepted; 0761 lets launchers and new windows follow the mouse also with `focus click`, which rule 8 left out
 
 ## Context
 

@@ -254,7 +254,7 @@ C6. The bar and a launcher
     Expect: no window lies under the bar, its buttons change the workspace,
             and the launcher opens where you are. With `focus click` in wm.kdl
             and two monitors it opens on the one where the mouse is, also when
-            you clicked nothing there.
+            you clicked nothing there, and so does the app you start with it.
     Do:     the same with Bach's own modules for waybar. For the settings
             share/bach/desktop/bar.jsonc is an example, and `echo $BACH_MAP`
             says where the module is.
