@@ -42,6 +42,7 @@ fn field(
         notes,
         more,
         turn: 0,
+        everywhere: false,
     })
 }
 
@@ -178,6 +179,18 @@ fn main() -> Result<(), Box<dyn error::Error>> {
                 9,
                 false,
                 vec![note(texts.text("press-enter"), Ink::Plain)],
+                vec![],
+            ),
+        ),
+        (
+            "uncovered",
+            field(
+                0,
+                false,
+                vec![
+                    note(texts.text("type-your-password"), Ink::Plain),
+                    note(texts.text("uncovered"), Ink::Troubled),
+                ],
                 vec![],
             ),
         ),

@@ -99,6 +99,7 @@ pub(super) fn field(dots: usize, notes: &[(&str, Ink)]) -> Field {
         notes: notes.by_ref().take(1).collect(),
         more: notes.collect(),
         turn: 0,
+        everywhere: false,
     }
 }
 

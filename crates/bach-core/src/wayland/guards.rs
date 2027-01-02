@@ -235,6 +235,19 @@ fn the_guard_opens_what_a_guarded_program_shows_and_the_program_hears_that_it_is
 }
 
 #[test]
+fn a_program_hears_that_a_monitor_is_not_covered_also_when_it_starts_later() {
+    let mut bench = Bench::new(Some(guarded(None)));
+    bench.asks(0).unwrap();
+    bench.life.a_monitor_is_uncovered(true);
+    let guard = guard(&mut bench, 0, 10);
+    assert_eq!(guard.told(), ["lock 1 0"]);
+    let pair = joins(&mut bench, guard, 1, 10);
+    assert_eq!(pair.talk.told(), ["uncovered 1"]);
+    bench.life.a_monitor_is_uncovered(false);
+    assert_eq!(pair.talk.told(), ["uncovered 0"]);
+}
+
+#[test]
 fn the_guard_is_that_of_the_lock_and_the_program_finds_its_line_in_its_environment() {
     let mut bench = Bench::new(Some(guarded(None)));
     bench.asks(0).unwrap();

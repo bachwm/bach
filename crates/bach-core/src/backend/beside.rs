@@ -25,6 +25,7 @@ use crate::backend::tty::{already_drained, error_kind, handle, lit_by};
 
 pub const WORDS_QUEUED: usize = 32;
 pub const PATIENCE: Duration = Duration::from_secs(10);
+const BARE_FOR: Duration = Duration::from_secs(5);
 const FIRST_PAUSE: Duration = Duration::from_secs(2);
 const LONGEST_PAUSE: Duration = Duration::from_secs(600);
 const KEPT_CHANGES: usize = 4;
@@ -128,6 +129,23 @@ impl Looks {
     pub fn keeps(&mut self, devices: &[(u64, PathBuf)]) {
         let listed = |device: &u64| devices.iter().any(|(known, _)| known == device);
         self.0.retain(|device, _| listed(device));
+    }
+}
+
+#[derive(Default)]
+pub struct Bare {
+    since: Option<Instant>,
+    told: bool,
+}
+
+impl Bare {
+    pub fn is(&mut self, bare: bool, now: Instant) -> Option<bool> {
+        let since = *self.since.get_or_insert(now);
+        if !bare {
+            self.since = None;
+        }
+        let warns = bare && now.saturating_duration_since(since) >= BARE_FOR;
+        (std::mem::replace(&mut self.told, warns) != warns).then_some(warns)
     }
 }
 
@@ -778,6 +796,21 @@ mod tests {
             beside.is_gone();
             assert!(beside.can_darken());
         }
+    }
+
+    #[test]
+    fn a_monitor_that_stays_bare_for_five_seconds_is_told_once_and_so_is_its_end() {
+        let start = Instant::now();
+        let after = |seconds| start + Duration::from_secs(seconds);
+        let mut bare = Bare::default();
+        assert_eq!(bare.is(true, start), None);
+        assert_eq!(bare.is(true, after(4)), None);
+        assert_eq!(bare.is(false, after(5)), None);
+        assert_eq!(bare.is(true, after(6)), None);
+        assert_eq!(bare.is(true, after(11)), Some(true));
+        assert_eq!(bare.is(true, after(12)), None);
+        assert_eq!(bare.is(false, after(13)), Some(false));
+        assert_eq!(bare.is(false, after(14)), None);
     }
 
     #[test]
