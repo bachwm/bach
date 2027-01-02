@@ -119,7 +119,8 @@ fn mirrored(bach: &Path, child: &mut Child, draws: &str) -> Result<(), String> {
     if picture(SHOWING)? == before {
         return Err("the mouse moved and no picture changed".to_string());
     }
-    off_and_on(bach)?;
+    screens_off(bach)?;
+    screens_on(bach)?;
     lit_are(true, true)?;
     within(|| same("the screens were switched off and on"))
 }
@@ -131,9 +132,12 @@ fn only_one_when_safe(bach: &Path) -> Result<(), String> {
     lit_are(true, false).map_err(|why| format!("in safe mode {why}"))
 }
 
-fn off_and_on(bach: &Path) -> Result<(), String> {
+fn screens_off(bach: &Path) -> Result<(), String> {
     bachctl(bach, &["screens", "off"])?;
-    lit_are(false, false)?;
+    lit_are(false, false)
+}
+
+fn screens_on(bach: &Path) -> Result<(), String> {
     bachctl(bach, &["screens", "on"]).map(drop)
 }
 
@@ -183,23 +187,26 @@ fn unplugged_and_back(bach: &Path) -> Result<(), String> {
 fn locked(bach: &Path, home: u32) -> Result<(), String> {
     let mut lock = Lock::start()?;
     lock.heard(locker::LOCKED, "with two graphics cards")?;
-    let holds = |when: &str| {
-        if let Err(why) = only_the_lock(when) {
+    let holds = |when: &str, step: &dyn Fn() -> Result<(), String>| {
+        if let Err(why) = only_the_lock(when, step) {
             return Err(format!("{why}\n{}", status(bach)?));
         }
         shows_lock(bach, LOCK_HELD, locker::PICTURES, when)
     };
-    holds("the session was locked on two graphics cards")?;
+    holds("the session was locked on two graphics cards", &|| Ok(()))?;
     no_shot_while_locked(bach)?;
     plugs(SHOWING, false)?;
     lit_are(true, false)?;
-    plugs(SHOWING, true)?;
-    holds("a monitor of the other card was plugged in at the lock")?;
-    off_and_on(bach)?;
-    holds("the screens were switched off and on at the lock")?;
+    holds(
+        "a monitor of the other card was plugged in at the lock",
+        &|| plugs(SHOWING, true),
+    )?;
+    screens_off(bach)?;
+    holds("the screens were switched off and on at the lock", &|| {
+        screens_on(bach)
+    })?;
     left_by_the_keys(bach, home.saturating_add(1))?;
-    switch(home)?;
-    holds("the console came back at the lock")?;
+    holds("the console came back at the lock", &|| switch(home))?;
     for (gone, still) in [
         (SHOWING, ALONE),
         (DEVICE_NAME, TAKEN_OVER),
@@ -207,8 +214,8 @@ fn locked(bach: &Path, home: u32) -> Result<(), String> {
     ] {
         enabled(gone, false)?;
         told(bach, still)?;
-        enabled(gone, true)?;
-        holds(&format!("the card {gone} went and came back at the lock"))?;
+        let when = format!("the card {gone} went and came back at the lock");
+        holds(&when, &|| enabled(gone, true))?;
     }
     lock.kill()?;
     let when = "the lock program was killed on two graphics cards";
@@ -258,19 +265,22 @@ fn all_black(shown: &str, when: &str) -> Result<(), String> {
     }
 }
 
-fn only_the_lock(when: &str) -> Result<(), String> {
+fn only_the_lock(when: &str, step: impl FnOnce() -> Result<(), String>) -> Result<(), String> {
+    let stepped = &AtomicBool::new(false);
     std::thread::scope(|watches| {
-        [DEVICE_NAME, SHOWING]
-            .map(|card| watches.spawn(move || turns_black(card, when)))
-            .into_iter()
-            .try_for_each(|watched| {
-                let seen = watched.join();
-                seen.unwrap_or_else(|_| Err(format!("{when}: nobody watched a monitor")))
-            })
+        let watched = [DEVICE_NAME, SHOWING]
+            .map(|card| watches.spawn(move || turns_black(card, when, stepped)));
+        let step = step();
+        stepped.store(true, Ordering::Relaxed);
+        watched.into_iter().try_for_each(|watched| {
+            let seen = watched.join();
+            seen.unwrap_or_else(|_| Err(format!("{when}: nobody watched a monitor")))
+        })?;
+        step
     })
 }
 
-fn turns_black(card: &'static str, when: &str) -> Result<(), String> {
+fn turns_black(card: &'static str, when: &str, stepped: &AtomicBool) -> Result<(), String> {
     let until = Instant::now() + WITHIN;
     while let Err(why) = is_lit(card, true) {
         if Instant::now() >= until {
@@ -283,7 +293,7 @@ fn turns_black(card: &'static str, when: &str) -> Result<(), String> {
     while black < PICTURES_AT_THE_LOCK {
         let shown = seen.next()?;
         match shown.as_str() {
-            ALL_BLACK => black += 1,
+            ALL_BLACK => black += usize::from(stepped.load(Ordering::Relaxed)),
             THE_POINTER_ON_BLACK if Instant::now() < until => black = 0,
             _ => return Err(format!("{when}: {card} showed {shown}")),
         }
