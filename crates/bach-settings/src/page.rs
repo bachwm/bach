@@ -12,6 +12,7 @@ use crate::words::{self, Speech};
 
 const ANSWERED_WITHIN: Duration = Duration::from_secs(2);
 const SECOND: u64 = 1000;
+const COMES_BACK: [&str; 4] = ["screens off", "away", "setting up", "unsure"];
 const STILL: f64 = 5.0;
 const SNAPS: f64 = 12.0;
 pub const ROWS_SHOWN: usize = 8;
@@ -234,8 +235,10 @@ impl Page {
         let desk = asked::desk(&state);
         let moved = stood.iter().any(|one| {
             let monitor = state.monitor(one.id);
-            let left = monitor.is_some_and(|monitor| monitor.is_off() || monitor.shows.is_some());
-            left && !desk.contains(one)
+            let waits = monitor.is_some_and(|monitor| {
+                monitor.shows.is_none() && COMES_BACK.contains(&monitor.standing.as_str())
+            });
+            !waits && !desk.contains(one)
         });
         self.told = Some(state);
         self.heard = Some(now);

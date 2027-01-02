@@ -158,6 +158,14 @@ fn a_draft_forgets_what_the_later_wishes_undid() {
     let wishes = [(5, Wish::Percent(125)), moves[0], moves[1]];
     let (draft, _) = drafted(&two, &wishes);
     assert_eq!(draft.unwrap().lines, ["monitor 5 scale 1.25"]);
+    let clash = |mut monitor: Value, x: i64| {
+        let place = format!("x={x} y=0");
+        monitor["settings"] = json!([{"setting": "position", "value": place, "from": "kept"}]);
+        monitor
+    };
+    let clash = self::told(vec![clash(big(), 1280), clash(side(), 0)]);
+    let (draft, _) = drafted(&clash, &[(5, Wish::Percent(150))]);
+    assert_eq!(draft.unwrap().lines.len(), 3);
     let mut dark = off(side());
     dark["settings"] = json!([{"setting": "turned", "value": "upright", "from": "file"}]);
     let dark = self::told(vec![big(), dark]);

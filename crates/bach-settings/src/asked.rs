@@ -87,7 +87,13 @@ impl Draft {
             let desk = desk(state);
             desk.iter().map(|one| (one.id, one.x, one.y)).collect()
         };
-        if corners(&draft.over(told)) == corners(told) {
+        let after = draft.over(told);
+        let same = if is_placed(told) {
+            desk(&after) == desk(told)
+        } else {
+            corners(&after) == corners(told)
+        };
+        if same {
             let moves = |line: &String| parts(line).is_some_and(|(_, kind, _)| kind == "position");
             draft.lines.retain(|line| !moves(line));
         }
