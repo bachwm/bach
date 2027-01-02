@@ -12,12 +12,14 @@ struct Sent {
     at: Instant,
     prepared: Duration,
     ahead: bool,
+    wakes: bool,
 }
 
 #[derive(Default)]
 pub struct Stages {
     begun: Option<Instant>,
     ahead: bool,
+    wakes: bool,
     prepared: Duration,
     sent: Option<Sent>,
     given: Duration,
@@ -34,9 +36,10 @@ pub struct Stages {
 }
 
 impl Stages {
-    pub fn begins(&mut self, now: Instant, ahead: bool) {
+    pub fn begins(&mut self, now: Instant, ahead: bool, wakes: bool) {
         self.begun = Some(now);
         self.ahead = ahead;
+        self.wakes = wakes;
     }
 
     pub fn is_given(&mut self, now: Instant) {
@@ -62,6 +65,7 @@ impl Stages {
             at,
             prepared: self.prepared,
             ahead: self.ahead,
+            wakes: self.wakes,
         });
     }
 
@@ -81,7 +85,9 @@ impl Stages {
             } else {
                 sent.prepared + shown
             };
-            self.counts(took > refresh);
+            if !sent.wakes {
+                self.counts(took > refresh);
+            }
         }
     }
 
@@ -138,7 +144,7 @@ mod tests {
         let mut stages = Stages::default();
         assert_eq!(stages.told(), None);
         for millis in [4, 20] {
-            stages.begins(start, false);
+            stages.begins(start, false, false);
             stages.is_drawn(after(millis));
             stages.is_read(after(30), after(31));
             stages.is_sent(after(31));
@@ -165,7 +171,7 @@ mod tests {
         let after = |millis| start + Duration::from_millis(millis);
         for (given, drawn, ahead) in [(2, 18, true), (2, 30, true), (18, 18, false)] {
             let mut stages = Stages::default();
-            stages.begins(start, false);
+            stages.begins(start, false, false);
             stages.is_given(after(given));
             stages.is_drawn(after(drawn));
             stages.is_read(after(drawn), after(drawn + 3));
@@ -184,7 +190,7 @@ mod tests {
         };
         for late in [LATE_MOST, LATE_MOST + 1] {
             for picture in 0..STRETCH {
-                stages.begins(start, false);
+                stages.begins(start, false, false);
                 stages.is_read(start, start);
                 stages.is_sent(start);
                 let took = if picture < late { 17 } else { 16 };
@@ -194,6 +200,21 @@ mod tests {
         }
         let told = stages.told().unwrap();
         assert_eq!((told.slow, told.stretches), (1, 2));
+    }
+
+    #[test]
+    fn a_picture_after_a_rest_counts_for_no_stretch() {
+        let start = Instant::now();
+        let after = |millis| start + Duration::from_millis(millis);
+        let mut stages = Stages::default();
+        for (wakes, pictures) in [(true, 0), (false, 1), (true, 1)] {
+            stages.begins(start, false, wakes);
+            stages.is_read(after(10), after(11));
+            stages.is_sent(after(11));
+            let (begun, done) = (after(11), after(20));
+            stages.is_carried(Handed { begun, done }, Duration::from_millis(16));
+            assert_eq!((stages.pictures, stages.late), (pictures, pictures));
+        }
     }
 
     #[test]
@@ -208,7 +229,7 @@ mod tests {
             (true, 14, 31, 1),
         ] {
             let mut stages = Stages::default();
-            stages.begins(start, ahead);
+            stages.begins(start, ahead, false);
             stages.is_drawn(after(10));
             stages.is_read(after(10), after(prepared));
             stages.is_sent(after(prepared));

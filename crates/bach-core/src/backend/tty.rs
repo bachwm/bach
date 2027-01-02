@@ -4975,7 +4975,8 @@ impl State {
             }
             return;
         }
-        if rested && !ahead {
+        let wakes = rested && !ahead;
+        if wakes {
             screen.shown.wakes(monotonic());
         }
         screen.rest.forget();
@@ -4992,7 +4993,7 @@ impl State {
         };
         let timed = matches!(screen.surface, Buffers::Gbm(_)) && screen.surface.flips();
         screen.begun = timed.then_some(strain::Begun::at(now));
-        screen.stages.begins(now, ahead);
+        screen.stages.begins(now, ahead, wakes);
         let mut drawn = draw(
             screen,
             cpu,
