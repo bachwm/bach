@@ -128,6 +128,10 @@ fn called(
     }
 }
 
+pub fn another(name: Option<&str>, process: Option<i32>) -> String {
+    called(name, None, process, "another program")
+}
+
 impl Holder {
     pub fn is_of(&self, other: &Holder) -> bool {
         let for_itself = self.program.is_none() && other.program.is_none();
@@ -166,7 +170,7 @@ impl Unheard {
                 format!("{OVER_THE_BUS} are not heard: {}", escaped(why, REASON))
             }
             Unheard::Another { name, process } => {
-                let who = called(name.as_deref(), None, *process, "another program");
+                let who = another(name.as_deref(), *process);
                 format!("{OVER_THE_BUS} are heard by {who} and not by Bach")
             }
         }

@@ -14,7 +14,7 @@ use serde_json::Value;
 
 use line::Said;
 
-pub use awake::{Awake, Holder, Holding, LastUse, Overdue, Touch, Unheard, What, Why};
+pub use awake::{Awake, Holder, Holding, LastUse, Overdue, Touch, Unheard, What, Why, another};
 pub use drawing::{Chosen, Drawing};
 pub use line::{About, Line, OfTheLock};
 pub use lock::{

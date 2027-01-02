@@ -1994,16 +1994,28 @@ fn a_session_that_systemd_or_the_portals_give_to_another_desktop_is_told() {
     fake.finds(
         "Session",
         Verdict::Problem,
-        "does not know about Bach",
+        "does not know that Bach is running",
         "bachctl wm restart",
     );
     fake.put("/run/me/wayland-1", "");
     fake.finds(
         "Session",
         Verdict::Problem,
-        "another session (wayland-1)",
-        "end that session",
+        "another desktop session of yours is still open (wayland-1)",
+        "log out of that session, then `bachctl wm restart`",
     );
+    fake.tool(
+        "systemctl",
+        "echo WAYLAND_DISPLAY=wayland-1; echo XDG_CURRENT_DESKTOP=niri",
+    );
+    for group in ["Screen sharing", "Session"] {
+        fake.finds(group, Verdict::Problem, "is still open (niri)", "");
+    }
+    fake.environ
+        .push(("WAYLAND_DISPLAY", "wayland-1".to_string()));
+    fake.process(704, &["/usr/lib/xdg-desktop-portal-gtk"], "/usr/lib/x");
+    fake.says_nothing_of("helpers of an earlier");
+    fake.environ.pop();
     fake.systemd(
         "wayland-2",
         "inactive",
@@ -2022,7 +2034,7 @@ fn a_session_that_systemd_or_the_portals_give_to_another_desktop_is_told() {
     fake.finds(
         "Session",
         Verdict::Problem,
-        "portals of another session still run: xdg-desktop-portal-gtk",
+        "helpers of an earlier desktop session still run (xdg-desktop-portal-gtk)",
         "stop",
     );
     fake.environ.pop();
@@ -2224,17 +2236,16 @@ fn who_holds_the_lock_off_is_told_and_is_no_fault() {
 
 #[test]
 fn apps_that_bach_does_not_hear_over_d_bus_are_a_warning() {
-    let apps = "apps that ask over D-Bus to keep the screens on are";
     let why = "cannot connect to the session bus: no such file";
     for (unheard, how, fix) in [
         (
             hears_instead("hypridle", 4711),
-            "heard by `hypridle` (process 4711) and not by Bach",
-            "take that program out of your session",
+            "`hypridle` (process 4711) hears them and Bach does not",
+            "end that program",
         ),
         (
             Unheard::NoBus(why.to_string()),
-            "not heard: cannot connect to the session bus: no such file",
+            "are not heard: cannot connect to the session bus: no such file",
             "",
         ),
     ] {
@@ -2242,8 +2253,7 @@ fn apps_that_bach_does_not_hear_over_d_bus_are_a_warning() {
         fake.now().awake.unheard = Some(unheard);
         let report = fake.report();
         assert_eq!(report.count(Verdict::Warning), 1, "{}", report.text());
-        let says = format!("{apps} {how}");
-        fake.finds("Lock and idle", Verdict::Warning, &says, fix);
+        fake.finds("Lock and idle", Verdict::Warning, how, fix);
     }
 }
 
@@ -2252,8 +2262,8 @@ fn it_is_a_warning_too_when_bach_neither_locks_nor_switches_the_screens_off_by_t
     let mut fake = Fake::that_locks_nothing();
     fake.saves("screens-off-after-minutes 0");
     fake.now().awake.unheard = Some(hears_instead("hypridle", 4711));
-    let says = "apps that ask over D-Bus to keep the screens on are heard by `hypridle` (process 4711) and not by Bach";
-    let fix = "take that program out of your session if Bach shall hear them";
+    let says = "to keep the screens on; `hypridle` (process 4711) hears them and Bach does not";
+    let fix = "end that program if Bach shall hear them";
     fake.finds("Lock and idle", Verdict::Warning, says, fix);
 }
 
@@ -2449,7 +2459,7 @@ fn a_bach_whose_variables_are_hidden_is_not_judged_by_those_of_the_shell() {
     fake.finds("Graphics", Verdict::Fine, "Bach draws with", "");
     fake.finds("Session", Verdict::Fine, "no portal runs now", "");
     fake.says_nothing_of("has no mistakes");
-    fake.says_nothing_of("systemd does not know");
+    fake.says_nothing_of("does not know that");
     fake.says_nothing_of("gave up on");
 }
 
@@ -3322,7 +3332,11 @@ fn a_tool_that_hangs_or_floods_does_not_hold_the_doctor() {
         fake.finds("Theme", Verdict::NotChecked, &says, "");
     }
     fake.tool("systemctl", "exit 1");
-    for says in ["which session", "graphical session runs", "failed to start"] {
+    for says in [
+        "which desktop session",
+        "graphical session runs",
+        "failed to start",
+    ] {
         fake.finds("Session", Verdict::NotChecked, says, "");
     }
     fake.tool("gsettings", "exec sleep 60 >&-");
@@ -3702,8 +3716,8 @@ fn the_portal_is_asked_whether_apps_can_share_now() {
     fake.finds(
         sharing,
         Verdict::NotChecked,
-        "does not serve this session",
-        "",
+        "does not know that this session is Bach's",
+        "\"Session\" below",
     );
     assert!(!was_asked(&fake));
     fake.tool(

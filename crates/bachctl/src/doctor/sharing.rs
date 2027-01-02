@@ -1,11 +1,12 @@
 use std::path::{Path, PathBuf};
 
 use super::machine::{Machine, Package};
-use super::session::STARTS_ANEW;
+use super::session::{STARTS_ANEW, Served};
 use super::theme::value_in;
 use super::{Finding, Verdict, Words, session};
 use crate::choosing;
 
+const SEE_SESSION: &str = "the part \"Session\" below says how";
 const SERVICES: &str = "dbus-1/services";
 const PORTAL: &str = "org.freedesktop.portal.Desktop.service";
 const WLR: &str = "org.freedesktop.impl.portal.desktop.wlr.service";
@@ -323,11 +324,22 @@ fn picker(machine: &Machine) -> Finding {
     }
 }
 
-fn offered(machine: &Machine) -> Finding {
-    if !session::is_bach_s(machine) {
-        return Finding::not_checked(
-            "whether apps can share now: systemd does not serve this session of Bach",
-        );
+fn offered(machine: &Machine, bach: &str) -> Finding {
+    match session::served(machine, bach) {
+        Ok(Served::Bach) => {}
+        Ok(Served::Another(other)) => {
+            return Finding::problem(told!(
+                "apps cannot share what you see in Bach: another desktop session of yours is still open ({other}), and it gets their requests"
+            ))
+            .fixed_by(SEE_SESSION);
+        }
+        Ok(Served::Misnamed | Served::Nobody) => {
+            return Finding::not_checked(
+                "whether apps can share now: the system does not know that this session is Bach's",
+            )
+            .fixed_by(SEE_SESSION);
+        }
+        Err(why) => return Finding::not_checked(told!("whether apps can share now: {why}")),
     }
     let asked = machine.runs_to_its_end(
         "busctl",
@@ -387,8 +399,8 @@ pub fn findings(machine: &Machine) -> Vec<Finding> {
     let is_whole = parts.iter().all(|one| one.verdict != Verdict::Problem)
         && in_data(machine, &format!("{SERVICES}/{WLR}")).is_some();
     findings.extend(parts);
-    if is_whole && machine.display().is_some() {
-        findings.push(offered(machine));
+    if let Some(bach) = machine.display().filter(|_| is_whole) {
+        findings.push(offered(machine, bach));
     }
     if in_data(machine, &format!("{PORTALS}/portals/gtk.portal")).is_none() {
         findings.push(

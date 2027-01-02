@@ -306,7 +306,7 @@ fn examined(machine: &Machine) -> Report {
         (
             "Session",
             known(
-                "which session systemd serves",
+                "which desktop session the system works for",
                 &|| session::findings(machine, &settings),
                 &|| session::of_the_portals(machine),
             ),
