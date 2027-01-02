@@ -842,7 +842,9 @@ fn a_look_for_monitors_waits_for_the_change_of_the_same_turn() {
     bench.turn();
     let first = bench.last_look();
     let at = |bench: &Bench, call: Call| bench.fake.calls.iter().position(|made| *made == call);
-    assert!(at(&bench, Call::Reset) < at(&bench, Call::Look(first.clone())));
+    let reset = at(&bench, Call::Reset);
+    assert!(reset.is_some());
+    assert!(reset < at(&bench, Call::Look(first.clone())));
     let now = bench.now();
     bench.driver.hotplug(ONE, now);
     bench.answer(&first, &[(7, Some(FULL_HD))]);
