@@ -155,3 +155,56 @@ fn a_changed_file_is_read_by_the_same_people_as_before() {
         assert_eq!(changes(), mode, "{mode:o}");
     }
 }
+
+#[test]
+fn a_file_saved_while_the_copy_is_made_stays_and_nothing_is_left_beside_it() {
+    let home = Home::new();
+    let own = home.0.join("own.kdl");
+    begins(&own, b"first").unwrap();
+    assert_eq!(fs::read(&own).unwrap(), b"first");
+    let again = begins(&own, b"second").unwrap_err();
+    assert_eq!(again.kind(), ErrorKind::AlreadyExists);
+    assert_eq!(fs::read(&own).unwrap(), b"first");
+    let kdl = |entry: io::Result<fs::DirEntry>| {
+        let name = entry.unwrap().file_name().into_string().unwrap();
+        name.contains("kdl").then_some(name)
+    };
+    let left: Vec<_> = fs::read_dir(&home.0).unwrap().filter_map(kdl).collect();
+    assert_eq!(left, ["own.kdl"]);
+}
+
+#[test]
+fn a_file_with_the_name_of_the_copy_being_made_stays() {
+    let home = Home::new();
+    let own = home.0.join("own.kdl");
+    let beside = |number: u32| {
+        home.0
+            .join(format!("own.kdl.{}-{number}", std::process::id()))
+    };
+    fs::write(beside(0), b"mine").unwrap();
+    begins(&own, b"copy").unwrap();
+    assert_eq!(fs::read(&own).unwrap(), b"copy");
+    assert!(!beside(1).exists());
+    fs::remove_file(&own).unwrap();
+    for number in 0..NAMES_TRIED {
+        fs::write(beside(number), b"mine").unwrap();
+    }
+    assert!(begins(&own, b"copy").is_err());
+    assert!(!own.exists());
+    for number in 0..NAMES_TRIED {
+        assert_eq!(fs::read(beside(number)).unwrap(), b"mine");
+    }
+}
+
+#[test]
+fn a_begun_file_brings_its_folder_and_leaves_a_link_alone() {
+    let home = Home::new();
+    let own = home.0.join("new/folder/own.kdl");
+    begins(&own, b"first").unwrap();
+    let folder = fs::metadata(own.parent().unwrap()).unwrap();
+    assert_eq!(folder.permissions().mode() & 0o777, 0o700);
+    fs::remove_file(&own).unwrap();
+    std::os::unix::fs::symlink(home.0.join("nowhere"), &own).unwrap();
+    assert!(begins(&own, b"second").is_err());
+    assert!(!home.0.join("nowhere").exists());
+}

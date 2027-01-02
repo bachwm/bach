@@ -1,9 +1,10 @@
 // Bach's own lock screen, bach-lock.
 //
-// Copy this file to ~/.config/bach/lock.kdl and change what you like. A line
-// with two slashes in front is only text. A setting with /- in front is
-// switched off: take the /- away to switch it on. Where the text above it says
-// "Example", it shows something that Bach does not do by itself.
+// `bachctl config init` puts a copy of this file into ~/.config/bach. Change
+// what you like in yours. A line with two slashes in front is only text. A
+// setting with /- in front is switched off: take the /- away to switch it on.
+// Where the text above it says "Example", it shows something that Bach does not
+// do by itself.
 //
 // When and how Bach locks is said in the `lock` block of config.kdl.
 //

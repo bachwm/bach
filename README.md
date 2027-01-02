@@ -182,7 +182,13 @@ If something looks wrong, run `bachctl doctor` first.
 
 `bach-tablet` chooses where on your screens a drawing tablet draws, and turns the tablet. Give it a key in `wm.kdl`.
 
-Each has a [template](share/bach/templates) that lists every setting with an explanation. Copy the one you need and uncomment what you want to change.
+To begin, run
+
+```bash
+bachctl config init
+```
+
+It writes the settings files that you do not have yet, each with every setting and an explanation. A setting with `/-` in front is switched off: take the `/-` away to switch it on. Your `wm.kdl` begins as the desktop you see, with the bar, the wallpaper and all keys switched on. From then on updates no longer change those. The [templates](share/bach/templates) are here to read, too.
 
 ## Reliability
 

@@ -154,47 +154,6 @@ fn own_settings_are_a_copy_where_bach_wm_looks_and_never_replace_a_file() {
 }
 
 #[test]
-fn a_file_saved_while_the_copy_is_made_stays_and_nothing_is_left_beside_it() {
-    let place = Place::new("saved");
-    let own = place.root.join("own.kdl");
-    put_whole(&own, b"first").unwrap();
-    assert_eq!(fs::read(&own).unwrap(), b"first");
-    let again = put_whole(&own, b"second").unwrap_err();
-    assert_eq!(again.kind(), ErrorKind::AlreadyExists);
-    assert_eq!(fs::read(&own).unwrap(), b"first");
-    let kdl = |entry: io::Result<fs::DirEntry>| {
-        let name = entry.unwrap().file_name().into_string().unwrap();
-        name.contains("kdl").then_some(name)
-    };
-    let left: Vec<_> = fs::read_dir(&place.root).unwrap().filter_map(kdl).collect();
-    assert_eq!(left, ["own.kdl"]);
-}
-
-#[test]
-fn a_file_with_the_name_of_the_copy_being_made_stays() {
-    let place = Place::new("beside");
-    let own = place.root.join("own.kdl");
-    let beside = |number: u32| {
-        place
-            .root
-            .join(format!("own.kdl.{}-{number}", std::process::id()))
-    };
-    fs::write(beside(0), b"mine").unwrap();
-    put_whole(&own, b"copy").unwrap();
-    assert_eq!(fs::read(&own).unwrap(), b"copy");
-    assert!(!beside(1).exists());
-    fs::remove_file(&own).unwrap();
-    for number in 0..NAMES_TRIED {
-        fs::write(beside(number), b"mine").unwrap();
-    }
-    assert!(put_whole(&own, b"copy").is_err());
-    assert!(!own.exists());
-    for number in 0..NAMES_TRIED {
-        assert_eq!(fs::read(beside(number)).unwrap(), b"mine");
-    }
-}
-
-#[test]
 fn a_default_that_is_too_long_is_not_copied() {
     let place = Place::new("long");
     place.installs("first", &"x".repeat(bach_config::MAX_BYTES + 2));
