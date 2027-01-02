@@ -268,11 +268,11 @@ impl Buffers {
         carried.map(|(rows, changed)| (Load::Rows(rows), changed))
     }
 
-    fn back(&mut self, load: Load) {
+    fn back(&mut self, load: Load, fetched: bool) {
         match (self, load) {
             (Buffers::CarriedFromTheCard(carried), Load::Rows(rows)) => carried.back(rows),
             (Buffers::CarriedFromTheCpu(carried), Load::Rows(rows)) => carried.back(rows),
-            (Buffers::Fetched(fetched), Load::Sheet(sheet)) => fetched.back(&sheet),
+            (Buffers::Fetched(buffers), Load::Sheet(sheet)) => buffers.back(&sheet, fetched),
             _ => {}
         }
     }
@@ -4428,11 +4428,12 @@ impl State {
             }
             Said::Back { crtc, load, handed } => {
                 if let Some(screen) = self.card.screens.iter_mut().find(|screen| on(crtc)(screen)) {
+                    let fetched = handed.is_some();
                     if let Some(handed) = handed {
                         let refresh = resting::one_refresh(screen.refresh);
                         screen.stages.is_carried(handed, refresh);
                     }
-                    screen.surface.back(load);
+                    screen.surface.back(load, fetched);
                 }
             }
             Said::Covered(lock) => {
@@ -4482,11 +4483,20 @@ impl State {
                 }
             }
             beside::Heard::Done(lights) => {
-                let done = match lights {
-                    Some(lights) => done.and_then(|()| self.card.lights_beside(id, lights)),
-                    None => done,
+                let fetches = beside.fetches();
+                let Some(lights) = lights.filter(|_| done.is_ok()) else {
+                    self.driver.answered(&mut self.card, id, done);
+                    return;
+                };
+                let done = self.card.lights_beside(id, lights);
+                let why = match &done {
+                    Err(Unlit::Refused(why) | Unlit::Failed(why)) if fetches => Some(why.clone()),
+                    _ => None,
                 };
                 self.driver.answered(&mut self.card, id, done);
+                if let Some(why) = why {
+                    self.carries_instead(id, &why);
+                }
             }
         }
     }
@@ -5041,7 +5051,14 @@ impl State {
                 return;
             }
         };
-        self.frame_failed(index, error);
+        let screen = card.screens.get(index);
+        match screen.filter(|screen| matches!(screen.surface, Buffers::Fetched(_))) {
+            Some(screen) => {
+                let id = screen.card;
+                self.carries_instead(id, &error);
+            }
+            None => self.frame_failed(index, error),
+        }
     }
 
     fn took_captures(&mut self, captures: Captures) {

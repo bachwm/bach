@@ -30,8 +30,8 @@ pub struct Fetched {
     newest: Label,
     changed: Part,
     memory: Memory,
-    last: Option<Dmabuf>,
-    unseen: Option<bool>,
+    last: Option<(Dmabuf, bool)>,
+    unseen: bool,
 }
 
 impl Fetched {
@@ -49,7 +49,7 @@ impl Fetched {
             changed: Part::default(),
             memory: Memory::default(),
             last: None,
-            unseen: None,
+            unseen: true,
         })
     }
 
@@ -69,15 +69,18 @@ impl Fetched {
         let changed = reads(&mut self.memory, &self.newest);
         self.changed = changed.map_or(whole, |changed| part(changed, sheet.buffer.size()));
         let buffer = sheet.buffer.clone();
-        self.last = Some(buffer.clone());
         self.next = Some(sheet);
         Ok((buffer, only))
     }
 
     pub fn drawn(&mut self, only: Option<Rectangle<i32, Physical>>) {
-        if let (None, Some(sheet)) = (only, &self.next) {
+        let Some(sheet) = &self.next else {
+            return;
+        };
+        if only.is_none() {
             self.changed = part_of(sheet.buffer.size());
         }
+        self.last = Some((sheet.buffer.clone(), self.unseen));
     }
 
     pub fn remembers(&mut self, says: impl Fn(&mut Memory, &Label)) {
@@ -92,11 +95,12 @@ impl Fetched {
     }
 
     pub fn holds(&mut self, unseen: bool) {
-        self.unseen = Some(unseen);
+        self.last = None;
+        self.unseen = unseen;
     }
 
     pub fn last_drawn(&self) -> Option<(Dmabuf, bool)> {
-        Some((self.last.clone()?, self.unseen?))
+        self.last.clone()
     }
 
     pub fn sends(&mut self) -> Option<(Dmabuf, Part)> {
@@ -106,9 +110,9 @@ impl Fetched {
         Some((buffer, self.changed))
     }
 
-    pub fn back(&mut self, buffer: &Dmabuf) {
-        self.free
-            .extend(self.away.take_if(|sheet| sheet.buffer == *buffer));
+    pub fn back(&mut self, buffer: &Dmabuf, fetched: bool) {
+        let back = self.away.take_if(|sheet| sheet.buffer == *buffer);
+        self.free.extend(back.filter(|_| fetched));
     }
 }
 
@@ -207,6 +211,7 @@ mod tests {
     }
 
     fn draws(fetched: &mut Fetched, row: i32) -> Option<Rectangle<i32, Physical>> {
+        fetched.holds(false);
         let only = |memory: &mut Memory, label: &Label| {
             let old = memory.takes::<i32>(label)?;
             let (top, last) = (row.min(*old), row.max(*old));
@@ -231,12 +236,12 @@ mod tests {
         let (first, changed) = sent(&mut fetched);
         assert_eq!(changed, 8);
         assert_eq!(draws(&mut fetched, 2), None);
-        fetched.back(&first);
+        fetched.back(&first, true);
         let (second, _) = sent(&mut fetched);
         assert!(first != second);
         let same_as_in_its_buffer = draws(&mut fetched, 1).unwrap();
         assert_eq!(same_as_in_its_buffer.size.h, 0);
-        fetched.back(&second);
+        fetched.back(&second, true);
         let (third, changed) = sent(&mut fetched);
         assert!(third == first);
         assert_eq!(changed, 2);
@@ -247,10 +252,35 @@ mod tests {
         let mut fetched = fetched();
         draws(&mut fetched, 1);
         let (first, _) = sent(&mut fetched);
-        fetched.back(&first);
+        fetched.back(&first, true);
         draws(&mut fetched, 2);
         fetched.forgets();
         assert_eq!(draws(&mut fetched, 2), None);
         assert_eq!(sent(&mut fetched).1, 8);
+    }
+
+    #[test]
+    fn a_buffer_whose_reading_was_given_up_is_not_drawn_into_again() {
+        let mut fetched = fetched();
+        draws(&mut fetched, 1);
+        let (first, _) = sent(&mut fetched);
+        fetched.back(&first, false);
+        draws(&mut fetched, 2);
+        let (second, _) = sent(&mut fetched);
+        assert!(first != second);
+    }
+
+    #[test]
+    fn a_hidden_picture_is_not_shown_to_screenshots_when_the_next_one_fails() {
+        let mut fetched = fetched();
+        fetched.holds(true);
+        fetched.next_buffer(|_, _| None).unwrap();
+        fetched.drawn(None);
+        assert!(fetched.last_drawn().is_some_and(|(_, unseen)| unseen));
+        sent(&mut fetched);
+        fetched.makes = Box::new(|| Err("no room".to_string()));
+        fetched.holds(false);
+        assert!(fetched.next_buffer(|_, _| None).is_err());
+        assert!(fetched.last_drawn().is_none());
     }
 }

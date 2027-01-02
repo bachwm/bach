@@ -72,7 +72,8 @@ pub struct Carried<R: ExportMem> {
     copies: Copies,
     asked: Option<(R::TextureMapping, Reading)>,
     ready: Option<Copy>,
-    unseen: Option<bool>,
+    unseen: bool,
+    painted: bool,
 }
 
 impl<R> Carried<R>
@@ -88,7 +89,8 @@ where
             copies: Copies::default(),
             asked: None,
             ready: None,
-            unseen: None,
+            unseen: true,
+            painted: false,
         }
     }
 
@@ -111,11 +113,12 @@ where
     }
 
     pub fn holds(&mut self, unseen: bool) {
-        self.unseen = Some(unseen);
+        self.unseen = unseen;
+        self.painted = false;
     }
 
     pub fn last_drawn(&self) -> Option<(Dmabuf, bool)> {
-        Some((self.sheet.clone(), self.unseen?))
+        self.painted.then(|| (self.sheet.clone(), self.unseen))
     }
 
     pub fn asks(
@@ -123,6 +126,7 @@ where
         renderer: &mut R,
         only: Option<Rectangle<i32, Physical>>,
     ) -> Result<(), String> {
+        self.painted = true;
         let whole = part_of(self.sheet.size());
         let changed = region(only, self.sheet.size()).map(of);
         let reading = self.copies.picks(whole, changed.unwrap_or_default());

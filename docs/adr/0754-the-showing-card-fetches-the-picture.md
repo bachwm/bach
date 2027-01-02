@@ -11,9 +11,9 @@ A test program on that laptop drew the same picture into a buffer whose rows lie
 ## Decision
 
 1. **The drawing card draws into buffers that the other card can read.** There are two for each screen: one is fetched while the next is drawn.
-2. **The thread of the showing card draws that picture into the buffers of its own screen,** only the part that changed since the last picture. It waits until its card has finished before it hands the buffer to the kernel, and throws the picture away when the session was locked meanwhile. So a card whose drawing hangs never stands between the lock and the black picture.
+2. **The thread of the showing card draws that picture into the buffers of its own screen,** only the part that changed since the last picture. It waits until its card has finished before it hands the buffer to the kernel, and throws the picture away when the session was locked meanwhile. The drawing card does not draw into such a buffer again, because the other may still read it; it takes a new one. So a card whose drawing hangs never stands between the lock and the black picture.
 3. **The black picture of the lock needs no drawing.** It is a plain buffer that the processor filled when the screen was lit.
-4. **The processor carries as before** when the processor draws, when either card cannot use such a buffer, when the showing card would only draw in software, or without atomic requests to the kernel. When fetching fails later, that card goes back to this way until Bach opens it again, and the log says so.
+4. **The processor carries as before** when the processor draws, when either card cannot use such a buffer, when the showing card would only draw in software, or without atomic requests to the kernel. When a buffer cannot be made, drawn into or fetched, that card goes back to this way until Bach opens it again, and the log says so.
 5. ADR 0755 stays. What was "take in" is almost nothing here, and "carry over" is the time of the fetching.
 
 ## Consequences
