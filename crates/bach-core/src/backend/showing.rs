@@ -8,11 +8,13 @@ use crate::adapter::{Order, Unlit};
 use crate::backend::dumb::Unshown;
 use crate::wayland::LockNow;
 
+pub const AWAY: u64 = u64::MAX;
 const NOT_OURS: &str = "the screens are not Bach's now";
 
 #[derive(Debug, Default)]
 pub struct Facts {
     lock: LockNow,
+    hidden: AtomicBool,
     ours: AtomicBool,
     turn: AtomicU64,
 }
@@ -21,6 +23,7 @@ impl Facts {
     pub fn beside(lock: LockNow) -> Self {
         Self {
             lock,
+            hidden: AtomicBool::new(false),
             ours: AtomicBool::new(true),
             turn: AtomicU64::new(0),
         }
@@ -31,6 +34,11 @@ impl Facts {
             self.turn.fetch_add(1, Ordering::AcqRel);
         }
         self.ours.store(ours, Ordering::Release);
+        self.hides(false);
+    }
+
+    pub fn hides(&self, hidden: bool) {
+        self.hidden.store(hidden, Ordering::Release);
     }
 
     pub fn turn(&self) -> u64 {
@@ -42,7 +50,8 @@ impl Facts {
     }
 
     fn lock(&self) -> Option<u64> {
-        self.lock.number()
+        let hidden = self.hidden.load(Ordering::Acquire);
+        self.lock.number().or(hidden.then_some(AWAY))
     }
 
     fn ours(&self) -> bool {
@@ -597,6 +606,31 @@ mod tests {
         facts.lock.says(Some(2));
         shows.looks(&facts);
         assert!(shows.flipped(flip(ONE), &facts).contains(&Said::Covered(2)));
+    }
+
+    #[test]
+    fn screens_turn_black_before_another_console_comes_and_show_again_when_it_does_not() {
+        let (mut shows, fake, facts) = lit(&[ONE]);
+        facts.hides(true);
+        shows.looks(&facts);
+        assert_eq!(fake.did(), ["black 1"]);
+        assert!(unshown(&shows.framed(frame(ONE, 1, None), &facts)));
+        let said = shows.flipped(flip(ONE), &facts);
+        assert!(said.contains(&Said::Covered(AWAY)));
+        facts.hides(false);
+        shows.looks(&facts);
+        assert!(!unshown(&shows.framed(frame(ONE, 2, None), &facts)));
+        assert_eq!(fake.did(), ["rows 1"]);
+    }
+
+    #[test]
+    fn a_lock_counts_more_than_the_change_to_another_console() {
+        let (mut shows, _, facts) = lit(&[ONE]);
+        facts.hides(true);
+        facts.lock.says(Some(5));
+        shows.looks(&facts);
+        let said = shows.flipped(flip(ONE), &facts);
+        assert!(said.contains(&Said::Covered(5)));
     }
 
     #[test]

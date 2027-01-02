@@ -1815,6 +1815,14 @@ find = """            if has_unknown_sockets(class, &path) {"""
 replace = """            if monitor && has_unknown_sockets(class, &path) {"""
 
 [[bug]]
+name = "the other graphics card keeps the session's picture on another console"
+file = "crates/bach-core/src/backend/tty.rs"
+says = "the other card still shows the session on another console"
+first = "--cards"
+find = """                beside.hides(true);"""
+replace = """                beside.hides(false);"""
+
+[[bug]]
 name = "the other graphics card stays open when its last monitor is gone"
 file = "crates/bach-core/src/backend/tty.rs"
 says = 'bachctl status does not say "other graphics card: beside; not used'
