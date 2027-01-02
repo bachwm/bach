@@ -2197,6 +2197,10 @@ impl Card {
             return;
         };
         let changed = self.strain.completed(begun, screen.refresh, now);
+        self.records_strain(changed);
+    }
+
+    fn records_strain(&self, changed: Option<bool>) {
         if let (Some(_), Some(journal)) = (changed, &self.journal) {
             journal.record("remark", &strain::said(self.strain.left_out()));
         }
@@ -4660,6 +4664,9 @@ impl State {
         if self.card.lately.due(now) {
             self.card.records_smoothness(now);
         }
+        let strain = self.card.strain.passes(now);
+        self.card.records_strain(strain);
+        self.heard |= strain.is_some();
         let pulse = self.card.pulse.clone();
         let serving = pulse.busy(Doing::Clients);
         if let Some(server) = self.server.as_mut() {

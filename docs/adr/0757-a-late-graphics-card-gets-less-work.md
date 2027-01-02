@@ -17,7 +17,7 @@ On a laptop whose Intel chip draws for its built-in screen and for two monitors 
 
 ## Consequences
 
-- The effects come back with the first frame after the calm. A screen at rest draws one every 10 seconds (ADR 0410), so they can come back up to 10 seconds later than before.
+- The seconds are counted by the clock of the main loop, not by frames. So the effects also come back when only carried screens are left, whose frames do not count.
 - On an idle desktop they come back though the card was not tried. When it is late with them again, the next calm must be twice as long (ADR 0294).
 - When the processor draws, giving the picture away is the drawing itself, so there the limit counts as before.
 - On that laptop, with `under-load keep-all`, which also lets idle screens rest, the page on the 4K monitor reached 48 pictures a second instead of 37 to 39, and its longest gaps went from 50 to 67 ms down to 35 to 40. What point 3 gains is not measured yet.

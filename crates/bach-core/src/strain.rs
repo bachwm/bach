@@ -3,7 +3,6 @@ use std::time::{Duration, Instant};
 use bach_config::UnderLoad;
 use bach_status::{CARD_IS_LATE, LeftOut};
 
-const WINDOW: Duration = Duration::from_secs(1);
 const FEWEST: u32 = 3;
 const HALF_THE_FIRST_REST: u32 = 5;
 const LONGEST_REST: u32 = 320;
@@ -112,23 +111,28 @@ impl Strain {
     pub fn completed(&mut self, begun: Begun, refresh_mhz: i32, now: Instant) -> Option<bool> {
         let in_time = in_time(refresh_mhz)?;
         let took = now.saturating_duration_since(begun.at);
+        let changed = self.passes(now);
         let mut counted = self.counted.unwrap_or_else(|| Counted::since(now));
-        let mut changed = None;
-        let passed = now.saturating_duration_since(counted.since);
-        if passed >= WINDOW {
-            changed = self.window(counted);
-            counted = Counted::since(counted.since + WINDOW);
-        }
-        if passed >= WINDOW * 2 {
-            self.heavy = false;
-            counted = Counted::since(now);
-            changed = changed.or_else(|| self.rests_for(passed - WINDOW));
-        }
         counted.frames = counted.frames.saturating_add(1);
         counted.late = counted.late.saturating_add(u32::from(took > in_time));
         counted.effects |= self.could_leave_out(begun);
         self.counted = Some(counted);
         changed
+    }
+
+    pub fn passes(&mut self, now: Instant) -> Option<bool> {
+        let counted = self.counted?;
+        let passed = now.saturating_duration_since(counted.since).as_secs();
+        if passed == 0 {
+            return None;
+        }
+        self.counted = Some(Counted::since(counted.since + Duration::from_secs(passed)));
+        let changed = self.window(counted);
+        if passed == 1 {
+            return changed;
+        }
+        self.heavy = false;
+        changed.or_else(|| self.rests_for(passed - 1))
     }
 
     fn window(&mut self, counted: Counted) -> Option<bool> {
@@ -157,11 +161,11 @@ impl Strain {
         self.turns(true)
     }
 
-    fn rests_for(&mut self, time: Duration) -> Option<bool> {
+    fn rests_for(&mut self, seconds: u64) -> Option<bool> {
         if self.effects {
             return None;
         }
-        let seconds = u32::try_from(time.as_secs()).unwrap_or(u32::MAX);
+        let seconds = u32::try_from(seconds).unwrap_or(u32::MAX);
         self.calm = self.calm.saturating_add(seconds);
         if self.calm < self.rest {
             return None;
@@ -352,6 +356,20 @@ mod tests {
         screen.now += Duration::from_secs(8);
         screen.took(PERIOD, false);
         assert_eq!(screen.turned, [false, true]);
+    }
+
+    #[test]
+    fn the_effects_come_back_without_a_frame_and_no_part_of_a_second_is_lost() {
+        let mut screen = screen();
+        screen.drops();
+        let mut waited = Duration::ZERO;
+        while !screen.strain.looks() {
+            screen.now += Duration::from_millis(2_500);
+            waited += Duration::from_millis(2_500);
+            screen.turned.extend(screen.strain.passes(screen.now));
+        }
+        assert_eq!(screen.turned, [false, true]);
+        assert!(waited <= Duration::from_millis(12_500), "{waited:?}");
     }
 
     #[test]
