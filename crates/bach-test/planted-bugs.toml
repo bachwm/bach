@@ -3974,3 +3974,24 @@ file = "crates/bach-model/src/rounds.rs"
 caught_by = "scenarios"
 find = 'round.began = round.began.after(given);'
 replace = ''
+
+[[bug]]
+name = "with focus click a launcher opens on the screen in focus"
+file = "crates/bach-wm-model/src/lib.rs"
+caught_by = "scenarios"
+find = '            .filter(|_| !self.settings.focus_follows_mouse)'
+replace = '            .filter(|_| self.settings.focus_follows_mouse)'
+
+[[bug]]
+name = "a key leaves launchers on the screen the mouse was on"
+file = "crates/bach-wm-model/src/leading.rs"
+caught_by = "scenarios"
+find = '''
+            self.pointer_on = None;
+        }
+        if moves {
+'''
+replace = '''
+        }
+        if moves {
+'''

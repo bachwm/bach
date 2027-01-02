@@ -675,6 +675,42 @@ fn the_mouse_on_a_bare_screen_takes_no_focus_during_a_drag_on_a_held_screen_or_w
 }
 
 #[test]
+fn without_focus_following_the_mouse_launchers_still_open_where_the_mouse_is() {
+    let mut wm = wm();
+    wm.settings.focus_follows_mouse = false;
+    add_output(&mut wm, 2, RIGHT_SCREEN);
+    open(&mut wm, 1);
+    wm.pointer_arrived(o(2));
+    assert!(wm.default_waits());
+    let (manage, _) = round(&mut wm);
+    assert_eq!((manage.focus, manage.default_output), (None, Some(o(2))));
+    assert_eq!(wm.focused_window(), Some(w(1)));
+    wm.pointer_entered(Some(w(1)));
+    wm.pointer_moved();
+    assert_eq!(round(&mut wm).0.default_output, Some(o(1)));
+    wm.pointer_arrived(o(2));
+    assert_eq!(round(&mut wm).0.default_output, Some(o(2)));
+    wm.output_held(o(2), true);
+    assert_eq!(round(&mut wm).0.default_output, Some(o(1)));
+}
+
+#[test]
+fn without_focus_following_the_mouse_a_key_takes_launchers_to_the_focus() {
+    let mut wm = wm();
+    wm.settings.focus_follows_mouse = false;
+    add_output(&mut wm, 2, RIGHT_SCREEN);
+    open(&mut wm, 1);
+    wm.act(Action::Workspace(2));
+    open(&mut wm, 2);
+    wm.pointer_arrived(o(1));
+    assert_eq!(round(&mut wm).0.default_output, Some(o(1)));
+    wm.act(Action::Workspace(1));
+    wm.act(Action::Workspace(2));
+    assert_eq!(wm.focused_output(), Some(o(2)));
+    assert_eq!(round(&mut wm).0.default_output, Some(o(2)));
+}
+
+#[test]
 fn without_focus_following_the_mouse_a_click_focuses() {
     let mut settings = Settings::i3(vec!["kitty".to_string()]);
     settings.focus_follows_mouse = false;

@@ -17,6 +17,7 @@ impl Wm {
         let now = self.focus_now();
         if now != before {
             self.leads.focus = Some(now);
+            self.pointer_on = None;
         }
         if moves {
             let earlier = self.leads.moves.filter(|(focus, _)| *focus == now);
@@ -28,6 +29,7 @@ impl Wm {
 
     pub(crate) fn leads_to_the_focus(&mut self) {
         self.leads.focus = Some(self.focus_now());
+        self.pointer_on = None;
     }
 
     pub(crate) fn focus_now(&self) -> Focus {
