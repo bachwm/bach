@@ -3,7 +3,6 @@ use std::time::{Duration, Instant};
 use bach_config::UnderLoad;
 use bach_status::{CARD_IS_LATE, LeftOut};
 
-const WINDOW: Duration = Duration::from_secs(1);
 const FEWEST: u32 = 3;
 const HALF_THE_FIRST_REST: u32 = 5;
 const LONGEST_REST: u32 = 320;
@@ -112,17 +111,8 @@ impl Strain {
     pub fn completed(&mut self, begun: Begun, refresh_mhz: i32, now: Instant) -> Option<bool> {
         let in_time = in_time(refresh_mhz)?;
         let took = now.saturating_duration_since(begun.at);
+        let changed = self.passes(now);
         let mut counted = self.counted.unwrap_or_else(|| Counted::since(now));
-        let mut changed = None;
-        let passed = now.saturating_duration_since(counted.since);
-        if passed >= WINDOW {
-            changed = self.window(counted);
-            counted = Counted::since(counted.since + WINDOW);
-        }
-        if passed >= WINDOW * 2 {
-            self.heavy = false;
-            counted = Counted::since(now);
-        }
         counted.frames = counted.frames.saturating_add(1);
         counted.late = counted.late.saturating_add(u32::from(took > in_time));
         counted.effects |= self.could_leave_out(begun);
@@ -130,11 +120,22 @@ impl Strain {
         changed
     }
 
-    fn window(&mut self, counted: Counted) -> Option<bool> {
-        if counted.frames < FEWEST {
-            self.heavy = false;
+    pub fn passes(&mut self, now: Instant) -> Option<bool> {
+        let counted = self.counted?;
+        let passed = now.saturating_duration_since(counted.since).as_secs();
+        if passed == 0 {
             return None;
         }
+        self.counted = Some(Counted::since(counted.since + Duration::from_secs(passed)));
+        let changed = self.window(counted);
+        if passed == 1 {
+            return changed;
+        }
+        self.heavy = false;
+        changed.or_else(|| self.rests_for(passed - 1))
+    }
+
+    fn window(&mut self, counted: Counted) -> Option<bool> {
         if counted.late >= FEWEST && counted.late.saturating_mul(10) >= counted.frames {
             self.calm = 0;
             let twice = std::mem::replace(&mut self.heavy, counted.effects);
@@ -145,6 +146,9 @@ impl Strain {
             return self.turns(false);
         }
         self.heavy = false;
+        if counted.frames < FEWEST && (self.effects || counted.late > 0) {
+            return None;
+        }
         self.calm = self
             .calm
             .saturating_add(u32::from(counted.effects || !self.effects));
@@ -152,6 +156,18 @@ impl Strain {
             self.rest = HALF_THE_FIRST_REST;
         }
         if self.effects || self.calm < self.rest {
+            return None;
+        }
+        self.turns(true)
+    }
+
+    fn rests_for(&mut self, seconds: u64) -> Option<bool> {
+        if self.effects {
+            return None;
+        }
+        let seconds = u32::try_from(seconds).unwrap_or(u32::MAX);
+        self.calm = self.calm.saturating_add(seconds);
+        if self.calm < self.rest {
             return None;
         }
         self.turns(true)
@@ -326,18 +342,44 @@ mod tests {
     }
 
     #[test]
-    fn a_heavy_second_starts_the_calm_over_and_a_time_without_frames_does_not_count() {
+    fn a_heavy_second_starts_the_calm_over_and_a_time_without_frames_is_calm() {
         let mut screen = screen();
         screen.drops();
         for _ in 0..20 {
             screen.seconds(7, false, false);
             screen.seconds(1, true, false);
         }
-        for _ in 0..20 {
-            screen.now += Duration::from_secs(60);
-            screen.took(PERIOD, false);
-        }
         assert_eq!(screen.turned, [false]);
+        screen.now += Duration::from_secs(5);
+        screen.took(PERIOD, false);
+        assert_eq!(screen.turned, [false]);
+        screen.now += Duration::from_secs(8);
+        screen.took(PERIOD, false);
+        assert_eq!(screen.turned, [false, true]);
+    }
+
+    #[test]
+    fn the_effects_come_back_without_a_frame_and_no_part_of_a_second_is_lost() {
+        let mut screen = screen();
+        screen.drops();
+        for _ in 0..4 {
+            screen.now += Duration::from_millis(2_500);
+            screen.turned.extend(screen.strain.passes(screen.now));
+        }
+        assert_eq!(screen.turned, [false, true]);
+    }
+
+    #[test]
+    fn a_clock_that_ticks_on_an_idle_screen_brings_the_effects_back_and_a_late_one_does_not() {
+        for (late, wanted) in [(false, true), (true, false)] {
+            let mut screen = screen();
+            screen.drops();
+            for _ in 0..30 {
+                screen.now += Duration::from_secs(1);
+                screen.took(PERIOD * if late { 2 } else { 1 }, false);
+            }
+            assert_eq!(screen.strain.looks(), wanted);
+        }
     }
 
     #[test]
