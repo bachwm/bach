@@ -390,7 +390,8 @@ impl Program {
         self.lays_out();
         let at = (self.at.0 as f32, self.at.1 as f32);
         let does = if self.page.drag.is_some() {
-            self.page.drops(f64::from(self.plan.unit), now)
+            self.page.drops(f64::from(self.plan.unit), now);
+            None
         } else {
             self.page.lets_go(self.plan.at(at), now)
         };

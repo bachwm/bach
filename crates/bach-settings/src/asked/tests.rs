@@ -70,14 +70,160 @@ fn each_setting_is_asked_for_in_the_words_of_the_interface() {
 
 #[test]
 fn a_change_names_the_trial_that_was_seen() {
-    let mut told = three();
-    let written = |told: &Value| {
-        let change = change(&read(told), 5, Wish::Percent(125));
-        change.unwrap().written()
+    let lines = lines(&three(), 5, Wish::Percent(125));
+    let written = |saw| {
+        let lines = lines.clone();
+        Change { saw, lines }.written()
     };
-    assert_eq!(written(&told), "change none\nmonitor 5 scale 1.25\napply\n");
-    told["state"]["trial"] = json!({"number": 7, "left_ms": 1, "clock": 1, "stands": false});
-    assert_eq!(written(&told), "change 7\nmonitor 5 scale 1.25\napply\n");
+    assert_eq!(written(None), "change none\nmonitor 5 scale 1.25\napply\n");
+    assert_eq!(written(Some(7)), "change 7\nmonitor 5 scale 1.25\napply\n");
+}
+
+fn drafted(told: &Value, wishes: &[(u64, Wish)]) -> (Option<Draft>, State) {
+    let told = read(told);
+    let mut draft: Option<Draft> = None;
+    let mut state = told.clone();
+    for (id, wish) in wishes {
+        let step = change(&state, *id, *wish).unwrap();
+        draft = draft.unwrap_or_default().with(step, &told);
+        state = draft
+            .as_ref()
+            .map_or_else(|| told.clone(), |draft| draft.over(&told));
+    }
+    (draft, state)
+}
+
+#[test]
+fn wishes_gather_in_a_draft_that_says_each_setting_once() {
+    let moves = Wish::Move(Way::Left);
+    let wishes = [
+        (3, Wish::Percent(100)),
+        (5, moves),
+        (3, Wish::Percent(150)),
+        (1, Wish::Turn(Turn::Left)),
+    ];
+    let (draft, state) = drafted(&three(), &wishes);
+    let lines = draft.unwrap().lines;
+    assert_eq!(
+        lines,
+        [
+            "monitor 3 scale 1.5",
+            "monitor 1 turned left",
+            "monitor 3 position x=1920 y=0",
+            "monitor 5 position x=0 y=0",
+            "monitor 1 position x=4480 y=0",
+        ]
+    );
+    let shows = |id: u64| state.monitor(id).unwrap().shows.unwrap();
+    assert_eq!((shows(3).percent, shows(3).x), (150, 1920));
+    assert_eq!((shows(1).turn, shows(1).x), (Turn::Left, 4480));
+    assert!(desk::is_sound(&desk(&state)));
+}
+
+#[test]
+fn a_draft_that_changes_nothing_any_more_is_gone() {
+    let ways = [
+        [Wish::Move(Way::Right), Wish::Move(Way::Left)],
+        [Wish::Percent(100), Wish::Percent(200)],
+        [Wish::Lit(false), Wish::Lit(true)],
+        [Wish::Mirror(Some(5)), Wish::Mirror(None)],
+        [Wish::Turn(Turn::Left), Wish::Turn(Turn::Upright)],
+    ];
+    for [there, back] in ways {
+        let told = three();
+        assert!(drafted(&told, &[(3, there)]).0.is_some(), "{there:?}");
+        let (draft, state) = drafted(&told, &[(3, there), (3, back)]);
+        assert_eq!((draft, state), (None, read(&told)), "{there:?}");
+    }
+    let told = with_main(three(), 3, true);
+    let (draft, state) = drafted(&told, &[(5, Wish::Main)]);
+    assert_eq!(draft.unwrap().lines, ["monitor 5 main yes"]);
+    assert_eq!(state.main.unwrap().id, 5);
+    let wishes = [(5, Wish::Main), (1, Wish::Main), (3, Wish::Main)];
+    assert_eq!(drafted(&told, &wishes).0, None);
+}
+
+#[test]
+fn a_draft_shows_dark_screens_and_copies_as_bach_will() {
+    let told = told(vec![big(), copying(side(), 3), off(lap())]);
+    let wishes = [
+        (5, Wish::Mirror(None)),
+        (1, Wish::Lit(true)),
+        (3, Wish::Mirror(Some(5))),
+    ];
+    let (draft, state) = drafted(&told, &wishes);
+    assert_eq!(
+        draft.unwrap().lines,
+        [
+            "monitor 5 mirror none",
+            "monitor 1 screen on",
+            "monitor 3 mirror 5"
+        ]
+    );
+    let copies = |id: u64| state.monitor(id).unwrap().shows.unwrap().mirrors;
+    assert_eq!((copies(3), copies(5), copies(1)), (Some(5), None, None));
+    assert!(!state.monitor(1).unwrap().is_off());
+    assert!(!may_go_dark(&state, 5) && may_go_dark(&state, 1));
+    let stands = desk(&state);
+    assert_eq!(stands.len(), 2);
+    assert!(desk::is_sound(&stands), "{stands:?}");
+}
+
+#[test]
+fn many_wishes_in_any_order_leave_a_desk_that_bach_takes() {
+    let mut seed = 7_u64;
+    let mut next = |below: u64| {
+        seed = seed
+            .wrapping_mul(6_364_136_223_846_793_005)
+            .wrapping_add(1_442_695_040_888_963_407);
+        (seed >> 33) % below
+    };
+    for start in [three(), placed(three())] {
+        for _ in 0..200 {
+            let told = read(&start);
+            let (mut draft, mut state) = (None::<Draft>, told.clone());
+            for _ in 0..12 {
+                let id = [1, 3, 5][next(3) as usize];
+                let other = [1, 3, 5][next(3) as usize];
+                let wish = match next(7) {
+                    0 => Wish::Percent(PERCENTS[next(9) as usize]),
+                    1 => Wish::Turn(Turn::ALL[next(4) as usize]),
+                    2 => Wish::Mirror(None),
+                    3 => Wish::Mirror(Some(other)),
+                    4 => Wish::Lit(next(2) == 0),
+                    5 => Wish::Move(Way::Left),
+                    _ => Wish::Move(Way::Down),
+                };
+                let Some(step) = change(&state, id, wish) else {
+                    continue;
+                };
+                let wanted = desk::in_the_corner(step.desk.clone());
+                draft = draft.unwrap_or_default().with(step, &told);
+                state = draft
+                    .as_ref()
+                    .map_or_else(|| told.clone(), |draft| draft.over(&told));
+                let Some(draft) = &draft else {
+                    assert_eq!(state, told);
+                    continue;
+                };
+                let by_number = |mut stands: Vec<Stand>| {
+                    stands.sort_by_key(|one| one.id);
+                    stands
+                };
+                let stands = by_number(desk(&state));
+                assert_eq!(stands, by_number(wanted), "{wish:?} {draft:?}");
+                assert!(desk::is_sound(&stands), "{wish:?} {draft:?}");
+                let lines = draft.lines.iter();
+                let mut names: Vec<_> = lines
+                    .map(|line| parts(line).map(|(id, kind, _)| (id, kind)))
+                    .collect();
+                let all = names.len();
+                names.sort_unstable();
+                names.dedup();
+                assert_eq!(names.len(), all);
+            }
+        }
+    }
 }
 
 #[test]
@@ -192,7 +338,7 @@ fn sizes_begin_with_the_best_and_go_down() {
     assert!(sizes(&[]).is_empty());
 }
 
-fn carried_out(told: &Value, change: &Change) -> Value {
+fn carried_out(told: &Value, change: &Step) -> Value {
     let mut told = told.clone();
     for monitor in told["state"]["monitors"].as_array_mut().unwrap() {
         let of = format!("monitor {} ", monitor["id"]);

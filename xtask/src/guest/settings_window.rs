@@ -13,7 +13,7 @@ use super::{
 
 const NAME: &str = "bach-settings";
 const RUN: u64 = 60;
-const LAST_BUTTON: [&str; 2] = ["105", "28"];
+const TURNS_AND_APPLIES: [&str; 5] = ["105", "28", "1", "105", "28"];
 const AGAIN_AFTER: Duration = Duration::from_secs(3);
 const OTHER_ANSWER: [&str; 1] = ["15"];
 const ENTER: [&str; 1] = ["28"];
@@ -96,7 +96,7 @@ pub fn settings_window(bach: &Path) -> Result<Vec<String>, String> {
         bachctl(bach, &["keep"])?;
         let mut window = opened(bach)?;
         let tried = || state_told(bach).is_ok_and(|told| on_trial(&told));
-        let mut keyboard = Keyboard::heard_by_pressing(&LAST_BUTTON, AGAIN_AFTER, tried)
+        let mut keyboard = Keyboard::heard_by_pressing(&TURNS_AND_APPLIES, AGAIN_AFTER, tried)
             .map_err(|why| format!("{NAME} asked Bach for no change: {why}"))?;
         let asked = Instant::now();
         say("vm-guest: the settings window put a change on trial");
@@ -109,7 +109,7 @@ pub fn settings_window(bach: &Path) -> Result<Vec<String>, String> {
         say("vm-guest: the settings window put the change back");
         sleep(POLL.saturating_mul(4));
         keyboard
-            .press_until(&LAST_BUTTON, AGAIN_AFTER, || {
+            .press_until(&TURNS_AND_APPLIES, AGAIN_AFTER, || {
                 state_told(bach).map(|told| on_trial(&told))
             })
             .map_err(|why| format!("{NAME}: the second trial did not happen: {why}"))?;

@@ -1,6 +1,6 @@
 # 0484: The settings window shows, saves and switches screen profiles
 
-Status: Accepted
+Status: Accepted; rule 1 limited by 0761: the field gives way while changes wait for Apply
 
 ## Context
 
