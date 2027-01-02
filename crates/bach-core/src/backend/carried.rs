@@ -1,7 +1,7 @@
 use smithay::backend::allocator::dmabuf::Dmabuf;
 use smithay::backend::allocator::{Buffer as _, Fourcc};
 use smithay::backend::renderer::{Bind, ExportMem};
-use smithay::utils::{Buffer, Physical, Rectangle};
+use smithay::utils::{Buffer, Physical, Rectangle, Size};
 
 use crate::backend::beside::{PIXEL, copies};
 use crate::backend::dumb::{Label, Memory};
@@ -64,16 +64,7 @@ where
         renderer: &mut R,
         only: Option<Rectangle<i32, Physical>>,
     ) -> Result<(), String> {
-        let whole = Rectangle::from_size(self.sheet.size());
-        let region: Rectangle<i32, Buffer> = match only {
-            Some(only) => Rectangle::new(
-                (only.loc.x, only.loc.y).into(),
-                (only.size.w, only.size.h).into(),
-            )
-            .intersection(whole)
-            .ok_or("the part that changed is not on the screen")?,
-            None => whole,
-        };
+        let region = region(only, self.sheet.size());
         let target = renderer
             .bind(&mut self.sheet)
             .map_err(|e| format!("cannot read a finished picture: {e}"))?;
@@ -111,6 +102,22 @@ where
     }
 }
 
+fn region(
+    only: Option<Rectangle<i32, Physical>>,
+    size: Size<i32, Buffer>,
+) -> Rectangle<i32, Buffer> {
+    let whole = Rectangle::from_size(size);
+    let Some(only) = only else {
+        return whole;
+    };
+    let only = Rectangle::new(
+        (only.loc.x, only.loc.y).into(),
+        (only.size.w, only.size.h).into(),
+    );
+    let one_dot = Rectangle::from_size((1, 1).into());
+    whole.intersection(only).unwrap_or(one_dot)
+}
+
 fn part(region: Rectangle<i32, Buffer>) -> Part {
     let whole = |number: i32| usize::try_from(number).unwrap_or(0);
     Part {
@@ -121,6 +128,29 @@ fn part(region: Rectangle<i32, Buffer>) -> Part {
     }
 }
 
-fn part_of(size: smithay::utils::Size<i32, Buffer>) -> Part {
+fn part_of(size: Size<i32, Buffer>) -> Part {
     part(Rectangle::from_size(size))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_picture_in_which_nothing_changed_is_carried_as_one_dot() {
+        let size = Size::from((1920, 1080));
+        let at = |only: Option<((i32, i32), (i32, i32))>| {
+            let only = only.map(|(loc, size)| Rectangle::new(loc.into(), size.into()));
+            part(region(only, size))
+        };
+        let of = |x, y, width, height| Part {
+            x,
+            y,
+            width,
+            height,
+        };
+        assert_eq!(at(None), of(0, 0, 1920, 1080));
+        assert_eq!(at(Some(((1900, 10), (50, 20)))), of(1900, 10, 20, 20));
+        assert_eq!(at(Some(((0, 0), (0, 0)))), of(0, 0, 1, 1));
+    }
 }
