@@ -1,4 +1,5 @@
 use std::ffi::OsStr;
+use std::path::Path;
 
 use super::Finding;
 use super::machine::Machine;
@@ -31,6 +32,16 @@ pub enum Served {
     Nobody,
 }
 
+fn is_open(machine: &Machine, display: &str) -> bool {
+    let socket = machine.runtime().join(display);
+    let bound = machine.text(Path::new("/proc/net/unix"));
+    bound.is_some_and(|bound| {
+        bound
+            .lines()
+            .any(|line| line.split_whitespace().last().map(Path::new) == Some(&socket))
+    })
+}
+
 pub fn served(machine: &Machine, bach: &str) -> Result<Served, String> {
     if machine.program("systemctl").is_none() {
         return Err("there is no systemd here".to_string());
@@ -42,7 +53,7 @@ pub fn served(machine: &Machine, bach: &str) -> Result<Served, String> {
             Some("Bach") => Served::Bach,
             _ => Served::Misnamed,
         },
-        Some(other) if !other.is_empty() && machine.is_there(&machine.runtime().join(other)) => {
+        Some(other) if !other.is_empty() && is_open(machine, other) => {
             let desktop = desktop.filter(|desktop| *desktop != "Bach");
             Served::Another(desktop.unwrap_or(other).to_string())
         }
@@ -57,9 +68,9 @@ fn systemd(files: &Files, served: &Result<Served, String>) -> Finding {
         Ok(Served::Misnamed) => Finding::warning(
             "the system takes Bach for another desktop, so screen sharing and file dialogs may use the wrong settings",
         )
-        .fixed_by(anew(files)),
+        .fixed_by(TELL_THEM),
         Ok(Served::Another(other)) => Finding::problem(told!(
-            "another desktop session of yours is still open ({other}); screen sharing, file dialogs and background services go there and not to Bach"
+            "another desktop session of yours is still open ({other}); screen sharing, file dialogs and background services may go there and not to Bach"
         ))
         .fixed_by(format!("log out of that session, then `{}`", anew(files))),
         Ok(Served::Nobody) => Finding::problem(
@@ -132,7 +143,7 @@ fn portals(machine: &Machine, bach: &str) -> Finding {
     }
     if !wrong.is_empty() {
         return Finding::problem(told!(
-            "helpers of an earlier desktop session still run ({}), so screen sharing, file dialogs and dark mode may fail in Bach",
+            "helpers that started outside this session of Bach still run ({}), so screen sharing, file dialogs and dark mode may fail in Bach",
             wrong.join(", ")
         ))
         .fixed_by(STARTS_ANEW);

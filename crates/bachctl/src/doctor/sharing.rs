@@ -329,7 +329,7 @@ fn offered(machine: &Machine, bach: &str) -> Finding {
         Ok(Served::Bach) => {}
         Ok(Served::Another(other)) => {
             return Finding::problem(told!(
-                "apps cannot share what you see in Bach: another desktop session of yours is still open ({other}), and it gets their requests"
+                "apps may not be able to share what you see in Bach: another desktop session of yours is still open ({other}), and it may get their requests"
             ))
             .fixed_by(SEE_SESSION);
         }

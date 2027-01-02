@@ -1998,6 +1998,11 @@ fn a_session_that_systemd_or_the_portals_give_to_another_desktop_is_told() {
         "bachctl wm restart",
     );
     fake.put("/run/me/wayland-1", "");
+    fake.finds("Session", Verdict::Problem, "does not know that Bach", "");
+    fake.put(
+        "/proc/net/unix",
+        "Num RefCount Protocol Flags Type St Inode Path\n0: 2 0 00010000 0001 01 9 /run/me/wayland-1\n",
+    );
     fake.finds(
         "Session",
         Verdict::Problem,
@@ -2014,7 +2019,7 @@ fn a_session_that_systemd_or_the_portals_give_to_another_desktop_is_told() {
     fake.environ
         .push(("WAYLAND_DISPLAY", "wayland-1".to_string()));
     fake.process(704, &["/usr/lib/xdg-desktop-portal-gtk"], "/usr/lib/x");
-    fake.says_nothing_of("helpers of an earlier");
+    fake.says_nothing_of("helpers that started outside");
     fake.environ.pop();
     fake.systemd(
         "wayland-2",
@@ -2034,7 +2039,7 @@ fn a_session_that_systemd_or_the_portals_give_to_another_desktop_is_told() {
     fake.finds(
         "Session",
         Verdict::Problem,
-        "helpers of an earlier desktop session still run (xdg-desktop-portal-gtk)",
+        "helpers that started outside this session of Bach still run (xdg-desktop-portal-gtk)",
         "stop",
     );
     fake.environ.pop();
@@ -2042,6 +2047,16 @@ fn a_session_that_systemd_or_the_portals_give_to_another_desktop_is_told() {
         .push(("WAYLAND_DISPLAY", "wayland-2".to_string()));
     fake.process(704, &["/usr/lib/xdg-desktop-portal-gtk"], "/usr/lib/x");
     fake.finds("Session", Verdict::Fine, "belong to Bach", "");
+    fake.tool(
+        "systemctl",
+        "echo WAYLAND_DISPLAY=wayland-2; echo XDG_CURRENT_DESKTOP=KDE",
+    );
+    fake.finds(
+        "Session",
+        Verdict::Warning,
+        "takes Bach for another desktop",
+        "dbus-update-activation-environment --systemd",
+    );
 }
 
 #[test]
@@ -2245,7 +2260,7 @@ fn apps_that_bach_does_not_hear_over_d_bus_are_a_warning() {
         ),
         (
             Unheard::NoBus(why.to_string()),
-            "are not heard: cannot connect to the session bus: no such file",
+            "apps that ask over D-Bus to keep the screens on are not heard: cannot connect to the session bus: no such file",
             "",
         ),
     ] {
