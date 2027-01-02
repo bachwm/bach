@@ -4277,10 +4277,12 @@ impl State {
                     }
                 }
             }
-            Said::Back { crtc, rows } => {
+            Said::Back { crtc, rows, handed } => {
                 if let Some(screen) = self.card.screens.iter_mut().find(|screen| on(crtc)(screen)) {
-                    let refresh = resting::one_refresh(screen.refresh);
-                    screen.stages.is_carried(now, refresh);
+                    if let Some(at) = handed {
+                        let refresh = resting::one_refresh(screen.refresh);
+                        screen.stages.is_carried(at, refresh);
+                    }
                     screen.surface.back(rows);
                 }
             }

@@ -68,7 +68,7 @@ fn carried(machine: &Machine) -> Vec<Finding> {
                 stages.stretches
             ))
             .fixed_by(format!(
-                "let its own card draw: put the line `drawing-card \"{card}\"` into ~/.config/bach/config.kdl, log out and log in again. A laptop then uses more battery, also without that monitor"
+                "let its own card draw: put the line `drawing-card \"{card}\"` into ~/.config/bach/config.kdl, in place of another `drawing-card` line if there is one, log out and log in again. A laptop then uses more battery, also without that monitor"
             ))
         })
         .collect()

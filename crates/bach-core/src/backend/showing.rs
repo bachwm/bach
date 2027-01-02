@@ -1,6 +1,6 @@
 use std::collections::BTreeMap;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use bach_model::{ConnectorId, CrtcId};
 
@@ -109,6 +109,7 @@ pub enum Said {
     Back {
         crtc: CrtcId,
         rows: Vec<u8>,
+        handed: Option<Instant>,
     },
     Covered(u64),
     Lost {
@@ -280,6 +281,7 @@ impl<G: Glass> Shows<G> {
             changed,
         } = frame;
         let fits = !self.reset_owed && facts.allows(turn, lock);
+        let mut handed = None;
         let why = match self.screens.get_mut(&crtc) {
             Some(screen) if fits && screen.under_way.is_none() => {
                 let picture = Picture::Rows {
@@ -289,6 +291,7 @@ impl<G: Glass> Shows<G> {
                 let still = || facts.allows(turn, lock);
                 match self.glass.show(crtc, picture, &still) {
                     Ok(()) => {
+                        handed = Some(Instant::now());
                         screen.under_way = Some(Cover {
                             frame: Some(number),
                             lock,
@@ -301,7 +304,7 @@ impl<G: Glass> Shows<G> {
             }
             _ => Some(None),
         };
-        let mut said = vec![Said::Back { crtc, rows }];
+        let mut said = vec![Said::Back { crtc, rows, handed }];
         said.extend(why.map(|why| Said::Unshown {
             crtc,
             frame: number,
@@ -577,6 +580,17 @@ mod tests {
         assert!(!said.contains(&Said::Covered(4)));
         assert_eq!(fake.did(), ["rows 1", "black 1"]);
         assert!(shows.flipped(flip(ONE), &facts).contains(&Said::Covered(4)));
+    }
+
+    #[test]
+    fn only_a_picture_that_was_handed_to_the_screen_says_when() {
+        let (mut shows, _, facts) = lit(&[ONE]);
+        let handed = |said: Vec<Said>| match said.first() {
+            Some(Said::Back { handed, .. }) => handed.is_some(),
+            _ => panic!("the rows did not come back"),
+        };
+        assert!(handed(shows.framed(frame(ONE, 1, None), &facts)));
+        assert!(!handed(shows.framed(frame(ONE, 2, Some(1)), &facts)));
     }
 
     #[test]

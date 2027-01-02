@@ -28,7 +28,7 @@ impl Stages {
     fn told(&self) -> String {
         let ms = |micros: u32| format!("{}.{} ms", micros / 1000, micros % 1000 / 100);
         format!(
-            ", a picture takes {} to draw, {} to read and {} to carry over, Bach hears {} late that it is shown, {} of {} stretches of 120 pictures were slow",
+            ", a picture takes {} to draw and read out, {} to take in and {} to carry over, Bach hears {} late that it is shown, {} of {} stretches of 120 pictures were slow",
             ms(self.drawn),
             ms(self.read),
             ms(self.carried),
